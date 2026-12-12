@@ -1,14 +1,14 @@
 @startuml
-title TaskFlow — 03.2a Initial Access, Login & Registration
+title Paced — 03.2a Initial Access, Login & Registration
 
 skinparam shadowing false
 skinparam roundcorner 8
 
 |User|
 start
-:Open TaskFlow or navigate to a route;
+:Open Paced or navigate to a route;
 
-|TaskFlow|
+|Paced|
 if (Active authenticated session?) then (Yes)
   :Resolve route\n(/ or /auth -> /timeline;\n/timeline or /tasks -> requested route);
   :Load workspace and synced user data;
@@ -32,7 +32,7 @@ repeat
       :Enter email and password;
       :Submit Login form;
 
-      |TaskFlow|
+      |Paced|
       if (Required fields filled\nand email format valid?) then (No)
         :Show inline field validation errors;
       else (Yes)
@@ -64,7 +64,7 @@ repeat
       :Enter email, password,\nand confirm password;
       :Submit Registration form;
 
-      |TaskFlow|
+      |Paced|
       if (Valid email, password 15-128 chars\n[spaces/symbols allowed, no forced classes],\nand passwords match?) then (No)
         :Show inline validation errors\nbeneath invalid fields;
       else (Yes)
@@ -92,7 +92,7 @@ repeat
     repeat while (Fix inputs or retry registration?) is (Yes) not (Switch action or leave)
 
   else (Forgot password)
-    |TaskFlow|
+    |Paced|
     :Open Password Recovery flow\n(see 03.2b);
     stop
   endif

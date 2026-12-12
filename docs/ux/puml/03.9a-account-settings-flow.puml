@@ -1,5 +1,5 @@
 @startuml
-title TaskFlow — 03.9a Account Settings & Preferences
+title Paced — 03.9a Account Settings & Preferences
 
 skinparam shadowing false
 skinparam roundcorner 8
@@ -10,13 +10,13 @@ scale max 3800 height
 start
 :Open Account & Settings from persistent workspace chrome\n(from Timeline, Tasks, or over an active drawer;\nsettings inherit global 03.2c session-expiration handling);
 
-|TaskFlow|
+|Paced|
 :Open Account & Settings overlay\n(preserve exact originating view or drawer context;\nstored device-local theme is initialized on initial app load including /auth);
 :Display V1 Settings sections:\n- Account: registered email (Change email deferred to V2, no profile photo)\n- Appearance: Light / Dark / System (default System, device-local storage)\n- Notifications: current browser desktop permission status & open-app notice\n- Session: Log out\n- Danger zone: Delete account;
 
 repeat
   if (Next event?) then (OS / device theme changes\nwhile System appearance is selected)
-    |TaskFlow|
+    |Paced|
     :Automatically update active Light/Dark theme\nto match current device appearance;
 
   else (User action in Account & Settings)
@@ -24,37 +24,37 @@ repeat
     :Select a settings action;
 
     if (Selected action?) then (Switch Appearance\n[Light / Dark / System])
-      |TaskFlow|
+      |Paced|
       :Apply selected theme immediately (no Save button required);
       :Persist appearance choice in local browser storage\n(non-private device preference — preserved across refresh\nand logout, independent per device in V1);
 
     elseif (Selected action?) then (Manage Desktop Notification\nPermission)
-      |TaskFlow|
+      |Paced|
       :Display current browser permission state & open-app constraint\n(reuse 03.8a explicit permission request or browser-settings guidance,\nnever blocks or alters saved task reminders);
 
     elseif (Selected action?) then (Change Password)
-      |TaskFlow|
+      |Paced|
       :Open Change Password form\n(Current password, New password [15-128 chars, 03.2 policy],\nConfirm new password, plus "Forgot current password?" option);
 
       repeat
         |User|
         if (Password form action?) then (Cancel / Back to Settings)
-          |TaskFlow|
+          |Paced|
           :Clear sensitive password inputs\nand return to Account & Settings;
           :Mark password subflow closed;
 
         elseif (Password form action?) then (Forgot current password?)
-          |TaskFlow|
+          |Paced|
           :Inform user that Password Recovery (03.2b) requires\nending the current session and moving to /auth;
           |User|
           if (Log out and open\nPassword Recovery?) then (Yes)
-            |TaskFlow|
+            |Paced|
             :Clear sensitive password inputs;
             :Cancel local reminder timers (03.8b) &\nexecute Logout (03.2c) preserving local theme;
             :Open Password Recovery flow (see 03.2b);
             stop
           else (No — Stay in Change Password)
-            |TaskFlow|
+            |Paced|
             :Keep Change Password form open;
           endif
 
@@ -63,7 +63,7 @@ repeat
           :Enter current password, new password,\nand confirm new password;
           :Submit form;
 
-          |TaskFlow|
+          |Paced|
           :Validate inputs before submission\n(all fields required, new password 15-128 chars with spaces/symbols\nallowed & no forced classes, confirmation matches new password,\nnew password differs from current password);
 
           if (Form validation passed?) then (No)
@@ -98,26 +98,26 @@ repeat
           endif
         endif
 
-        |TaskFlow|
+        |Paced|
       repeat while (Password subflow still open?) is (Yes) not (Closed)
 
     elseif (Selected action?) then (Log out)
-      |TaskFlow|
+      |Paced|
       :Cancel all local pending reminder timers (03.8b);
       :Execute 03.2c — Voluntary Logout\n(preserve non-private local appearance preference,\nclear private cached data & redirect to /auth);
       stop
 
     elseif (Selected action?) then (Delete account\n[Danger zone])
-      |TaskFlow|
+      |Paced|
       :Launch 03.9b — Permanent Account Deletion\n(if canceled in 03.9b, return to Account & Settings);
 
     else (Close Account & Settings)
-      |TaskFlow|
+      |Paced|
       :Close Account & Settings overlay and restore\nexact originating workspace view or drawer;
     endif
   endif
 
-  |TaskFlow|
+  |Paced|
 repeat while (Keep Account & Settings open?) is (Yes) not (Closed)
 stop
 

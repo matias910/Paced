@@ -1,5 +1,5 @@
 @startuml
-title TaskFlow — 03.4a Open & Edit Task
+title Paced — 03.4a Open & Edit Task
 
 skinparam shadowing false
 skinparam roundcorner 8
@@ -8,13 +8,13 @@ skinparam roundcorner 8
 start
 :Select an existing task to open or edit\n(from Timeline, Tasks, Inbox Drawer, or Overdue Drawer);
 
-|TaskFlow|
+|Paced|
 if (Task still exists in workspace?) then (No — already deleted)
   :Inform user that the task no longer exists;
   :Refresh synchronized workspace data;
   stop
 else (Yes)
-  :Open Shared Task Modal in Edit mode;
+  :Open Shared Task Editor in Edit mode;
   :Load task's existing saved properties\n(Title, Description, Category, Priority, Effort,\nCompletion status, Scheduling mode & date/times,\nRecurrence, and Reminder — not creation defaults);
   :Retain original saved recurring series membership\nfor save-time scope checks;
 endif
@@ -22,46 +22,46 @@ endif
 repeat
   |User|
   if (Edit action?) then (Move to Inbox)
-    |TaskFlow|
+    |Paced|
     :Switch draft scheduling mode to Unscheduled;
     :Clear draft schedule fields, recurrence, and reminders\n(show brief notice if recurrence or reminder cleared);
     :Preserve Title, Description, Category, Priority, Effort,\nCompletion status, and original saved series membership;
   elseif (Edit action?) then (Change scheduling mode)
-    |TaskFlow|
+    |Paced|
     :Apply 03.3 scheduling mode transition rules\n(populate valid defaults, clear incompatible rules,\nand respect most recent explicit reminder preference);
   elseif (Edit action?) then (Edit properties, category,\ndates/times, recurrence, or reminder)
     |User|
     :Modify Title, Description, Category, Priority, Effort,\ndate/start/due times, Recurrence (see 03.7),\nor Reminder (track latest explicit choice, see 03.8);
-    |TaskFlow|
+    |Paced|
     :Preserve existing Completion status\n(status toggle inside modal saves independently — see 03.4b;\nstale form saves never overwrite status);
   else (No further edits)
   endif
 
   |User|
   if (User action?) then (Cancel / Close)
-    |TaskFlow|
+    |Paced|
     if (Form has unsaved property changes?) then (No)
-      :Close Task Modal and return\nto originating view or drawer;
+      :Close Task Editor and return\nto originating view or drawer;
       stop
     else (Yes)
       :Show "Discard unsaved changes?" confirmation;
 
       |User|
       if (Confirm discard?) then (Yes — Discard)
-        |TaskFlow|
-        :Discard unsaved property edits, close Task Modal,\nand return to originating view or drawer;
+        |Paced|
+        :Discard unsaved property edits, close Task Editor,\nand return to originating view or drawer;
         stop
       else (No — Keep editing)
-        |TaskFlow|
-        :Dismiss confirmation and keep Task Modal open;
+        |Paced|
+        :Dismiss confirmation and keep Task Editor open;
       endif
     endif
 
   else (Save changes)
-    |TaskFlow|
+    |Paced|
     if (Form has property changes\ncompared to saved task?) then (No — unchanged)
       :Skip redundant update request;
-      :Close Task Modal and return\nto originating view or drawer;
+      :Close Task Editor and return\nto originating view or drawer;
       stop
     else (Yes — modified)
       :Validate form inputs (reuse 03.3 validation rules:\nTitle, Description, mode-specific schedule bounds,\noverlaps/past dates permitted, recurrence & reminder);
@@ -76,9 +76,9 @@ repeat
         else (No — non-recurring or no scope needed)
         endif
 
-        |TaskFlow|
+        |Paced|
         if (Recurrence scope canceled?) then (Yes)
-          :Return to Task Modal with edits preserved;
+          :Return to Task Editor with edits preserved;
         else (No — ready to save)
           :Show saving state and disable duplicate submission;
           :Send update task request (with scope if recurring;\ndo not overwrite independently updated status);
@@ -89,31 +89,31 @@ repeat
             stop
           elseif (Task no longer exists\non server?) then (Yes)
             :Inform user that the task was deleted elsewhere;
-            :Close Task Modal, refresh synchronized workspace,\nand return to originating view or drawer;
+            :Close Task Editor, refresh synchronized workspace,\nand return to originating view or drawer;
             stop
           elseif (Connection failure or\nunknown save outcome?) then (Yes)
-            :Keep Task Modal open with edits preserved;
+            :Keep Task Editor open with edits preserved;
             :Show error explaining changes may or may not\nhave been saved across requested scope (do not auto-replay);
 
             |User|
             if (Refresh workspace to check\nbefore retrying?) then (Yes)
-              |TaskFlow|
+              |Paced|
               :Reload synchronized workspace data\nso user can verify saved state across full scope;
 
               |User|
               if (Confirmed changes across full\nrequested scope were already saved?) then (Yes)
-                |TaskFlow|
+                |Paced|
                 :Mark task update outcome as resolved\n(converge into shared post-save reconciliation);
               else (No / Unable to confirm)
-                |TaskFlow|
-                :Keep Task Modal open with edits preserved\nfor manual retry or cancel;
+                |Paced|
+                :Keep Task Editor open with edits preserved\nfor manual retry or cancel;
               endif
             else (No)
-              |TaskFlow|
-              :Keep Task Modal open with edits preserved\nfor manual retry or cancel;
+              |Paced|
+              :Keep Task Editor open with edits preserved\nfor manual retry or cancel;
             endif
           elseif (Rejected by server?\n[e.g., invalid field or deleted category]) then (Yes)
-            :Keep Task Modal open with edits preserved;
+            :Keep Task Editor open with edits preserved;
             :Show server error feedback so user can adjust inputs;
           else (Accepted — task or series updated)
             :Receive updated task or recurring series from server\nand mark task update outcome as resolved;
@@ -123,14 +123,14 @@ repeat
     endif
   endif
 
-  |TaskFlow|
+  |Paced|
 repeat while (Task update outcome resolved?) is (No — remain in modal) not (Yes)
 
 :Update synchronized workspace data across all views\n(Timeline, Tasks category groups, Inbox, Overdue);
 :Reconcile reminders for all affected tasks\nor recurring occurrences (see 03.8);
 :Recalculate derived Overdue state for affected tasks\nand update Overdue count from synchronized state;
 
-:Close Task Modal and return\nto originating view or drawer;
+:Close Task Editor and return\nto originating view or drawer;
 
 if (Updated task remains visible in current\nview, drawer, date range, and active filters?) then (Yes)
   :Display updated task in place\nand show brief save confirmation;

@@ -1,5 +1,5 @@
 @startuml
-title TaskFlow — 03.5a Timeline Navigation
+title Paced — 03.5a Timeline Navigation
 
 skinparam shadowing false
 skinparam roundcorner 8
@@ -8,7 +8,7 @@ skinparam roundcorner 8
 start
 :Open Timeline view (/timeline);
 
-|TaskFlow|
+|Paced|
 if (Timeline mode & selected date preserved\nfrom earlier in current session?) then (Yes)
   :Restore session Timeline mode (Day or Week)\nand active selected date;
 else (No — initial session entry)
@@ -16,7 +16,7 @@ else (No — initial session entry)
 endif
 
 repeat
-  |TaskFlow|
+  |Paced|
   if (Synchronized data needed for visible range\nor retry requested?) then (Yes)
     :Show loading indicator for visible range;
     :Fetch tasks overlapping visible date range\n(includes cross-midnight segments, ignores\nsuperseded responses from rapid navigation);
@@ -49,7 +49,7 @@ repeat
   endif
 
   if (Next event?) then (Automatic update\n[time passes, sync arrives, or return after inactivity])
-    |TaskFlow|
+    |Paced|
     :Run synchronization check on return after inactivity,\nre-evaluate derived Overdue indicators on Timeline,\nand update workspace-wide Overdue badge automatically;
 
   else (User action on Timeline)
@@ -57,7 +57,7 @@ repeat
     :Perform Timeline action;
 
     if (User action?) then (Navigate dates\n[Prev / Next / Today / Date picker / Day heading])
-      |TaskFlow|
+      |Paced|
       if (Navigation control?) then (Previous / Next)
         :Shift visible range & selected date by\n1 day (Day mode) or 7 days (Week mode);
       elseif (Navigation control?) then (Today)
@@ -69,38 +69,39 @@ repeat
       endif
 
     elseif (User action?) then (Switch Day / Week view)
-      |TaskFlow|
+      |Paced|
       if (Target mode?) then (Day -> Week)
         :Switch to Monday-Sunday Week view\ncontaining selected date (preserve selected date);
+        :Render seven columns on larger screens;\nstack the weekly agenda by day on mobile;
       else (Week -> Day)
         :Switch to Day view for active selected date;
       endif
 
     elseif (User action?) then (Create task\n[general +, all-day area, or timed slot])
-      |TaskFlow|
+      |Paced|
       :Launch 03.3 — Create a Task\n(general + uses active selected date,\nall-day area & timed slot use clicked date/time,\nno drag-and-drop rescheduling/resizing in V1);
       :Reflect updated synchronized tasks and\nOverdue badge count on Timeline;
 
     elseif (User action?) then (Interact with existing task\n[Open / Complete / Duplicate / Delete])
-      |TaskFlow|
+      |Paced|
       :Launch 03.4a (Edit), 03.4b (Quick Complete/Reopen),\nor 03.4c (Duplicate/Delete);
       :Reflect synchronized changes and updated\nOverdue badge count on Timeline;
 
     elseif (User action?) then (Open Inbox or Overdue drawer)
-      |TaskFlow|
+      |Paced|
       :Open selected drawer (see 03.5c)\nwhile preserving Timeline mode & selected date;
 
     elseif (User action?) then (Retry failed load)
-      |TaskFlow|
+      |Paced|
       :Trigger reload for current visible date range;
 
     else (Switch to Tasks view or leave)
-      |TaskFlow|
+      |Paced|
       :Preserve Timeline mode and selected date\nfor this authenticated session;
     endif
   endif
 
-  |TaskFlow|
+  |Paced|
 repeat while (Remain on Timeline?) is (Yes) not (Switch to Tasks [03.5b] or leave)
 stop
 

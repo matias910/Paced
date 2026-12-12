@@ -1,5 +1,5 @@
 @startuml
-title TaskFlow — 03.9b Permanent Account Deletion
+title Paced — 03.9b Permanent Account Deletion
 
 skinparam shadowing false
 skinparam roundcorner 8
@@ -10,30 +10,30 @@ scale max 3800 height
 start
 :Select "Delete account" from Danger Zone\nin Account & Settings (03.9a);
 
-|TaskFlow|
+|Paced|
 :Open Permanent Account Deletion confirmation dialog\ndisclosing permanent, irreversible consequences (no recovery in V1):\n- Account credentials and profile data\n- Standalone tasks and completed task history\n- Recurring series and occurrence overrides\n- Custom categories\n- Reminder configurations and delivery records\n- Active sessions and recovery authorizations\n(removed consistently on server, subject to documented backup policy);
 :Display required verification controls:\n1. Explicit destructive confirmation checkbox\n2. Current password identity verification\n(plus "Forgot current password?" escape hatch & Cancel);
 
 repeat
   |User|
   if (Confirmation dialog action?) then (Cancel / Close)
-    |TaskFlow|
+    |Paced|
     :Clear sensitive password input\n(leave account and all data untouched);
     :Close confirmation and return to Account & Settings (03.9a);
     stop
 
   elseif (Confirmation dialog action?) then (Forgot current password?)
-    |TaskFlow|
+    |Paced|
     :Inform user that Password Recovery (03.2b) requires\nending the current session and moving to /auth;
     |User|
     if (Log out and open\nPassword Recovery?) then (Yes)
-      |TaskFlow|
+      |Paced|
       :Clear sensitive password input;
       :Cancel local reminder timers (03.8b) &\nexecute Logout (03.2c) preserving local theme;
       :Open Password Recovery flow (see 03.2b);
       stop
     else (No — Return to confirmation)
-      |TaskFlow|
+      |Paced|
       :Keep Permanent Account Deletion dialog open;
     endif
 
@@ -42,7 +42,7 @@ repeat
     :Check explicit permanent-deletion acknowledgment;
     :Enter current password and click "Delete account";
 
-    |TaskFlow|
+    |Paced|
     :Validate inputs before submission\n(explicit confirmation checkbox checked AND\ncurrent password field non-empty);
 
     if (Form validation passed?) then (No)
@@ -87,7 +87,7 @@ repeat
     endif
   endif
 
-  |TaskFlow|
+  |Paced|
 repeat while (Keep deletion confirmation open?) is (Yes) not (Exited)
 stop
 

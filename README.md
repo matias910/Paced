@@ -4,7 +4,13 @@ Formerly TaskFlow. A full-stack personal task planner with scheduling, categorie
 
 ## Project status
 
-Phase 04 — UI design and responsive adaptation approved; developer handoff under review. The dedicated clickable Figma prototype was intentionally skipped in favor of testing interactions in the running application.
+- Phase 01 — Complete.
+- Phase 02 — Complete.
+- Phase 03 — Complete.
+- Phase 04.1–04.6 — Visually approved.
+- Phase 04.7 — Interactive Figma prototype intentionally skipped; interactions are tested in the working application.
+- Phase 04.8 — Developer handoff under final review.
+- Phase 05 — Technical Architecture is next.
 
 ## Documentation
 

@@ -1,15 +1,15 @@
 @startuml
-title TaskFlow — 03.4c Duplicate & Delete Task
+title Paced — 03.4c Duplicate & Delete Task
 
 skinparam shadowing false
 skinparam roundcorner 8
 
 |User|
 start
-:Trigger Duplicate or Delete on an existing task\n(from task quick menu or inside Shared Task Modal);
+:Trigger Duplicate or Delete on an existing task\n(from task quick menu or inside Shared Task Editor);
 
 if (Selected action?) then (Duplicate task)
-  |TaskFlow|
+  |Paced|
   if (Task still exists in workspace?) then (No — already deleted)
     :Inform user that the task no longer exists;
     :Refresh synchronized workspace data;
@@ -17,69 +17,69 @@ if (Selected action?) then (Duplicate task)
   else (Yes)
   endif
 
-  if (Triggered from Edit Modal with\nunsaved edits on original task?) then (Yes)
+  if (Triggered from Task Editor with\nunsaved edits on original task?) then (Yes)
     :Show "Discard unsaved changes?" confirmation\nbefore leaving original task;
     |User|
     if (Discard edits and continue\nduplicating saved task?) then (No — Keep editing)
-      |TaskFlow|
-      :Dismiss confirmation and remain in Edit Modal;
+      |Paced|
+      :Dismiss confirmation and remain in Task Editor;
       stop
     else (Yes — Discard & duplicate)
-      |TaskFlow|
+      |Paced|
       :Discard unsaved edits on original task;
     endif
   else (No)
   endif
 
-  |TaskFlow|
-  :Open Shared Task Modal in Create mode\nprefilled as a new independent task\n(Copied: effective properties of selected task or occurrence —\nTitle, Description, Category, Effort, Priority, Scheduling mode,\nDate/times, compatible Reminder;\nReset: Status = Pending, Recurrence = Off;\nOriginal task or series remains unchanged);
+  |Paced|
+  :Open the responsive nonmodal Task Editor in Create mode\nwithout a background blur,\nprefilled as a new independent unsaved draft\n(Copied: effective saved properties of selected task or occurrence —\nTitle, Description, Category, Effort, Priority, Scheduling mode,\nDate/times, compatible reminder settings;\nReset: Status = Pending, Recurrence = Off;\nOriginal task or series remains unchanged);
   :Continue with 03.3 — Create a Task flow\nusing duplicated properties instead of\ncontextual creation defaults;
   stop
 
 else (Delete task)
   repeat
-    |TaskFlow|
+    |Paced|
     if (Original saved task belongs to\na recurring series?) then (Yes)
       :Open Recurrence Scope Dialog (see 03.7)\n(This occurrence / This & following / All occurrences);
       |User|
       if (Scope decision?) then (Cancel)
-        |TaskFlow|
-        :Dismiss scope dialog and return to parent context\n(Shared Task Modal or originating view/drawer);
+        |Paced|
+        :Dismiss scope dialog and return to parent context\n(Shared Task Editor or originating view/drawer);
         stop
       else (Scope selected)
-        |TaskFlow|
+        |Paced|
         :Show permanent Delete Confirmation dialog\n(summarize chosen scope; no trash/recovery in V1;\noffer Confirm, Back to scope selection, or Cancel);
         |User|
         if (Confirmation choice?) then (Back to scope selection)
-          |TaskFlow|
+          |Paced|
           :Return to Recurrence Scope Dialog;
         elseif (Confirmation choice?) then (Cancel deletion)
-          |TaskFlow|
-          :Dismiss deletion flow and return to parent context\n(Shared Task Modal or originating view/drawer);
+          |Paced|
+          :Dismiss deletion flow and return to parent context\n(Shared Task Editor or originating view/drawer);
           stop
         else (Confirm permanent deletion)
-          |TaskFlow|
+          |Paced|
           :Proceed with permanent deletion for selected scope;
         endif
       endif
     else (No — non-recurring)
-      |TaskFlow|
+      |Paced|
       :Show permanent Delete Confirmation dialog\n(no trash/recovery in V1; offer Confirm or Cancel);
       |User|
       if (Confirmation choice?) then (Cancel deletion)
-        |TaskFlow|
-        :Dismiss Delete Confirmation and return to parent context\n(Shared Task Modal or originating view/drawer);
+        |Paced|
+        :Dismiss Delete Confirmation and return to parent context\n(Shared Task Editor or originating view/drawer);
         stop
       else (Confirm permanent deletion)
-        |TaskFlow|
+        |Paced|
         :Proceed with permanent deletion;
       endif
     endif
-    |TaskFlow|
+    |Paced|
   repeat while (Permanent deletion confirmed?) is (No — back to scope) not (Yes)
 
   repeat
-    |TaskFlow|
+    |Paced|
     :Show deleting state and disable duplicate submission;
     :Send permanent delete request (with scope if recurring);
     :Clear deleting state;
@@ -96,14 +96,14 @@ else (Delete task)
 
         |User|
         if (Confirmed requested deletion scope\nwas fully applied?) then (Yes)
-          |TaskFlow|
+          |Paced|
           :Mark deletion outcome as resolved;
         else (No / Unable to confirm)
           |User|
           if (Retry deletion?) then (No — Cancel)
-            |TaskFlow|
+            |Paced|
             :Reconcile refreshed workspace, reminders (see 03.8),\nand Overdue count;
-            :Close Edit Modal if open and return to underlying\nworkspace (never return to a stale Edit Modal);
+            :Close Task Editor if open and return to underlying\nworkspace (never return to a stale Task Editor);
             stop
           else (Yes — Retry)
           endif
@@ -114,16 +114,16 @@ else (Delete task)
 
       |User|
       if (Refresh workspace to check?) then (Yes)
-        |TaskFlow|
+        |Paced|
         :Reload synchronized workspace data;
         |User|
         if (Confirmed requested deletion scope\nwas fully applied?) then (Yes)
-          |TaskFlow|
+          |Paced|
           :Mark deletion outcome as resolved;
         else (No / Unable to confirm)
           |User|
           if (Retry deletion?) then (No — Cancel)
-            |TaskFlow|
+            |Paced|
             :Dismiss Delete Confirmation and return to parent context\n(or underlying workspace if target no longer exists);
             stop
           else (Yes — Retry)
@@ -132,7 +132,7 @@ else (Delete task)
       else (No)
         |User|
         if (Retry deletion?) then (No — Cancel)
-          |TaskFlow|
+          |Paced|
           :Dismiss Delete Confirmation and return to parent context;
           stop
         else (Yes — Retry)
@@ -142,23 +142,23 @@ else (Delete task)
       :Show server error feedback;
       |User|
       if (Retry deletion?) then (No — Cancel)
-        |TaskFlow|
+        |Paced|
         :Dismiss Delete Confirmation and return to parent context;
         stop
       else (Yes — Retry)
       endif
     else (Accepted — permanently deleted)
-      |TaskFlow|
+      |Paced|
       :Mark deletion outcome as resolved;
     endif
 
-    |TaskFlow|
+    |Paced|
   repeat while (Deletion outcome resolved?) is (No — retry) not (Yes)
 
   :Synchronize workspace data across Timeline,\nTasks, Inbox, and Overdue;
   :Cancel and reconcile pending reminders for all\ndeleted tasks or occurrences (see 03.8);
   :Recalculate derived Overdue count\nfrom current synchronized task state;
-  :Close Delete Confirmation (and Task Modal if open)\nand return to originating view or drawer;
+  :Close Delete Confirmation (and Task Editor if open)\nand return to originating view or drawer;
   :Show deletion confirmation notice\n(reflecting whether newly deleted or already removed);
   stop
 endif

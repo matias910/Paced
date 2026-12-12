@@ -1,12 +1,12 @@
 @startuml
-title TaskFlow — 03.8b Reminder Lifecycle & Delivery
+title Paced — 03.8b Reminder Lifecycle & Delivery
 
 skinparam shadowing false
 skinparam roundcorner 8
 skinparam maxMessageSize 240
 scale max 3800 height
 
-|TaskFlow|
+|Paced|
 start
 :Lifecycle, session, or delivery trigger occurs;
 
@@ -16,7 +16,7 @@ if (Trigger type?) then (Logout or Session expired [03.2c])
 
 elseif (Trigger type?) then (Task or series lifecycle change\n[Create, Edit, Complete/Reopen, Delete,\nStop repeating, Move to Inbox, or Sync refresh])
   :Reconcile reminder schedule from live synchronized workspace\n(Category changes in 03.6 have no effect on reminders):\n- Deleted, Completed, or Unscheduled tasks -> cancel pending reminders\n- Recurring series -> resolve upcoming occurrences via 03.7b effective-schedule policy\n- Reopened task -> restore only if trigger is in future & not already delivered\n- Non-schedule edits (Title, Description, Priority, Effort) or toggling Off/On\n  for the same trigger -> preserve prior delivered identity\n- Reschedule or timing change to a new future trigger -> establish new\n  delivery identity (stable task/occurrence ID + effective trigger / timing policy)\n- Newly created or edited past trigger -> do not schedule retroactively;
-  :Observe eligible future triggers locally while TaskFlow\nremains continuously open (no closed-app delivery in V1);
+  :Observe eligible future triggers locally while Paced\nremains continuously open (no closed-app delivery in V1);
   stop
 
 elseif (Trigger type?) then (App opened or resumed\nafter inactivity)
@@ -55,7 +55,7 @@ else (Reminder trigger reached in\ncontinuously open session)
   else (Yes — confirmed eligible)
     :Step 2 — Determine delivery channel availability BEFORE claiming;
 
-    if (Available delivery channel\non this instance?) then (TaskFlow tab open & focused)
+    if (Available delivery channel\non this instance?) then (Paced tab open & focused)
       :Select In-app reminder alert channel\n(works regardless of browser desktop permission);
     elseif (Inactive/background tab AND\ndesktop notification permission Granted?) then (Yes)
       :Select Browser desktop notification channel;
@@ -92,8 +92,8 @@ else (Reminder trigger reached in\ncontinuously open session)
 
             |User|
             if (User interaction with alert?) then (Click / Open reminder)
-              |TaskFlow|
-              :Focus TaskFlow window / active tab;
+              |Paced|
+              :Focus Paced window / active tab;
 
               if (Authenticated session active &\nmatches notification's account?) then (No — expired or account mismatch)
                 :Handle expired session (03.2c) or ignore mismatched account;
@@ -101,7 +101,7 @@ else (Reminder trigger reached in\ncontinuously open session)
               else (Yes)
                 :Load latest synchronized task or occurrence state;
                 if (Task or occurrence still exists?) then (Yes)
-                  :Open Shared Task Modal (03.4a) with latest synchronized properties;
+                  :Open Shared Task Editor (03.4a) with latest synchronized properties;
                 elseif (Load failed / unavailable?) then (Yes)
                   :Show unavailable error with Retry (distinguish from deleted);
                 else (No — confirmed deleted elsewhere)
@@ -109,18 +109,18 @@ else (Reminder trigger reached in\ncontinuously open session)
                 endif
               endif
             else (Dismiss or ignore alert)
-              |TaskFlow|
+              |Paced|
               :Close alert without modifying task or reminder state;
             endif
             stop
 
           elseif (Presentation outcome?) then (Presentation failed)
-            |TaskFlow|
+            |Paced|
             :Release or expire unsuccessful local & shared claims\n(do not mark delivered — allows another eligible\ninstance to deliver within grace window if applicable);
             stop
 
           else (Presentation outcome uncertain)
-            |TaskFlow|
+            |Paced|
             :Do NOT blindly retry presentation (prevents duplicate alerts)\nand keep conservative claim state reconciled;
             stop
           endif

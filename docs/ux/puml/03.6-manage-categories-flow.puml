@@ -1,5 +1,5 @@
 @startuml
-title TaskFlow — 03.6 Manage Categories
+title Paced — 03.6 Manage Categories
 
 skinparam shadowing false
 skinparam roundcorner 8
@@ -9,7 +9,7 @@ start
 :Trigger category action in Tasks view\n("+ New category", or Edit / Delete on a custom category\n— Uncategorized is a permanent system group with no Edit/Delete);
 
 if (Selected action?) then (Create or Edit category)
-  |TaskFlow|
+  |Paced|
   if (Action mode?) then (Edit existing category)
     if (Category still exists in workspace?) then (No — deleted elsewhere)
       :Inform user category no longer exists;
@@ -27,7 +27,7 @@ if (Selected action?) then (Create or Edit category)
     :Enter or modify Category Name\nor choose Cancel / Save;
 
     if (User action?) then (Cancel / Close)
-      |TaskFlow|
+      |Paced|
       if (Form has unsaved changes?) then (No)
         :Close Category Modal and restore Tasks view context;
         stop
@@ -35,17 +35,17 @@ if (Selected action?) then (Create or Edit category)
         :Show "Discard unsaved changes?" confirmation\n(reuse 03.3 / 03.4a discard policy);
         |User|
         if (Confirm discard?) then (Yes — Discard)
-          |TaskFlow|
+          |Paced|
           :Discard edits, close Category Modal,\nand restore Tasks view context;
           stop
         else (No — Keep editing)
-          |TaskFlow|
+          |Paced|
           :Dismiss confirmation and keep Category Modal open;
         endif
       endif
 
     else (Submit / Save)
-      |TaskFlow|
+      |Paced|
       :Trim leading and trailing whitespace from name;
 
       if (Edit mode and trimmed name is\nidentical to saved name?) then (Yes — unchanged)
@@ -75,18 +75,18 @@ if (Selected action?) then (Create or Edit category)
             :Keep Category Modal open with input preserved\nand warn outcome is unknown (do not auto-replay);
             |User|
             if (Refresh workspace to verify?) then (Yes)
-              |TaskFlow|
+              |Paced|
               :Reload synchronized workspace data;
               |User|
               if (Confirmed category save\nwas already applied?) then (Yes)
-                |TaskFlow|
+                |Paced|
                 :Mark category save outcome as resolved;
               else (No / Unable to confirm)
-                |TaskFlow|
+                |Paced|
                 :Keep Category Modal open for manual retry or cancel;
               endif
             else (No)
-              |TaskFlow|
+              |Paced|
               :Keep Category Modal open for manual retry or cancel;
             endif
           else (Accepted — saved)
@@ -96,10 +96,10 @@ if (Selected action?) then (Create or Edit category)
       endif
     endif
 
-    |TaskFlow|
+    |Paced|
   repeat while (Category save resolved?) is (No — remain in modal) not (Yes)
 
-  :Synchronize categories and task labels across workspace\n(Tasks groups, Timeline badges, Drawers, Task Modal selector\n— renaming preserves all pending, completed, and recurring\ntask assignments without triggering recurrence scope);
+  :Synchronize categories and task labels across workspace\n(Tasks groups, Timeline badges, Drawers, Task Editor selector\n— renaming preserves all pending, completed, and recurring\ntask assignments without triggering recurrence scope);
   :Order custom categories alphabetically A-Z\n(Uncategorized remains permanently last);
   :Close Category Modal and restore Tasks view context\n(preserve active search, valid filters, and sort order);
 
@@ -111,7 +111,7 @@ if (Selected action?) then (Create or Edit category)
   stop
 
 else (Delete custom category)
-  |TaskFlow|
+  |Paced|
   if (Category still exists in workspace?) then (No — deleted elsewhere)
     :Inform user category no longer exists;
     :Refresh synchronized workspace data\n(prune confirmed deleted category from active filters);
@@ -123,12 +123,12 @@ else (Delete custom category)
 
   |User|
   if (Confirm permanent deletion?) then (No — Cancel)
-    |TaskFlow|
+    |Paced|
     :Dismiss confirmation and restore Tasks view context;
     stop
   else (Yes — Delete category)
     repeat
-      |TaskFlow|
+      |Paced|
       :Show deleting state and disable duplicate submission;
       :Send atomic delete category request\n(deletes category and unassigns all associated tasks together);
       :Clear deleting state;
@@ -142,7 +142,7 @@ else (Delete custom category)
         :Display server error feedback;
         |User|
         if (Retry deletion?) then (No — Cancel)
-          |TaskFlow|
+          |Paced|
           :Dismiss confirmation and restore Tasks view context;
           stop
         else (Yes — Retry)
@@ -151,16 +151,16 @@ else (Delete custom category)
         :Show error explaining deletion outcome is unknown\n(do not auto-replay);
         |User|
         if (Refresh workspace to verify?) then (Yes)
-          |TaskFlow|
+          |Paced|
           :Reload synchronized workspace data;
           |User|
           if (Confirmed category was\nalready deleted?) then (Yes)
-            |TaskFlow|
+            |Paced|
             :Mark deletion outcome as resolved;
           else (No / Unable to confirm)
             |User|
             if (Retry deletion?) then (No — Cancel)
-              |TaskFlow|
+              |Paced|
               :Dismiss confirmation and restore Tasks view context;
               stop
             else (Yes — Retry)
@@ -169,7 +169,7 @@ else (Delete custom category)
         else (No)
           |User|
           if (Retry deletion?) then (No — Cancel)
-            |TaskFlow|
+            |Paced|
             :Dismiss confirmation and restore Tasks view context;
             stop
           else (Yes — Retry)
@@ -179,7 +179,7 @@ else (Delete custom category)
         :Mark deletion outcome as resolved;
       endif
 
-      |TaskFlow|
+      |Paced|
     repeat while (Deletion outcome resolved?) is (No — retry) not (Yes)
 
     :Synchronize workspace atomically across all views\n(remove category and move all associated pending, completed,\nscheduled, unscheduled, and recurring tasks to Uncategorized;\nclears references from both recurring series definitions and\noccurrence-specific overrides without triggering recurrence scope);

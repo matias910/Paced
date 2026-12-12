@@ -1,5 +1,5 @@
 @startuml
-title TaskFlow — 03.2c Session Management (Logout & Expiration)
+title Paced — 03.2c Session Management (Logout & Expiration)
 
 skinparam shadowing false
 skinparam roundcorner 8
@@ -12,7 +12,7 @@ if (Session event?) then (Voluntary logout)
   :Open Account & Settings;
   :Select Logout;
 
-  |TaskFlow|
+  |Paced|
   :Show logging out state\nand disable duplicate submission;
   :Attempt server-side session invalidation;
 
@@ -31,7 +31,7 @@ else (Session expires)
   |User|
   :Perform protected action, edit form,\nor navigate workspace;
 
-  |TaskFlow|
+  |Paced|
   :Detect expired or invalid session;
   :Remember current protected route;
   :Clear local authentication state\nand cached private workspace data;
@@ -56,7 +56,7 @@ else (Session expires)
   |User|
   if (Log back in?) then (Yes)
     :Complete Login flow (see 03.2a);
-    |TaskFlow|
+    |Paced|
     :Restore remembered protected route\nand clear remembered route;
     :Reload fresh synchronized workspace data\nfrom server (do not replay interrupted requests);
     stop

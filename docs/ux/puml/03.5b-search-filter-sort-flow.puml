@@ -1,5 +1,5 @@
 @startuml
-title TaskFlow — 03.5b Tasks, Search, Filter & Sort
+title Paced — 03.5b Tasks, Search, Filter & Sort
 
 skinparam shadowing false
 skinparam roundcorner 8
@@ -8,7 +8,7 @@ skinparam roundcorner 8
 start
 :Open Tasks view (/tasks);
 
-|TaskFlow|
+|Paced|
 if (Tasks view state preserved\nfrom earlier in current session?) then (Yes)
   :Restore active search query, filters, and sort order;
 else (No — initial session entry)
@@ -16,7 +16,7 @@ else (No — initial session entry)
 endif
 
 repeat
-  |TaskFlow|
+  |Paced|
   if (Workspace tasks & categories need\nloading or retry requested?) then (Yes)
     :Show loading indicator and fetch\nsynchronized tasks & categories;
     :Clear loading indicator;
@@ -63,7 +63,7 @@ repeat
   endif
 
   if (Next event?) then (Automatic update\n[time passes, sync arrives, or return after inactivity])
-    |TaskFlow|
+    |Paced|
     :Run synchronization check on return after inactivity,\nre-evaluate derived Overdue state, active Overdue filter\nmatches, and global Overdue badge automatically;
 
   else (User action on Tasks view)
@@ -71,45 +71,45 @@ repeat
     :Perform Tasks view action;
 
     if (User action?) then (Type or edit search query)
-      |TaskFlow|
+      |Paced|
       :Update search query and re-evaluate results in real time;
 
     elseif (User action?) then (Toggle or update filters)
-      |TaskFlow|
+      |Paced|
       :Update active filter selections\n(OR within filter, AND across filters) and refresh results;
 
     elseif (User action?) then (Change sort field or direction)
-      |TaskFlow|
+      |Paced|
       :Update sort configuration and re-order tasks\nwithin each category group;
 
     elseif (User action?) then (Remove filter chip, clear search,\nor click "Clear all")
-      |TaskFlow|
+      |Paced|
       :Reset cleared search/filter criteria\n("Clear all" clears search & all filters,\npreserving selected sort order);
 
     elseif (User action?) then (Create, edit, complete,\nduplicate, or delete a task)
-      |TaskFlow|
+      |Paced|
       :Launch 03.3, 03.4a, 03.4b, or 03.4c\n(Tasks + prefills Unscheduled, Category + prefills category);
       :Re-evaluate search, filters, sorting, and empty states\n(if affected task is excluded by active filters,\nshow contextual confirmation with option to clear filters);
 
     elseif (User action?) then (Manage categories\n[Create / Edit / Delete])
-      |TaskFlow|
+      |Paced|
       :Launch 03.6 — Manage Categories\n(refresh groups and prune confirmed deleted category filters);
 
     elseif (User action?) then (Open Inbox or Overdue drawer)
-      |TaskFlow|
+      |Paced|
       :Open selected drawer (see 03.5c)\nwhile preserving Tasks search, filters, and sort;
 
     elseif (User action?) then (Retry failed load)
-      |TaskFlow|
+      |Paced|
       :Trigger synchronized workspace reload;
 
     else (Switch to Timeline or leave)
-      |TaskFlow|
+      |Paced|
       :Preserve active search, filters, and sort\nfor this authenticated session\n(cleared on logout or session expiry — see 03.2c);
     endif
   endif
 
-  |TaskFlow|
+  |Paced|
 repeat while (Remain on Tasks view?) is (Yes) not (Switch to Timeline [03.5a] or leave)
 stop
 

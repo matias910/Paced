@@ -36,7 +36,7 @@ Paced strictly separates three concepts for every occurrence:
 | **End Conditions** | Mutually exclusive: **Never**, **On a specific date** (inclusive, validated `>= actualFirstOccurrenceDate` to prevent zero-occurrence rules), or **After N occurrences** (`1–999`). |
 | **Occurrence Counting** | The initial occurrence counts as `#1`. Completed, overridden, individually deleted, and detached slots all consume their slot in `N`. |
 | **Scheduling Compatibility** | **Unscheduled** tasks cannot recur (switching to Unscheduled clears and disables recurrence). Switching **All-Day <-> Timed** preserves date-based recurrence rules. Past start dates and overlapping occurrences are allowed. Timed duration cap (`<= 23h 59m`, cross-midnight allowed) applies to every generated occurrence. |
-| **Draft Persistence & Preview** | Recurrence configuration modifies only the unsaved Shared Task Modal draft (persisted on Save). Live preview displays the **first few actual occurrence dates** (highlighting clamped or re-anchored dates). Toggling recurrence Off and back On before saving clears any pending *Stop repeating* flag. |
+| **Draft Persistence & Preview** | Recurrence configuration modifies only the unsaved Shared Task Editor draft (persisted on Save). Live preview displays the **first few actual occurrence dates** (highlighting clamped or re-anchored dates). Toggling recurrence Off and back On before saving clears any pending *Stop repeating* flag. |
 
 ---
 

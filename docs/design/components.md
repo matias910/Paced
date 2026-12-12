@@ -38,7 +38,7 @@ Snapshot from Figma's Foundations + Components page, 2026-12-12. Actual names an
 | [TimePicker](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/TaskFlow?node-id=28-953) | `TimePicker` | Start/due time selection |
 | [RecurrenceSelector](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/TaskFlow?node-id=28-1117) | `RecurrenceSelector` | Draft recurrence settings; spec governs |
 | [RecurrenceScopeDialog](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/TaskFlow?node-id=28-1153) | `RecurrenceScopeDialog` | Allowed scope; spec governs |
-| [ReminderSelector](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/TaskFlow?node-id=28-1180) | `ReminderSelector` | Correct due wording to start per #27 |
+| [ReminderSelector](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/TaskFlow?node-id=28-1180) | `ReminderSelector` | Timed offsets are anchored to start per #27 |
 | [SearchInput](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/TaskFlow?node-id=28-1289) | `SearchInput` | Query |
 | [SortControl](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/TaskFlow?node-id=28-1294) | `SortControl` | Field/direction |
 | [FilterPanel](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/TaskFlow?node-id=28-1299) | `FilterPanel` | Combined filters |

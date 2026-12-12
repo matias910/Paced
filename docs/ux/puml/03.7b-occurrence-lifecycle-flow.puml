@@ -1,10 +1,10 @@
 @startuml
-title TaskFlow — 03.7b Occurrence Lifecycle
+title Paced — 03.7b Occurrence Lifecycle
 
 skinparam shadowing false
 skinparam roundcorner 8
 
-|TaskFlow|
+|Paced|
 start
 :Lifecycle trigger occurs\n(View/drawer opened or navigated, task/series edited, completed,\nreopened, deleted, or detached, time crosses a schedule boundary,\nsynced data arrives, or user returns after inactivity);
 
@@ -51,7 +51,7 @@ endif
 if (Next lifecycle event?) then (User interacts with an occurrence)
   |User|
   :Select action on recurring occurrence\n(Complete/Reopen, Duplicate, Edit, Delete, Stop repeating, or Move to Inbox);
-  |TaskFlow|
+  |Paced|
   if (Action type?) then (Complete or Reopen)
     :Execute 03.4b — Complete & Reopen Task\n(affects only this single occurrence — no scope prompt);
     :Reconcile reminder for this occurrence only (see 03.8);
@@ -64,7 +64,7 @@ if (Next lifecycle event?) then (User interacts with an occurrence)
   endif
 
 else (Time crosses boundary or\nsynced workspace update arrives)
-  |TaskFlow|
+  |Paced|
   :Receive updated clock boundary or synchronized state;
 endif
 
