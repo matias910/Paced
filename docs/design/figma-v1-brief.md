@@ -1,7 +1,9 @@
-# TaskFlow V1 — Updated Figma Design Brief (Phase 04)
+# Paced V1 — Updated Figma Design Brief (Phase 04)
 
-**Authoritative Baseline:** TaskFlow Requirements Specification v1.0 & 20 Approved Phase 03 UX Diagrams (`03.1` – `03.9b`)  
-**Visual Foundation:** Figtree typography (8 Text Styles, tabular numerals for `Caption / Time`) · `#07895d` Brand Accent · Warm Paper Light / Deep Forest-Charcoal Dark Figma Color Variables · Calm, airy, Structured-inspired geometry
+> Historical Phase 04 planning brief. For the latest approved visual layouts, responsive behavior and documented discrepancies, see [developer handoff](handoff.md). Business and security rules remain authoritative; unresolved differences must be reconciled before sign-off. The visual layout descriptions below are historical, not instructions to rebuild the approved Figma screens.
+
+**Authoritative Baseline:** Paced Requirements Specification v1.0 & 20 Approved Phase 03 UX Diagrams (`03.1` – `03.9b`)  
+**Visual Foundation:** Figtree typography (10 Text Styles, tabular numerals for `Caption / Time`) · `#07895d` Brand Accent · Warm Paper Light / Deep Forest-Charcoal Dark Figma Color Variables · Calm, airy, Structured-inspired geometry
 
 ---
 
