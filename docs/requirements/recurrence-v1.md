@@ -1,8 +1,8 @@
-# TaskFlow V1 — Recurring Tasks Specification
+# Paced V1 — Recurring Tasks Specification
 
 **Status:** Approved (Authoritative Reference for Phase 03–05)  
 **Related UX Diagrams:** `03.7a-configure-recurrence-flow.puml`, `03.7b-occurrence-lifecycle-flow.puml`, `03.7c-edit-recurring-task-flow.puml`, `03.7d-delete-stop-recurrence-flow.puml`  
-**Aligned With:** TaskFlow Requirements Specification v1.0 (`FR-04.6`, `FR-04.7`, `US-SCHRCE-02`, `US-SCHRCE-04`, `US-SCHRCE-05`)
+**Aligned With:** Paced Requirements Specification v1.0 (`FR-04.6`, `FR-04.7`, `US-SCHRCE-02`, `US-SCHRCE-04`, `US-SCHRCE-05`)
 
 ---
 
@@ -16,7 +16,7 @@ Recurrence separates three distinct entities:
 
 ### Separation of Identity, Ordering, and Effective Schedule
 
-TaskFlow strictly separates three concepts for every occurrence:
+Paced strictly separates three concepts for every occurrence:
 
 1. **Stable Original Identity:** Identifies *which* original occurrence this is. Never tied to a mutable ordinal index; structural edits must never transfer completion states, overrides, or exclusions to unrelated occurrences.
 2. **Original Slot Order:** Determines *where* the occurrence belongs in the series sequence. All scope boundaries (*This occurrence*, *This & following*, splitting, truncation, scoped deletion, *Stop repeating*, and `After N occurrences` counting) evaluate strictly by original slot order—never by overridden effective date.
@@ -66,7 +66,7 @@ Applied consistently across Timeline, Tasks, Overdue, and Reminders (driven from
 ### View-Specific Representation
 
 - **Timeline (Day / Week):** Expands occurrences on demand for the visible date range (indefinite series are never infinitely materialized).
-- **Overdue Drawer & Global Badge:** Collects every pending past-due occurrence individually across all retained series. TaskFlow never silently drops or auto-completes missed occurrences.
+- **Overdue Drawer & Global Badge:** Collects every pending past-due occurrence individually across all retained series. Paced never silently drops or auto-completes missed occurrences.
 - **Inbox Drawer:** Excludes all active recurring occurrences (shows only standalone tasks and detached Inbox tasks).
 - **Tasks View (`/tasks`) Bounded Pipeline:**
   1. Collect eligible occurrences across all retained series:
