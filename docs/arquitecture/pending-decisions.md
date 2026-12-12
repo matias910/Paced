@@ -1,4 +1,4 @@
-# TaskFlow V1 — Deferred Technical & Architecture Decisions
+# Paced V1 — Deferred Technical & Architecture Decisions
 
 **Status:** Handed off from Phase 03 (UX & User Flow) to Phase 05 (Technical Architecture & Database Design)  
 **Purpose:** Track unresolved implementation and infrastructure decisions explicitly kept out of UX flows and Figma wireframes so they are resolved cleanly during backend, database, and frontend architecture design.
