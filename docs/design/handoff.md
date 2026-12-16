@@ -5,9 +5,9 @@ This is an implementation reference, not a new requirements specification. The a
 
 ## 1. Sources of truth
 
-- [Figma: Foundations + Components](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/TaskFlow?node-id=22-2), [component library](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/TaskFlow?node-id=26-2). The live variables, styles and component names were inspected for this draft.
+- [Figma: Foundations + Components](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/Paced?node-id=22-2), [component library](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/Paced?node-id=26-2). The live variables, styles and component names were inspected for this draft.
 - [GitHub repository](https://github.com/matias910/Paced), [scheduling #1](https://github.com/matias910/Paced/issues/1), [navigation #2](https://github.com/matias910/Paced/issues/2), [Figma design #3](https://github.com/matias910/Paced/issues/3), [historical original design brief](https://github.com/matias910/Paced/issues/3#issuecomment-7261950004), [approved recurrence specification](https://github.com/matias910/Paced/blob/main/docs/requirements/recurrence-v1.md).
-- Use approved requirements for business rules; use the approved Figma layouts for appearance and latest visual interaction decisions. Where those conflict, record a decision instead of silently choosing one. Stable repository, issue and Figma URLs may contain the historical name TaskFlow; the product name is Paced.
+- Use approved requirements for business rules; use the approved Figma layouts for appearance and latest visual interaction decisions. Where those conflict, record a decision instead of silently choosing one. The Figma file retains its historical URL slug for link stability; the product name throughout is Paced.
 
 ## 2. Design tokens — ready to review
 
@@ -36,15 +36,15 @@ See `components.md` for the live Figma inventory and proposed React mapping. Reu
 
 | Surface | Desktop | Tablet landscape | Tablet portrait | Mobile |
 |---|---|---|---|---|
-| Landing | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/TaskFlow?node-id=57-2446) | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/TaskFlow?node-id=97-8463) | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/TaskFlow?node-id=97-10343) | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/TaskFlow?node-id=97-11920) |
-| Login | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/TaskFlow?node-id=51-1830) | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/TaskFlow?node-id=88-7442) | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/TaskFlow?node-id=88-7541) | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/TaskFlow?node-id=88-7575) |
-| Day timeline | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/TaskFlow?node-id=41-2) | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/TaskFlow?node-id=71-4151) | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/TaskFlow?node-id=71-4351) | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/TaskFlow?node-id=71-4555) |
-| Week timeline | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/TaskFlow?node-id=65-3858) | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/TaskFlow?node-id=79-6611) | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/TaskFlow?node-id=79-6859) | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/TaskFlow?node-id=79-7045) |
-| Tasks | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/TaskFlow?node-id=45-250) | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/TaskFlow?node-id=79-5815) | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/TaskFlow?node-id=79-6125) | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/TaskFlow?node-id=79-6369) |
-| Create task | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/TaskFlow?node-id=45-1564) | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/TaskFlow?node-id=73-5088) | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/TaskFlow?node-id=73-5833) | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/TaskFlow?node-id=73-6384) |
-| Settings | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/TaskFlow?node-id=52-2291) | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/TaskFlow?node-id=90-8041) | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/TaskFlow?node-id=90-8248) | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/TaskFlow?node-id=90-8467) |
+| Landing | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/Paced?node-id=57-2446) | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/Paced?node-id=97-8463) | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/Paced?node-id=97-10343) | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/Paced?node-id=97-11920) |
+| Login | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/Paced?node-id=51-1830) | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/Paced?node-id=88-7442) | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/Paced?node-id=88-7541) | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/Paced?node-id=88-7575) |
+| Day timeline | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/Paced?node-id=41-2) | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/Paced?node-id=71-4151) | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/Paced?node-id=71-4351) | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/Paced?node-id=71-4555) |
+| Week timeline | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/Paced?node-id=65-3858) | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/Paced?node-id=79-6611) | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/Paced?node-id=79-6859) | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/Paced?node-id=79-7045) |
+| Tasks | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/Paced?node-id=45-250) | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/Paced?node-id=79-5815) | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/Paced?node-id=79-6125) | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/Paced?node-id=79-6369) |
+| Create task | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/Paced?node-id=45-1564) | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/Paced?node-id=73-5088) | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/Paced?node-id=73-5833) | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/Paced?node-id=73-6384) |
+| Settings | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/Paced?node-id=52-2291) | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/Paced?node-id=90-8041) | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/Paced?node-id=90-8248) | [Figma](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/Paced?node-id=90-8467) |
 
-Other states (dark, recovery, account, drawers, filters, loading/errors and confirmations) are in the existing Desktop, Tablet, Phone page. [Desktop expanded editor](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/TaskFlow?node-id=63-4265); [mobile expanded editor](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/TaskFlow?node-id=73-6463). These links refer to previously reviewed frames, not freshly rendered in this export.
+Other states (dark, recovery, account, drawers, filters, loading/errors and confirmations) are in the existing Desktop, Tablet, Phone page. [Desktop expanded editor](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/Paced?node-id=63-4265); [mobile expanded editor](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/Paced?node-id=73-6463). These links refer to previously reviewed frames, not freshly rendered in this export.
 
 ## 5. Responsive behavior contract
 
@@ -78,32 +78,34 @@ These are reference sizes, not final breakpoints. Pick breakpoints based on actu
 
 | ID | Evidence / mismatch | Proposed resolution (not yet approved) |
 |---|---|---|
-| H01 | #2, #3 and approved recurrence spec require category grouping; approved Figma Tasks is a flat list with a category column/filter. Category CRUD lacks a designed entry point. | Keep list design, group rows by category (A–Z, Uncategorized last); add Manage categories action inside Tasks with existing category editor/confirmation. Confirm grouping before editing design. |
-| H02 | #27 and #28 explicitly anchor timed reminders to start and require browser permission UI; Figma reminder labels refer to due time, and includes a notification center/snooze. | Change wording to before start; add permission state/actions; remove bell/center/snooze from V1 unless explicit scope change. Implement open-session delivery as specified, not background/closed-app notifications. |
-| H03 | #12, #13, #15 and older #3 comment defer recurrence/reminders, but approved recurrence-v1.md and #23–25, #27–28 explicitly include them in V1. | Keep approved authoritative recurrence and reminder scope, update stale tickets after approval. Duplicate recurrence/reminder copying must follow the full approved rules, not assumptions. |
-| H04 | #2 confirms Day/Week; #44 describes unresolved 3-Day/Month. | Defer #44 beyond V1 unless user explicitly changes scope. |
-| H05 | #38 requires System default and local persistence; Figma settings shows Light/Dark examples. | Add System option; theme init before first paint; no cloud sync. This is an existing requirement, not a new feature. |
-| H06 | #2 describes Account & Settings as an overlay returning to the origin; Figma uses full workspace pages. | Keep approved visual settings/account layout but retain origin view/drawer and restore on exit; confirm navigation behavior. |
-| H07 | #6 requires email/password/confirmation; Figma registration includes name field. | Decide if name is optional or remove it; do not require an extra field without approval. |
-| H08 | #1/#26 and #3 require timed overlap, all-day and cross-midnight handling; current high-fidelity examples don't demonstrate all. | Use requirements and validate real React layouts with representative test data; add targeted Figma state only if necessary to clarify behavior. |
-| H09 | User approved sidebar counts, but their exact semantics were assistant proposals; recurrence spec bounds Tasks results and counts overdue globally across retained series. | Confirm global vs selected date, whether Pending includes overdue, and how recurring representative counts work. Never count infinitely many future occurrences. |
-| H10 | #3 comment contains older centered modal, header, and scope decisions that differ from later approved design. | Update issue #3 and navigation documentation to reflect agreed sidebar, nonmodal editors and responsive layouts. Keep unresolved business rules open. |
+| H01 | Category grouping and management entry point. | **Outstanding product-owner decision.** Preserve grouping only after selecting the presentation; no standalone Categories route. |
+| H02 | Reminder start-time wording and browser-permission UI; no notification center/snooze. | **Fully resolved and documented.** Timed offsets anchor to task start; open-session delivery is V1. |
+| H03 | Recurrence/reminder scope versus stale task tickets. | **Fully resolved and documented.** V1 recurrence and reminders remain authoritative; duplication follows 03.4c. |
+| H04 | 3-Day/Month Timeline scope. | **Explicitly deferred feature.** #44 remains V1.5 and requires explicit product approval for promotion. |
+| H05 | Light/Dark/System theme and device-local persistence. | **Fully resolved and documented.** System is default and initializes before first paint. |
+| H06 | Settings navigation and return-to-origin behavior. | **Outstanding product-owner decision.** Keep visual settings and origin restoration; confirm the navigation pattern. |
+| H07 | Registration name field. | **Outstanding product-owner decision.** It is not required; omit or make optional only after approval. |
+| H08 | All-day, overlap, cross-midnight and edge visual coverage. | **Implementation and targeted-design checkpoint.** Requirements are approved; React stress states validate layouts. |
+| H09 | Sidebar counter semantics. | **Outstanding product-owner decision.** Global/selected scope and recurring representative counts require approval. |
+| H10 | Historical issue/comment versus latest nonmodal/sidebar design. | **Implementation checkpoint and documentation resolved.** Issue #3 must remain open until remaining gates are approved. |
 
 ## 8. Handoff completion gates
 
 - [x] Live Figma token export and proposed React component inventory.
 - [x] Reference viewport and interaction rules recorded; Figma prototype intentionally skipped.
 - [x] Live GitHub discrepancies identified.
-- [ ] Resolve H01–H10 and update relevant requirements/issues; check the complete approved recurrence/lifecycle documentation when implementing.
+- [ ] Resolve outstanding H01, H06, H07 and H09 decisions; H02–H05 and H10 are documented, with H08 as an implementation/targeted-design checkpoint.
 - [ ] Export original logo asset and confirm font/icon integration approach.
 - [ ] Finalize edge-case acceptance tests and component/state coverage; retain implementation tickets for keyboard navigation, focus, touch, long titles, overflow, loading/stale/error and both themes.
 - [ ] Review handoff with product owner; place approved docs in repository (proposed `docs/design/`); close design issue #3 only after its design acceptance criteria are reconciled. Do not close implementation issues yet.
 - [ ] Move to Phase 05 (data model and API/auth architecture); do not design database schema from visual variants.
 
+Technology decisions are recorded in [`docs/architecture/technology-decisions.md`](../architecture/technology-decisions.md).
+
 The original export did not alter Figma. This review draft is staged in GitHub; see the reconciliation addendum. CSS is a reference, not a compiled application stylesheet; the mapping and outstanding choices remain subject to review.
 ## 9. Reconciliation addendum (2026-12-12)
 
-- Product is **Paced** (formerly TaskFlow). Historical URLs still point to the existing repository and Figma file; do not create a second repository or replace issue IDs.
+- Product is **Paced**. Existing Figma URL slugs retain their historical name for link stability; do not create a second repository or replace issue IDs.
 - Confirmed scope follows the newer approved requirements and Phase 03 flows, not the outdated initial issue #3 comment. Day/Week, category CRUD, recurrence and open-session reminders remain in V1; 3-day/month, notification history/snooze, custom colors/icons and advanced personalization are deferred. Duplication copies effective saved properties and a compatible reminder, resets status to Pending and recurrence to Off (03.4c).
 - The final Figma sidebar, responsive nonmodal editors, mobile full-screen editor and landing layout supersede the earlier visual layout. Preserve exact origin context when returning from task editing or account screens. Category grouping remains required by the recurrence spec; use grouped task rows as a proposed implementation of the approved list design, not a separate Categories route.
 - Do not require a registration display name; omit it or treat it as optional pending explicit product decision. Global overdue is approved; proposed completed/pending counts use the bounded Tasks collection, pending excluding overdue and including ongoing. Confirm final counter scope before implementation.
