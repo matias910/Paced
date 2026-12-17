@@ -29,10 +29,13 @@ state "Authenticated Workspace" as Workspace {
     • Home (maps to /timeline)
     • Tasks
     • Inbox
-    • Task counters
+    • Workspace-wide Pending, Completed & Overdue counters
+      (independent of selected date, filters & pagination)
     • Settings
     • My Account
-    • No standalone Categories page
+    • Tasks grouped alphabetically by category,
+      Uncategorized last; preserve approved Figma list style
+    • Category CRUD within Tasks; no standalone Categories page
   end note
 
   state "Primary Views" as PrimaryViews {
@@ -122,6 +125,9 @@ note right of Workspace
   • Completing a save, confirming deletion, or closing Task Editor
     returns the user to the exact originating view or drawer
     (e.g., Inbox Drawer -> Task Editor -> Save -> Inbox Drawer)
+  • Settings and My Account use their approved Figma page layouts;
+  on exit restore exact workspace context, including selected date,
+  active filters, and relevant drawer state
   • Canceling a nested confirmation returns to its parent overlay
     rather than closing everything (e.g., canceling task deletion or
     recurrence scope returns to Task Editor; canceling category
@@ -135,6 +141,11 @@ note right of Workspace
   • Larger screens use seven-column Week; mobile stacks the weekly agenda by day
   • Task details/editors and Inbox/Overdue drawers adapt without background blur
   • Mobile task editors use full-screen forms; details/deletion use bottom sheets
+  • Pending excludes overdue and includes ongoing/unscheduled items;
+    recurring Pending uses bounded representatives. Overdue counts
+    every pending overdue task/occurrence. Completed counts all retained
+    completed tasks/occurrences. Deduplicate by stable occurrence identity;
+    never materialize an infinite future series; overdue is derived.
 end note
 
 RouteGuard --> Auth : Unauthenticated\n(/, /auth, /timeline, /tasks)

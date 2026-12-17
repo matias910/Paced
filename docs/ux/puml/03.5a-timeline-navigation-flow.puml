@@ -26,7 +26,7 @@ repeat
       :Handle expired session (see 03.2c);
       stop
     elseif (Load succeeded?) then (Yes)
-      :Store fresh synchronized tasks for visible range\nand derive global Overdue badge from workspace-wide data;
+      :Store fresh synchronized tasks for visible range\nand update workspace-wide Pending, Completed & Overdue counters\n(independent of selected date, filters & pagination;\nrecurring counts use bounded representatives and stable identities);
     else (No — load failed)
       :Check whether cached tasks exist\nfor this exact visible date range\n(never show a different period's cached tasks);
     endif
@@ -50,7 +50,7 @@ repeat
 
   if (Next event?) then (Automatic update\n[time passes, sync arrives, or return after inactivity])
     |Paced|
-    :Run synchronization check on return after inactivity,\nre-evaluate derived Overdue indicators on Timeline,\nand update workspace-wide Overdue badge automatically;
+    :Run synchronization check on return after inactivity,\nre-evaluate derived Overdue indicators on Timeline,\nand update workspace-wide Pending, Completed & Overdue counters;
 
   else (User action on Timeline)
     |User|

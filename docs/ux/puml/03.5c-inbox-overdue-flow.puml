@@ -26,7 +26,7 @@ repeat
       :Handle expired session (see 03.2c);
       stop
     elseif (Load or refresh succeeded?) then (Yes)
-      :Update synchronized workspace data\nand global Overdue badge count;
+      :Update synchronized workspace data\nand workspace-wide Pending, Completed & Overdue counters;
     else (No — load or refresh failed)
       :Check whether cached synchronized task data exists;
     endif
@@ -54,7 +54,7 @@ repeat
       endif
 
     else (Overdue Drawer)
-      :Select all Pending tasks currently satisfying\nderived overdue condition (All-Day: local day ended,\nTimed: due time passed, never Completed or Unscheduled);
+      :Select every pending task and occurrence currently satisfying\nderived overdue condition (All-Day: local day ended,\nTimed: due time passed, never Completed or Unscheduled;\nrecurring occurrences deduplicated by stable identity);
       :Order items: Earliest missed deadline first\n(stable secondary sort: creation date, then immutable ID);
 
       if (Overdue tasks exist?) then (No — empty)
@@ -67,7 +67,7 @@ repeat
 
   if (Next event?) then (Automatic update\n[time passes, task op completes, sync arrives, or return after inactivity])
     |Paced|
-    :Run synchronization check on return after inactivity,\nre-evaluate derived Inbox & Overdue membership live,\nand update global Overdue badge automatically\n(badge also updates live while drawers are closed);
+    :Run synchronization check on return after inactivity,\nre-evaluate derived Inbox & Overdue membership live,\nand update workspace-wide Pending, Completed & Overdue counters\n(counters also update live while drawers are closed);
 
   else (User action in drawer)
     |User|

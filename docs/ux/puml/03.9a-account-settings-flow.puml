@@ -8,10 +8,10 @@ scale max 3800 height
 
 |User|
 start
-:Open Account & Settings from persistent workspace chrome\n(from Timeline, Tasks, or over an active drawer;\nsettings inherit global 03.2c session-expiration handling);
+:Open Settings or My Account from persistent workspace chrome\n(from Timeline, Tasks, or over an active drawer;\nsettings inherit global 03.2c session-expiration handling);
 
 |Paced|
-:Open Account & Settings overlay\n(preserve exact originating view or drawer context;\nstored device-local theme is initialized on initial app load including /auth);
+:Open the approved Settings or My Account Figma page layout\n(preserve exact origin: workspace, selected date, active filters,\nand relevant drawer state; stored device-local theme is initialized\non initial app load including /auth);
 :Display V1 Settings sections:\n- Account: registered email (Change email deferred to V2, no profile photo)\n- Appearance: Light / Dark / System (default System, device-local storage)\n- Notifications: current browser desktop permission status & open-app notice\n- Session: Log out\n- Danger zone: Delete account;
 
 repeat
@@ -113,7 +113,7 @@ repeat
 
     else (Close Account & Settings)
       |Paced|
-      :Close Account & Settings overlay and restore\nexact originating workspace view or drawer;
+      :Close Settings / My Account and restore\nexact originating workspace, selected date, active filters,\nand relevant drawer state;
     endif
   endif
 

@@ -1,26 +1,39 @@
 # Paced — Technology Decisions
 
-**Status:** Approved for Phase 05 planning
-**Scope:** Platform and infrastructure choices only; application implementation has not started.
+**Status:** Approved direction for Phase 05
+**Scope:** Technology choices only; no application implementation, provisioning, or schema design is included.
 
-## Approved stack
+## Approved application stack
 
-- **Frontend framework:** React
-- **Frontend build tool:** Vite
-- **Backend framework:** Django
-- **Backend API:** Django REST Framework
-- **Database engine:** PostgreSQL; MySQL/MariaDB are replaced
+- **Frontend:** React with Vite
+- **Backend:** Django with Django REST Framework
+- **Database engine:** PostgreSQL
 - **API description:** OpenAPI
 - **Containerization:** Docker
 - **Automation:** GitHub Actions
+
+## Hosting
+
 - **Initial frontend hosting:** Cloudflare Pages
-- **Currently planned production frontend hosting:** Vercel
+- **Planned production frontend hosting:** Vercel
+- **Backend hosting platform:** DigitalOcean App Platform
 
-## Candidates and pending approvals
+## Approved testing stack
 
-- **Backend hosting candidate:** DigitalOcean
-- **Database hosting:** Subject to approval
-- **Backend hosting details:** Subject to approval
-- **Automated testing tools:** Subject to approval
+- **Backend:** Pytest and pytest-django
+- **Database integration:** Separate PostgreSQL test database
+- **API:** Django REST Framework testing utilities
+- **Frontend:** Vitest and React Testing Library
+- **End-to-end:** Playwright
+- **Automation:** GitHub Actions
+- **Manual validation:** Exploratory, usability, and responsive testing remain mandatory.
 
-These decisions establish the Phase 05 implementation direction without selecting an application architecture or database schema. Database migrations, application scaffolding and production configuration are separate implementation activities.
+## Decisions remaining for Phase 05
+
+- Database hosting provider
+- Email delivery provider
+- Production observability
+- Specific infrastructure configuration
+- Application architecture pattern
+
+These choices establish the Phase 05 direction without selecting a schema or infrastructure configuration. Provisioning, dependency installation, migrations, scaffolding, and application functionality remain separate implementation work.

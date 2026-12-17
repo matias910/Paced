@@ -9,7 +9,7 @@ Paced is a full-stack personal task planner with scheduling, categories, recurre
 - Phase 03 — Complete.
 - Phase 04.1–04.6 — Visually approved.
 - Phase 04.7 — Interactive Figma prototype intentionally skipped; interactions are tested in the working application.
-- Phase 04.9 — Final handoff reconciliation; closure remains gated by approved product decisions and the original Paced logo export.
+- Phase 04 — Product decisions reconciled; the original Paced vector-logo export and regenerated PlantUML PNG exports remain handoff gates. Phase 06 edge-case and accessibility validation is documented as implementation acceptance criteria.
 - Phase 05 — Technical Architecture is next.
 
 ## Documentation
@@ -20,6 +20,7 @@ Paced is a full-stack personal task planner with scheduling, categories, recurre
 - [V1 design brief](docs/design/figma-v1-brief.md)
 - [Approved recurrence specification](docs/requirements/recurrence-v1.md)
 - [Pending architecture decisions](docs/architecture/pending-decisions.md)
+- [Approved technology decisions](docs/architecture/technology-decisions.md)
 - [UX flows](docs/ux/puml/)
 - [Figma design](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/Paced)
 

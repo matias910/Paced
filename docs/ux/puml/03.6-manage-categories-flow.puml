@@ -7,6 +7,7 @@ skinparam roundcorner 8
 |User|
 start
 :Trigger category action in Tasks view\n("+ New category", or Edit / Delete on a custom category\n— Uncategorized is a permanent system group with no Edit/Delete);
+:Keep the approved Figma task-list visual language;\nTasks groups are ordered alphabetically,\nwith Uncategorized last (no standalone Categories page);
 
 if (Selected action?) then (Create or Edit category)
   |Paced|

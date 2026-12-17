@@ -61,7 +61,7 @@ repeat
   elseif (Selected action?) then (Register)
     repeat
       |User|
-      :Enter email, password,\nand confirm password;
+      :Enter email, password,\nand confirm password\n(no display-name field);
       :Submit Registration form;
 
       |Paced|
@@ -79,7 +79,7 @@ repeat
         elseif (Registration rejected by server?\n[e.g., email unavailable]) then (Yes)
           :Show generic registration rejection\n(do not reveal whether email is registered;\nsuggest logging in or recovering password);
         else (Accepted — account created)
-          :Create account\n(no email verification in V1 —\ndocumented trade-off);
+          :Create account with email and password only\n(no display name or email verification in V1);
           :Establish authenticated session;
           :Redirect to remembered protected route\n(or /timeline by default);
           :Clear remembered protected route;

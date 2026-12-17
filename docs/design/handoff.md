@@ -1,7 +1,7 @@
 # Paced — Developer handoff
-**Phase 04.9 · Final reconciliation · 2026-12-17**
+**Phase 04 · Product-owner decisions incorporated · 2026-12-17**
 
-This is an implementation reference, not a new requirements specification. The approved visual design is complete at the four reference viewports. Phase 04.7 (clickable Figma prototype) is intentionally skipped; interaction testing will happen in the running application. This reconciliation identifies the remaining product decisions and implementation checkpoints before Phase 04 sign-off.
+This is an implementation reference, not a new requirements specification. The approved visual design is complete at the four reference viewports. Phase 04.7 (clickable Figma prototype) is intentionally skipped; interaction testing will happen in the running application. This reconciliation records the approved product decisions and the remaining asset/implementation gates for Phase 04.
 
 ## 1. Sources of truth
 
@@ -55,7 +55,7 @@ Other states (dark, recovery, account, drawers, filters, loading/errors and conf
 | 834 × 1194 | Collapsed; open reflows content | Left gutter | 7 columns | Lower/right panel |
 | 390 × 844 | Full-screen navigation when open | Start time within compact card | Vertical agenda grouped by day | Full-screen form |
 
-These are reference sizes, not final breakpoints. Pick breakpoints based on actual fit in React; test 320px through desktop, intermediate widths and landscape/portrait changes. Use scrolling areas, not cropped fixed-height content. The persistent desktop sidebar exposes Home, Tasks, Inbox, task counters, Settings and My Account. Home maps to the Timeline workspace. Inbox/Overdue/filters use right-side drawers on larger widths and bottom sheets on phones. Auth uses split illustration/form on desktop and tablet landscape, and a single centered form on portrait/mobile. There is no standalone Categories page.
+These are reference sizes, not final breakpoints. Pick breakpoints based on actual fit in React; test 320px through desktop, intermediate widths and landscape/portrait changes. Use scrolling areas, not cropped fixed-height content. The persistent desktop sidebar exposes Home, Tasks, Inbox, workspace-wide task counters, Settings and My Account. Home maps to the Timeline workspace. Inbox/Overdue/filters use right-side drawers on larger widths and bottom sheets on phones. Auth uses split illustration/form on desktop and tablet landscape, and a single centered form on portrait/mobile. There is no standalone Categories page.
 
 ## 6. Key interaction contracts
 
@@ -64,11 +64,11 @@ These are reference sizes, not final breakpoints. Pick breakpoints based on actu
 - Selecting a task opens nonmodal right-side details, not edit. Details actions: Edit, Complete (or Reopen), Duplicate and Delete. Delete needs confirmation. Duplicate opens an independent unsaved draft that copies effective saved properties and compatible reminder settings, resets status to Pending and recurrence to Off, and is not persisted until saved. Shared editor is reused for create/edit/duplicate.
 - Desktop: details and compact create/edit/duplicate editors sit below a full-width weekday strip when More Properties is collapsed. Expanding More Properties narrows the weekday strip and lifts the editor. Task deletion uses the approved nonmodal confirmation treatment. There is no background blur for task creation, editing, duplication or deletion. Preserve the visible timeline and exact originating workspace/drawer context; use a scrollable form when content exceeds height. Tablet landscape follows the desktop layout with collapsed navigation; tablet portrait places the panel lower; phone uses bottom sheets for details/deletion and a full-screen editor. Larger screens show a seven-column Week agenda; mobile stacks the weekly agenda by day.
 - Do not store overdue/ongoing as independent completion states. #1: persisted status pending/completed; derive overdue only when pending and now > dueAt (all-day after end of local date). Unscheduled never overdue. Timed start and due required, UTC, due strictly later, duration ≤23h59m. All-day uses floating date; Inbox clears scheduling fields. Completion preserves schedule; reopen reevaluates. Overlap and cross-midnight are allowed. Elapsed icon fill is a derived, clamped time-progress indicator, not completion percentage.
-- Search title and description; combine filters by category, priority, effort, status, date; sort name/due/priority/effort in both directions (#34–36). Category deletion preserves tasks as Uncategorized. Grouping and category CRUD entry points require reconciliation below.
+- Search title and description; combine filters by category, priority, effort, status, date; sort name/due/priority/effort in both directions (#34–36). Category deletion preserves tasks as Uncategorized. `/tasks` groups tasks alphabetically by category, with Uncategorized last, while retaining the approved Figma task-list visual language. Category CRUD is managed within Tasks; there is no standalone Categories page.
 - Keep unsaved drafts after failed saves. Inline field errors; explicit submitting/saving status; retry after a known failure, verify uncertain outcomes. Distinguish unavailable/stale data from an empty list. No implied offline persistence.
 
 ### Authentication and themes
-- Follow #6–11: neutral registration/recovery errors; no account enumeration. Password 15–128 characters, spaces/symbols allowed, no forced classes. Recovery code 6 digits, 10-minute expiry, 60-second resend cooldown, five invalid attempts invalidate code; reset authorization is temporary and reset-only. Successful reset returns to Login; successful change password invalidates all sessions and returns to Auth. Account deletion requires current password and irreversible acknowledgement; no automatic replay after unknown outcome. Clear private cache/session on sign-out and unknown sensitive-operation outcomes as specified. Backend mechanisms belong to Phase 05.
+- Follow #6–11: registration uses email, password and password confirmation only; there is no display-name field. Use neutral registration/recovery errors; do not enumerate accounts. Password 15–128 characters, spaces/symbols allowed, no forced classes. Recovery code 6 digits, 10-minute expiry, 60-second resend cooldown, five invalid attempts invalidate code; reset authorization is temporary and reset-only. Successful reset returns to Login; successful change password invalidates all sessions and returns to Auth. Account deletion requires current password and irreversible acknowledgement; no automatic replay after unknown outcome. Clear private cache/session on sign-out and unknown sensitive-operation outcomes as specified. Backend mechanisms belong to Phase 05.
 - #38: Light, Dark, System (default); immediate application, local device persistence even after logout, apply before first paint on every route. CSS snapshot contains two resolved palettes, not a third palette. Resolve System at runtime. Do not cloud-sync theme preference in V1.
 
 ### Landing
@@ -76,18 +76,18 @@ These are reference sizes, not final breakpoints. Pick breakpoints based on actu
 
 ## 7. Reconciliation register — do not silently resolve
 
-| ID | Evidence / mismatch | Proposed resolution (not yet approved) |
+| ID | Reconciliation item | Status and resolution |
 |---|---|---|
-| H01 | Category grouping and management entry point. | **Outstanding product-owner decision.** Preserve grouping only after selecting the presentation; no standalone Categories route. |
+| H01 | Category grouping and management entry point. | **Fully resolved and documented.** Group Tasks alphabetically by category, Uncategorized last, using the approved Figma list visual language. Category CRUD remains inside Tasks; no standalone Categories page. |
 | H02 | Reminder start-time wording and browser-permission UI; no notification center/snooze. | **Fully resolved and documented.** Timed offsets anchor to task start; open-session delivery is V1. |
 | H03 | Recurrence/reminder scope versus stale task tickets. | **Fully resolved and documented.** V1 recurrence and reminders remain authoritative; duplication follows 03.4c. |
 | H04 | 3-Day/Month Timeline scope. | **Explicitly deferred feature.** #44 remains V1.5 and requires explicit product approval for promotion. |
 | H05 | Light/Dark/System theme and device-local persistence. | **Fully resolved and documented.** System is default and initializes before first paint. |
-| H06 | Settings navigation and return-to-origin behavior. | **Outstanding product-owner decision.** Keep visual settings and origin restoration; confirm the navigation pattern. |
-| H07 | Registration name field. | **Outstanding product-owner decision.** It is not required; omit or make optional only after approval. |
+| H06 | Settings navigation and return-to-origin behavior. | **Fully resolved and documented.** Use the approved Settings and My Account Figma layouts; restore the exact origin, including selected date, active filters, and relevant drawer state. |
+| H07 | Registration name field. | **Fully resolved and documented.** Registration is email, password, and password confirmation only; no display-name field. |
 | H08 | All-day, overlap, cross-midnight and edge visual coverage. | **Implementation and targeted-design checkpoint.** Requirements are approved; React stress states validate layouts. |
-| H09 | Sidebar counter semantics. | **Outstanding product-owner decision.** Global/selected scope and recurring representative counts require approval. |
-| H10 | Historical issue/comment versus latest nonmodal/sidebar design. | **Implementation checkpoint and documentation resolved.** Issue #3 must remain open until remaining gates are approved. |
+| H09 | Sidebar counter semantics. | **Fully resolved and documented.** Counters are workspace-wide and independent of date, filters, and pagination; use the approved overdue, pending, completed, and stable occurrence identity rules. |
+| H10 | Historical issue/comment versus latest nonmodal/sidebar design. | **Implementation checkpoint and documentation resolved.** Approved Figma layouts and later requirements take precedence; keep issue #3 open until closure is explicitly authorized. |
 
 The register is reconciled against the approved recurrence specification, the latest navigation and scheduling decisions, and the reviewed Phase 03 UX exports. Outdated issue text and historical comments are not authoritative where they conflict with those sources.
 
@@ -95,34 +95,37 @@ The register is reconciled against the approved recurrence specification, the la
 
 | Area | Status |
 |---|---|
-| Category management and grouping | Product decision plus implementation coverage; keep category CRUD in `/tasks`, with no standalone Categories page. |
-| Recurrence scope selection | Component and approved 3-option scope behavior documented; validate the restricted enabled states in React. |
-| Reminder configuration and browser permission | V1 behavior and the separate permission states are documented. Permission denied/unsupported guidance and denied-grant transitions are React implementation checkpoints. |
-| All-day, overlapping and cross-midnight tasks | Requirements are approved. Layout stress and interaction behavior must be validated in React across desktop and mobile. |
-| Loading, empty, stale, unavailable and error states | Targeted implementation coverage; no new Figma prototype is required. |
-| Keyboard navigation, focus and accessibility | Component and state expectations remain implementation checkpoints, including focus return, icon-button labels, reduced motion and reflow. |
-| Light, Dark and System themes | Approved; validate both palettes and pre-paint System resolution in React. |
-| Original Paced logo | The original vector asset export is a remaining handoff gate. No logo source file is present in the repository. |
+| Category management and grouping | Approved interaction and CRUD rules are documented. Phase 06 must validate grouped list presentation, category CRUD, confirmation, and delete-to-Uncategorized behavior. |
+| Recurrence scope selection | Component and approved 3-option scope behavior documented; Phase 06 must validate restricted and enabled scope states. |
+| Reminder configuration and browser permission | V1 behavior and separate permission states documented. Phase 06 must cover denied/unsupported guidance, permission transitions, and in-app fallback. |
+| All-day, overlapping and cross-midnight tasks | Requirements are approved. Phase 06 must validate layouts and interactions on desktop and mobile. |
+| Loading, empty, stale, unavailable and error states | Phase 06 acceptance criteria: distinguish each state, preserve stale data correctly, provide retry where appropriate, and never represent unavailable data as empty. No new Figma prototype is required. |
+| Keyboard navigation, focus and accessibility | Phase 06 acceptance criteria: keyboard-operable controls, visible and restored focus, accessible names/states, reduced motion, and usable reflow. |
+| Light, Dark and System themes | Approved; Phase 06 must validate both palettes and pre-paint System resolution on every route. |
+| Original Paced logo | [Light preview](assets/paced-logo-light-preview.png), [dark preview](assets/paced-logo-dark-preview.png) and [transparent app icon](assets/paced-app-icon.png) are supplied raster PNGs and are included under `assets/`. The original vector logo export remains outstanding. |
 
 ## 8. Handoff completion gates
 
 - [x] Live Figma token export and proposed React component inventory.
 - [x] Reference viewport and interaction rules recorded; Figma prototype intentionally skipped.
 - [x] Live GitHub discrepancies identified.
-- [ ] Resolve outstanding H01, H06, H07 and H09 decisions; H02–H05 and H10 are documented, with H08 as an implementation/targeted-design checkpoint.
-- [ ] Export the original Paced vector logo asset and confirm font/icon integration.
-- [ ] Finalize edge-case acceptance tests and component/state coverage; retain implementation tickets for keyboard navigation, focus, touch, long titles, overflow, loading/stale/error and both themes.
-- [ ] Review handoff with product owner; place approved docs in repository (proposed `docs/design/`); close design issue #3 only after its design acceptance criteria are reconciled. Do not close implementation issues yet.
+- [x] Reconcile and document product decisions H01, H06, H07 and H09.
+- [x] Add supplied Paced raster logo previews and transparent app icon; original vector logo export remains an asset gate.
+- [ ] Preserve the Phase 06 acceptance criteria in §7.1 for edge cases, recurrence, reminders, themes, accessibility, responsive behavior and data states.
+- [ ] Product-owner decisions incorporated. Keep design issue #3 open until final closure is explicitly authorized; do not close implementation issues.
 - [ ] Move to Phase 05 (data model and API/auth architecture); do not design database schema from visual variants.
 
-Technology decisions are recorded in [`docs/architecture/technology-decisions.md`](../architecture/technology-decisions.md).
+Technology decisions are recorded in [Technology Decisions](../architecture/technology-decisions.md).
 
-The original export did not alter Figma. This review draft is staged in GitHub; see the reconciliation addendum. CSS is a reference, not a compiled application stylesheet; the mapping and outstanding choices remain subject to review.
-## 9. Reconciliation addendum (2026-12-12)
+CSS is a reference, not a compiled application stylesheet. The approved decision record supersedes older draft notes. Six PlantUML flow sources were updated in this reconciliation; their PNG exports still require regeneration because no PlantUML renderer is available in the current environment.
+
+## 9. Final reconciliation (2026-12-17)
 
 - Product is **Paced**. Existing Figma URL slugs retain their historical name for link stability; do not create a second repository or replace issue IDs.
 - Confirmed scope follows the newer approved requirements and Phase 03 flows, not the outdated initial issue #3 comment. Day/Week, category CRUD, recurrence and open-session reminders remain in V1; 3-day/month, notification history/snooze, custom colors/icons and advanced personalization are deferred. Duplication copies effective saved properties and a compatible reminder, resets status to Pending and recurrence to Off (03.4c).
-- The final Figma sidebar, responsive nonmodal editors, mobile full-screen editor and landing layout supersede the earlier visual layout. Preserve exact origin context when returning from task editing or account screens. Category grouping remains required by the recurrence spec; use grouped task rows as a proposed implementation of the approved list design, not a separate Categories route.
-- Do not require a registration display name; omit it or treat it as optional pending explicit product decision. Global overdue is approved; proposed completed/pending counts use the bounded Tasks collection, pending excluding overdue and including ongoing. Confirm final counter scope before implementation.
+- The final Figma sidebar, responsive nonmodal editors, mobile full-screen editor and landing layout supersede the earlier visual layout. Settings and My Account use the approved Figma page layouts; restore exact originating workspace context, including selected date, active filters and relevant drawer state.
+- Tasks are grouped alphabetically by category with Uncategorized last, retaining the approved Figma task-list visual language. Category management and CRUD remain within Tasks, with no standalone Categories page.
+- Registration uses email, password and password confirmation only; no display-name field is present.
+- All sidebar counters are workspace-wide, independent of selected date, filters and pagination. Overdue counts every pending overdue task and recurring occurrence. Pending excludes overdue and includes ongoing and unscheduled tasks, with recurring tasks following the authoritative bounded representative collection. Completed counts every retained completed task and occurrence. Deduplicate with stable occurrence identity; do not infinitely expand future recurrence; never store overdue as a completion status.
 - Add System theme (default), correct reminder copy to start, expose browser permission separately from in-app reminders, and do not implement the illustrated notification history panel. Retain all approved account/security and recurrence lifecycle semantics.
-- Outstanding visual coverage: category management/grouping, reminder settings/permission, recurrence scopes, all-day/overlap/cross-midnight, stale data and edge states. These are implementation/targeted design checkpoints, not a reason to produce a full clickable prototype. Issue #3 stays open until review of these gates and original logo asset export; do not close implementation issues.
+- Phase 06 implementation acceptance criteria remain for category behavior, recurrence scopes, reminder permission states, all-day/overlap/cross-midnight layouts, loading/empty/stale/unavailable/error states, keyboard accessibility, responsive behavior and both themes. These checkpoints do not require a new clickable prototype. Keep issue #3 open until final closure is explicitly authorized; do not close implementation issues.

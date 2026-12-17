@@ -82,6 +82,16 @@ Applied consistently across Timeline, Tasks, Overdue, and Reminders (driven from
   6. Paginate completed recurring results **after** filtering and sorting, preserving sort order.
   7. Render Tasks view with recurrence indicators.
 
+### Workspace-Wide Sidebar Counters
+
+Sidebar counts are workspace-wide and do not change with the selected Timeline date, Tasks filters, or pagination:
+
+- **Overdue:** Count every pending overdue standalone task and recurring occurrence across all retained series. Overdue is derived from the approved scheduling rules and is never a stored completion status.
+- **Pending:** Count pending tasks that are not overdue, including ongoing and unscheduled standalone tasks. For recurring series, use the authoritative bounded representative collection above; do not expand indefinite future series infinitely.
+- **Completed:** Count all retained completed standalone tasks and occurrences, including completed occurrences from ended or manually stopped series that remain retained.
+
+Use stable task/occurrence identity to deduplicate items across views and representations. Counter calculation and API delivery must preserve these semantics; implementation strategy is a Phase 05 architecture decision.
+
 ### Shared Lifecycle Reevaluation
 Any event affecting occurrence eligibility—completing an occurrence, reopening an earlier future slot, deleting, detaching, time crossing a schedule boundary, synced updates, or series edits—triggers a shared lifecycle reevaluation to recalculate the next upcoming representative, view membership, and global Overdue badge.
 
