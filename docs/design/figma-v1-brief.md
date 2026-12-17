@@ -27,7 +27,7 @@
    - **Recurrence Sub-Section (`03.7a`):** Disabled hint when Unscheduled; Frequency (`Daily`, `Weekly`, `Monthly`, `Yearly`), Interval (`1–99`), Weekday selector (`Mon–Sun`), End condition (`Never`, `On date`, `After N`), and **live upcoming-dates preview** showing clamped/re-anchored dates.
    - **Reminder Sub-Section (`03.8a`):** Disabled hint when Unscheduled; Timed presets (`At start`, `5m`, `15m`, `30m [default]`, `1h`, `1d` before start); All-Day toggle (`Off` by default, optional `HH:MM` local time); live trigger preview (with calm past-trigger notice); decoupled **Browser Desktop Permission** status banner (`Enable desktop notifications` CTA when not requested; calm in-app fallback notice if denied/unsupported; open-app disclosure).
 4. **Modals & Confirmation Dialogs**
-   - **Category Modal:** Create / Rename (Name only, 1–50 chars).
+   - **Category editor:** Create / Rename (Name only, 1–50 chars) within the Tasks workspace. No standalone Categories page.
    - **Recurrence Scope Dialog (`03.7c` / `03.7d`):** `This occurrence`, `This and following`, `All occurrences` with disabled-state tooltips explaining combined restrictions, plus structural-edit warning step.
    - **Stop Repeating Confirmation (`03.7d`):** Explicitly discloses removal of subsequent pending/overdue tasks and preservation of earlier, selected, and detached subsequent completed tasks.
    - **Single-Occurrence Inbox Detachment Disclosure (`03.7d`):** Explains only this occurrence detaches while the series continues.

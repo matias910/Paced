@@ -1,7 +1,7 @@
 # Paced — Developer handoff
-**Phase 04.8 · Review draft 02 · 2026-12-12**
+**Phase 04.9 · Final reconciliation · 2026-12-17**
 
-This is an implementation reference, not a new requirements specification. The approved visual design is complete at the four reference viewports. Phase 04.7 (clickable Figma prototype) is intentionally skipped; interaction testing will happen in the running application. This draft starts the handoff; decisions in the reconciliation register must be settled before it is signed off.
+This is an implementation reference, not a new requirements specification. The approved visual design is complete at the four reference viewports. Phase 04.7 (clickable Figma prototype) is intentionally skipped; interaction testing will happen in the running application. This reconciliation identifies the remaining product decisions and implementation checkpoints before Phase 04 sign-off.
 
 ## 1. Sources of truth
 
@@ -89,13 +89,28 @@ These are reference sizes, not final breakpoints. Pick breakpoints based on actu
 | H09 | Sidebar counter semantics. | **Outstanding product-owner decision.** Global/selected scope and recurring representative counts require approval. |
 | H10 | Historical issue/comment versus latest nonmodal/sidebar design. | **Implementation checkpoint and documentation resolved.** Issue #3 must remain open until remaining gates are approved. |
 
+The register is reconciled against the approved recurrence specification, the latest navigation and scheduling decisions, and the reviewed Phase 03 UX exports. Outdated issue text and historical comments are not authoritative where they conflict with those sources.
+
+## 7.1 Remaining design coverage
+
+| Area | Status |
+|---|---|
+| Category management and grouping | Product decision plus implementation coverage; keep category CRUD in `/tasks`, with no standalone Categories page. |
+| Recurrence scope selection | Component and approved 3-option scope behavior documented; validate the restricted enabled states in React. |
+| Reminder configuration and browser permission | V1 behavior and the separate permission states are documented. Permission denied/unsupported guidance and denied-grant transitions are React implementation checkpoints. |
+| All-day, overlapping and cross-midnight tasks | Requirements are approved. Layout stress and interaction behavior must be validated in React across desktop and mobile. |
+| Loading, empty, stale, unavailable and error states | Targeted implementation coverage; no new Figma prototype is required. |
+| Keyboard navigation, focus and accessibility | Component and state expectations remain implementation checkpoints, including focus return, icon-button labels, reduced motion and reflow. |
+| Light, Dark and System themes | Approved; validate both palettes and pre-paint System resolution in React. |
+| Original Paced logo | The original vector asset export is a remaining handoff gate. No logo source file is present in the repository. |
+
 ## 8. Handoff completion gates
 
 - [x] Live Figma token export and proposed React component inventory.
 - [x] Reference viewport and interaction rules recorded; Figma prototype intentionally skipped.
 - [x] Live GitHub discrepancies identified.
 - [ ] Resolve outstanding H01, H06, H07 and H09 decisions; H02–H05 and H10 are documented, with H08 as an implementation/targeted-design checkpoint.
-- [ ] Export original logo asset and confirm font/icon integration approach.
+- [ ] Export the original Paced vector logo asset and confirm font/icon integration.
 - [ ] Finalize edge-case acceptance tests and component/state coverage; retain implementation tickets for keyboard navigation, focus, touch, long titles, overflow, loading/stale/error and both themes.
 - [ ] Review handoff with product owner; place approved docs in repository (proposed `docs/design/`); close design issue #3 only after its design acceptance criteria are reconciled. Do not close implementation issues yet.
 - [ ] Move to Phase 05 (data model and API/auth architecture); do not design database schema from visual variants.

@@ -13,6 +13,7 @@ These are approved-layout or remaining UX decisions that must not be inferred du
 - **Category management entry point:** Decide the in-app category management entry point while preserving category CRUD and confirmation behavior.
 - **Registration name field:** The approved authentication rules require email/password/confirmation. The Figma name field is not approved as required; product owner must choose whether it is omitted or optional.
 - **Sidebar counter semantics:** Confirm whether each counter is global or view-scoped, which statuses count, and how recurring bounded representatives and overdue occurrences are counted.
+- **Settings navigation:** Confirm whether Settings replaces or overlays the originating workspace/drawer context and how return-to-origin behavior should work.
 
 ---
 
