@@ -16,9 +16,10 @@ One canonical backend recurrence-resolution service remains the approved archite
 
 ## Remaining technical choices
 
-- **API and security:** API resource/endpoint contracts; authentication/session and revocation mechanism; rate-limit thresholds; reset authorization lifetime and storage; account-deletion backup retention and restoration safeguards.
+- **Phase 05.5 API contract:** API01–API08 are approved and the domain contract is documented as a provisional candidate. Review endpoint shapes, completed-task conversion semantics, locator/plan token encoding and expiry, cursor snapshot consistency, date-filter/sort policy, and exact error transport before implementation. Do not generate production API code.
+- **Phase 05.6 authentication and security:** session/revocation mechanism, rate-limit thresholds, reset authorization lifetime/storage, account-deletion backup retention and restoration safeguards. Authentication/account routes remain outside the machine-readable API contract until this stage.
 - **Mutation and synchronization:** idempotency key protocol; optimistic-version token and conflict response; transaction/locking policy; request cancellation and stale-response/cache isolation; synchronization and inactive-tab refresh mechanism.
-- **Reminder delivery:** delivery-claim storage, TTL/reconciliation, and same-browser cross-tab coordination. Open-session reminders, start-time anchoring, no history, and no snooze are approved product requirements and are not open decisions.
+- **Phase 05.9 reminder delivery:** delivery-claim storage, TTL/reconciliation, and same-browser cross-tab coordination. Open-session reminders, start-time anchoring, no history, and no snooze are approved product requirements and are not open decisions; reminder delivery routes remain outside the API machine contract.
 - **Frontend routing and initialization:** unknown-route behavior and synchronous theme preference initialization. The approved themes are Light, Dark, and System, with System default and device-local persistence.
 - **Operations:** database hosting provider, email delivery, production observability, and concrete infrastructure configuration.
 
@@ -30,3 +31,5 @@ One canonical backend recurrence-resolution service remains the approved archite
 - Product and UX decisions, approved scheduling/recurrence behavior, and Phase 06 visual, accessibility, responsive, and edge-case acceptance criteria remain authoritative; see the [developer handoff](../design/handoff.md), [recurrence specification](../requirements/recurrence-v1.md), and [UX flow sources](../ux/puml/).
 
 API design may proceed in Phase 05.5 against stable approved public behavior; keep issues [#4](https://github.com/matias910/Paced/issues/4) and [#5](https://github.com/matias910/Paced/issues/5) open. Do not generate Django models or migrations until G1–G3 are verified and the recurrence design is explicitly cleared for implementation.
+
+The provisional API package is under [`api/`](api/), with API01–API08 in its decision register. Authentication/security and reminder delivery remain separate architecture stages. Do not use the OpenAPI candidate for production code generation.

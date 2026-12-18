@@ -1,0 +1,741 @@
+[
+  {
+    "title": "Save independent timed task",
+    "operation_id": "createTask",
+    "method": "POST",
+    "path": "/tasks/",
+    "query": {
+      "timezone": "America/Bogota"
+    },
+    "headers": {
+      "Idempotency-Key": "demo-create-1"
+    },
+    "request": {
+      "title": "Study programming",
+      "description": null,
+      "category_id": null,
+      "priority": "high",
+      "effort": "medium",
+      "schedule": {
+        "kind": "timed",
+        "start_at": "2026-12-18T13:00:00Z",
+        "due_at": "2026-12-18T14:00:00Z"
+      },
+      "reminder": {
+        "mode": "custom",
+        "timing": {
+          "kind": "timed",
+          "offset_minutes": 30
+        }
+      }
+    },
+    "status": 201,
+    "response": {
+      "id": "51cd1b2b-a2f9-428d-aaba-831dac541960",
+      "type": "task",
+      "title": "Study programming",
+      "description": null,
+      "category": null,
+      "priority": "high",
+      "effort": "medium",
+      "status": "pending",
+      "completed_at": null,
+      "is_overdue": false,
+      "reminder": {
+        "mode": "custom",
+        "effective_timing": {
+          "kind": "timed",
+          "offset_minutes": 30
+        }
+      },
+      "version": "1",
+      "schedule": {
+        "kind": "timed",
+        "start_at": "2026-12-18T13:00:00Z",
+        "due_at": "2026-12-18T14:00:00Z"
+      }
+    },
+    "note": ""
+  },
+  {
+    "title": "Create series",
+    "operation_id": "createSeries",
+    "method": "POST",
+    "path": "/series/",
+    "query": {
+      "timezone": "America/Bogota"
+    },
+    "headers": {
+      "Idempotency-Key": "demo-series-1"
+    },
+    "request": {
+      "title": "Study programming",
+      "description": null,
+      "category_id": null,
+      "priority": "high",
+      "effort": "medium",
+      "reminder": {
+        "mode": "custom",
+        "timing": {
+          "kind": "timed",
+          "offset_minutes": 30
+        }
+      },
+      "pattern": {
+        "kind": "timed",
+        "anchor_date": "2026-12-18",
+        "local_start_time": "08:00",
+        "duration_minutes": 60,
+        "origin_timezone": "America/Bogota"
+      },
+      "rule": {
+        "frequency": "weekly",
+        "interval": 1,
+        "weekdays": [
+          5
+        ],
+        "end": {
+          "kind": "never"
+        }
+      }
+    },
+    "status": 201,
+    "response": {
+      "id": "823bfa91-4128-5ae2-9d13-04c86a728f15",
+      "type": "recurring_occurrence",
+      "title": "Study programming",
+      "description": null,
+      "category": null,
+      "priority": "high",
+      "effort": "medium",
+      "status": "pending",
+      "completed_at": null,
+      "is_overdue": false,
+      "reminder": {
+        "mode": "inherit",
+        "effective_timing": {
+          "kind": "timed",
+          "offset_minutes": 30
+        }
+      },
+      "version": "1",
+      "schedule": {
+        "kind": "timed",
+        "start_at": "2026-12-18T13:00:00Z",
+        "due_at": "2026-12-18T14:00:00Z"
+      },
+      "series_id": "318d9281-54cd-4d10-a645-380ae37c721b",
+      "occurrence_ref": "opaque-example-locator",
+      "recurrence": {
+        "pattern": {
+          "kind": "timed",
+          "anchor_date": "2026-12-18",
+          "local_start_time": "08:00",
+          "duration_minutes": 60,
+          "origin_timezone": "America/Bogota"
+        },
+        "rule": {
+          "frequency": "weekly",
+          "interval": 1,
+          "weekdays": [
+            5
+          ],
+          "end": {
+            "kind": "never"
+          }
+        },
+        "is_first_original_slot": true
+      }
+    },
+    "note": "Illustrative returned identity/locator; real server computes both, not copied from this example."
+  },
+  {
+    "title": "Preview unsaved recurrence",
+    "operation_id": "previewSeries",
+    "method": "POST",
+    "path": "/series/preview/",
+    "query": {},
+    "headers": {},
+    "request": {
+      "pattern": {
+        "kind": "timed",
+        "anchor_date": "2026-12-18",
+        "local_start_time": "08:00",
+        "duration_minutes": 60,
+        "origin_timezone": "America/Bogota"
+      },
+      "rule": {
+        "frequency": "weekly",
+        "interval": 1,
+        "weekdays": [
+          5
+        ],
+        "end": {
+          "kind": "never"
+        }
+      }
+    },
+    "status": 200,
+    "response": {
+      "actual_first_date": "2026-12-18",
+      "results": [
+        {
+          "nominal_date": "2026-12-18",
+          "effective_schedule": {
+            "kind": "timed",
+            "start_at": "2026-12-18T13:00:00Z",
+            "due_at": "2026-12-18T14:00:00Z"
+          },
+          "clamped": false,
+          "reanchored": false
+        },
+        {
+          "nominal_date": "2026-12-25",
+          "effective_schedule": {
+            "kind": "timed",
+            "start_at": "2026-12-25T13:00:00Z",
+            "due_at": "2026-12-25T14:00:00Z"
+          },
+          "clamped": false,
+          "reanchored": false
+        },
+        {
+          "nominal_date": "2027-01-01",
+          "effective_schedule": {
+            "kind": "timed",
+            "start_at": "2027-01-01T13:00:00Z",
+            "due_at": "2027-01-01T14:00:00Z"
+          },
+          "clamped": false,
+          "reanchored": false
+        },
+        {
+          "nominal_date": "2027-01-08",
+          "effective_schedule": {
+            "kind": "timed",
+            "start_at": "2027-01-08T13:00:00Z",
+            "due_at": "2027-01-08T14:00:00Z"
+          },
+          "clamped": false,
+          "reanchored": false
+        },
+        {
+          "nominal_date": "2027-01-15",
+          "effective_schedule": {
+            "kind": "timed",
+            "start_at": "2027-01-15T13:00:00Z",
+            "due_at": "2027-01-15T14:00:00Z"
+          },
+          "clamped": false,
+          "reanchored": false
+        }
+      ]
+    },
+    "note": "Actual preview returns first up to five slots, with no saved entity."
+  },
+  {
+    "title": "Read independent duplicate draft",
+    "operation_id": "duplicateOccurrenceDraft",
+    "method": "GET",
+    "path": "/occurrences/823bfa91-4128-5ae2-9d13-04c86a728f15/duplicate-draft/",
+    "query": {
+      "timezone": "America/Bogota"
+    },
+    "headers": {
+      "X-Occurrence-Ref": "opaque-example-locator"
+    },
+    "request": null,
+    "status": 200,
+    "response": {
+      "task": {
+        "title": "Study programming",
+        "description": null,
+        "category_id": null,
+        "priority": "high",
+        "effort": "medium",
+        "schedule": {
+          "kind": "timed",
+          "start_at": "2026-12-18T13:00:00Z",
+          "due_at": "2026-12-18T14:00:00Z"
+        },
+        "reminder": {
+          "mode": "custom",
+          "timing": {
+            "kind": "timed",
+            "offset_minutes": 30
+          }
+        }
+      }
+    },
+    "note": "No database write. Edit draft then POST /tasks/ with new idempotency key."
+  },
+  {
+    "title": "Determine scope eligibility",
+    "operation_id": "getOccurrenceEditOptions",
+    "method": "POST",
+    "path": "/occurrences/823bfa91-4128-5ae2-9d13-04c86a728f15/edit-options/",
+    "query": {
+      "timezone": "America/Bogota"
+    },
+    "headers": {
+      "X-Expected-Version": "7",
+      "X-Occurrence-Ref": "opaque-example-locator"
+    },
+    "request": {
+      "changes": {
+        "title": "Study Django",
+        "rule_patch": {
+          "weekdays": [
+            1,
+            5
+          ]
+        }
+      }
+    },
+    "status": 200,
+    "response": {
+      "allowed_scopes": [
+        "following",
+        "all"
+      ],
+      "disabled_reasons": {
+        "this": "Recurrence rule changes require a series scope."
+      }
+    },
+    "note": ""
+  },
+  {
+    "title": "Preview structural edit",
+    "operation_id": "planOccurrenceMutation",
+    "method": "POST",
+    "path": "/occurrences/823bfa91-4128-5ae2-9d13-04c86a728f15/plan/",
+    "query": {
+      "timezone": "America/Bogota"
+    },
+    "headers": {
+      "X-Expected-Version": "7",
+      "X-Occurrence-Ref": "opaque-example-locator"
+    },
+    "request": {
+      "operation": "edit",
+      "scope": "following",
+      "changes": {
+        "title": "Study Django",
+        "rule_patch": {
+          "weekdays": [
+            1,
+            5
+          ]
+        }
+      }
+    },
+    "status": 200,
+    "response": {
+      "confirmation_token": "opaque-example-plan",
+      "expected_version": "7",
+      "operation": "edit",
+      "scope": "following",
+      "requires_explicit_confirmation": true,
+      "warnings": [
+        {
+          "code": "STRUCTURAL_EDIT",
+          "message": "Review the recurrence rule replacement before saving."
+        }
+      ],
+      "affected_slots": {
+        "kind": "unbounded"
+      },
+      "detached_protected_count": 0,
+      "removed_overdue_count": 0,
+      "invalidated_future_pending": {
+        "kind": "finite",
+        "count": 0
+      }
+    },
+    "note": "Illustrative unbounded series impact; never expand infinity. Plan does not write."
+  },
+  {
+    "title": "Commit confirmed edit",
+    "operation_id": "commitEdit",
+    "method": "POST",
+    "path": "/occurrences/823bfa91-4128-5ae2-9d13-04c86a728f15/edit/",
+    "query": {
+      "timezone": "America/Bogota"
+    },
+    "headers": {
+      "X-Expected-Version": "7",
+      "X-Occurrence-Ref": "opaque-example-locator",
+      "Idempotency-Key": "demo-edit-1"
+    },
+    "request": {
+      "confirmation_token": "opaque-example-plan",
+      "confirmed": true
+    },
+    "status": 200,
+    "response": {
+      "series_id": "318d9281-54cd-4d10-a645-380ae37c721b",
+      "version": "8",
+      "activity": {
+        "id": "823bfa91-4128-5ae2-9d13-04c86a728f15",
+        "type": "recurring_occurrence",
+        "title": "Study Django",
+        "description": null,
+        "category": null,
+        "priority": "high",
+        "effort": "medium",
+        "status": "pending",
+        "completed_at": null,
+        "is_overdue": false,
+        "reminder": {
+          "mode": "inherit",
+          "effective_timing": {
+            "kind": "timed",
+            "offset_minutes": 30
+          }
+        },
+        "version": "8",
+        "schedule": {
+          "kind": "timed",
+          "start_at": "2026-12-18T13:00:00Z",
+          "due_at": "2026-12-18T14:00:00Z"
+        },
+        "series_id": "318d9281-54cd-4d10-a645-380ae37c721b",
+        "occurrence_ref": "opaque-example-locator-v8",
+        "recurrence": {
+          "pattern": {
+            "kind": "timed",
+            "anchor_date": "2026-12-18",
+            "local_start_time": "08:00",
+            "duration_minutes": 60,
+            "origin_timezone": "America/Bogota"
+          },
+          "rule": {
+            "frequency": "weekly",
+            "interval": 1,
+            "weekdays": [
+              1,
+              5
+            ],
+            "end": {
+              "kind": "never"
+            }
+          },
+          "is_first_original_slot": true
+        }
+      },
+      "refresh_required": true
+    },
+    "note": ""
+  },
+  {
+    "title": "Read one calendar day",
+    "operation_id": "getTimeline",
+    "method": "GET",
+    "path": "/timeline/",
+    "query": {
+      "timezone": "America/Bogota",
+      "start_date": "2026-12-18",
+      "end_date": "2026-12-19"
+    },
+    "headers": {},
+    "request": null,
+    "status": 200,
+    "response": {
+      "as_of": "2026-12-18T12:00:00Z",
+      "display_timezone": "America/Bogota",
+      "results": [
+        {
+          "id": "51cd1b2b-a2f9-428d-aaba-831dac541960",
+          "type": "task",
+          "title": "Study programming",
+          "description": null,
+          "category": null,
+          "priority": "high",
+          "effort": "medium",
+          "status": "pending",
+          "completed_at": null,
+          "is_overdue": false,
+          "reminder": {
+            "mode": "custom",
+            "effective_timing": {
+              "kind": "timed",
+              "offset_minutes": 30
+            }
+          },
+          "version": "1",
+          "schedule": {
+            "kind": "timed",
+            "start_at": "2026-12-18T13:00:00Z",
+            "due_at": "2026-12-18T14:00:00Z"
+          }
+        },
+        {
+          "id": "823bfa91-4128-5ae2-9d13-04c86a728f15",
+          "type": "recurring_occurrence",
+          "title": "Study programming",
+          "description": null,
+          "category": null,
+          "priority": "high",
+          "effort": "medium",
+          "status": "pending",
+          "completed_at": null,
+          "is_overdue": false,
+          "reminder": {
+            "mode": "inherit",
+            "effective_timing": {
+              "kind": "timed",
+              "offset_minutes": 30
+            }
+          },
+          "version": "7",
+          "schedule": {
+            "kind": "timed",
+            "start_at": "2026-12-18T13:00:00Z",
+            "due_at": "2026-12-18T14:00:00Z"
+          },
+          "series_id": "318d9281-54cd-4d10-a645-380ae37c721b",
+          "occurrence_ref": "opaque-example-locator",
+          "recurrence": {
+            "pattern": {
+              "kind": "timed",
+              "anchor_date": "2026-12-18",
+              "local_start_time": "08:00",
+              "duration_minutes": 60,
+              "origin_timezone": "America/Bogota"
+            },
+            "rule": {
+              "frequency": "weekly",
+              "interval": 1,
+              "weekdays": [
+                5
+              ],
+              "end": {
+                "kind": "never"
+              }
+            },
+            "is_first_original_slot": true
+          }
+        }
+      ]
+    },
+    "note": ""
+  },
+  {
+    "title": "Read first Tasks page",
+    "operation_id": "getActivities",
+    "method": "GET",
+    "path": "/activities/",
+    "query": {
+      "timezone": "America/Bogota",
+      "status": "pending",
+      "sort": "title",
+      "direction": "asc"
+    },
+    "headers": {},
+    "request": null,
+    "status": 200,
+    "response": {
+      "as_of": "2026-12-18T12:00:00Z",
+      "display_timezone": "America/Bogota",
+      "snapshot": "opaque-demo-snapshot",
+      "results": [
+        {
+          "position": "0",
+          "activity": {
+            "id": "51cd1b2b-a2f9-428d-aaba-831dac541960",
+            "type": "task",
+            "title": "Study programming",
+            "description": null,
+            "category": null,
+            "priority": "high",
+            "effort": "medium",
+            "status": "pending",
+            "completed_at": null,
+            "is_overdue": false,
+            "reminder": {
+              "mode": "custom",
+              "effective_timing": {
+                "kind": "timed",
+                "offset_minutes": 30
+              }
+            },
+            "version": "1",
+            "schedule": {
+              "kind": "timed",
+              "start_at": "2026-12-18T13:00:00Z",
+              "due_at": "2026-12-18T14:00:00Z"
+            }
+          }
+        },
+        {
+          "position": "1",
+          "activity": {
+            "id": "823bfa91-4128-5ae2-9d13-04c86a728f15",
+            "type": "recurring_occurrence",
+            "title": "Study programming",
+            "description": null,
+            "category": null,
+            "priority": "high",
+            "effort": "medium",
+            "status": "pending",
+            "completed_at": null,
+            "is_overdue": false,
+            "reminder": {
+              "mode": "inherit",
+              "effective_timing": {
+                "kind": "timed",
+                "offset_minutes": 30
+              }
+            },
+            "version": "7",
+            "schedule": {
+              "kind": "timed",
+              "start_at": "2026-12-18T13:00:00Z",
+              "due_at": "2026-12-18T14:00:00Z"
+            },
+            "series_id": "318d9281-54cd-4d10-a645-380ae37c721b",
+            "occurrence_ref": "opaque-example-locator",
+            "recurrence": {
+              "pattern": {
+                "kind": "timed",
+                "anchor_date": "2026-12-18",
+                "local_start_time": "08:00",
+                "duration_minutes": 60,
+                "origin_timezone": "America/Bogota"
+              },
+              "rule": {
+                "frequency": "weekly",
+                "interval": 1,
+                "weekdays": [
+                  5
+                ],
+                "end": {
+                  "kind": "never"
+                }
+              },
+              "is_first_original_slot": true
+            }
+          }
+        }
+      ],
+      "next_cursor": null
+    },
+    "note": "First page includes all eligible nonpaginated results. Positions are snapshot-wide."
+  },
+  {
+    "title": "Read workspace counters",
+    "operation_id": "getOverview",
+    "method": "GET",
+    "path": "/overview/",
+    "query": {
+      "timezone": "America/Bogota"
+    },
+    "headers": {},
+    "request": null,
+    "status": 200,
+    "response": {
+      "as_of": "2026-12-18T12:00:00Z",
+      "display_timezone": "America/Bogota",
+      "pending": 2,
+      "overdue": 0,
+      "completed": 0
+    },
+    "note": ""
+  },
+  {
+    "title": "Version conflict",
+    "operation_id": "editTask",
+    "method": "PATCH",
+    "path": "/tasks/51cd1b2b-a2f9-428d-aaba-831dac541960/",
+    "query": {
+      "timezone": "America/Bogota"
+    },
+    "headers": {
+      "X-Expected-Version": "1"
+    },
+    "request": {
+      "title": "Changed elsewhere"
+    },
+    "status": 409,
+    "response": {
+      "code": "VERSION_CONFLICT",
+      "message": "This task has changed. Refresh and review your edit."
+    },
+    "note": ""
+  },
+  {
+    "title": "Invalid timed schedule",
+    "operation_id": "createTask",
+    "method": "POST",
+    "path": "/tasks/",
+    "query": {
+      "timezone": "America/Bogota"
+    },
+    "headers": {
+      "Idempotency-Key": "demo-invalid-1"
+    },
+    "request": {
+      "title": "Study programming",
+      "description": null,
+      "category_id": null,
+      "priority": "high",
+      "effort": "medium",
+      "schedule": {
+        "kind": "timed",
+        "start_at": "2026-12-18T14:00:00Z",
+        "due_at": "2026-12-18T13:00:00Z"
+      },
+      "reminder": {
+        "mode": "custom",
+        "timing": {
+          "kind": "timed",
+          "offset_minutes": 30
+        }
+      }
+    },
+    "status": 400,
+    "response": {
+      "code": "VALIDATION_ERROR",
+      "message": "The task contains invalid fields.",
+      "details": {
+        "schedule.due_at": [
+          "End time must be after start time."
+        ]
+      }
+    },
+    "note": "Cross-field temporal relation is runtime semantic validation, not JSON Schema shape."
+  },
+  {
+    "title": "Delete task",
+    "operation_id": "deleteTask",
+    "method": "DELETE",
+    "path": "/tasks/51cd1b2b-a2f9-428d-aaba-831dac541960/",
+    "query": {},
+    "headers": {
+      "X-Expected-Version": "1",
+      "Idempotency-Key": "demo-delete-1"
+    },
+    "request": null,
+    "status": 204,
+    "response": null,
+    "note": "Only after UI confirmation; no response body."
+  },
+  {
+    "title": "Stale cursor",
+    "operation_id": "getActivities",
+    "method": "GET",
+    "path": "/activities/",
+    "query": {
+      "timezone": "America/Bogota",
+      "cursor": "expired-example-cursor"
+    },
+    "headers": {},
+    "request": null,
+    "status": 409,
+    "response": {
+      "code": "CURSOR_STALE",
+      "message": "Refresh the task list to continue."
+    },
+    "note": ""
+  }
+]
