@@ -10,7 +10,7 @@ Paced is a full-stack personal task planner with scheduling, categories, recurre
 - Phase 04.1–04.6 — Visually approved.
 - Phase 04.7 — Interactive Figma prototype intentionally skipped; interactions are tested in the working application.
 - Phase 04 — Product decisions reconciled and handoff merged; the original Paced vector-logo export remains a separate asset follow-up. Phase 06 edge-case and accessibility validation is documented as implementation acceptance criteria.
-- Phase 05 — API01–API08, AUTH01–AUTH08, BE01–BE07, FE01–FE08, and RD01–RD08 Option B are approved. Phase 05.5–05.9 architecture is documented, not runtime-verified; Phase 05.10 operations/security deployment design is next. G1–G4 remain verification gates, and no production-security readiness is claimed.
+- Phase 05 — API01–API08, AUTH01–AUTH08, BE01–BE07, FE01–FE08, RD01–RD08, and OPS01–OPS10 Option B are approved. Phase 05.5–05.10 architecture is documented, not runtime-verified; Phase 05.11 final architecture review is next. G1–G4 remain verification gates, and no production-security readiness is claimed.
 
 ## Documentation
 
@@ -69,7 +69,16 @@ Paced is a full-stack personal task planner with scheduling, categories, recurre
 - [Reminder API proposals](docs/architecture/reminders/reminder-api-proposal.md)
 - [Reminder design scenarios (RT01–RT44)](docs/architecture/reminders/reminder-test-scenarios.md)
 - [Reminder delivery-flow source](docs/architecture/reminders/reminder-delivery-flow.dot) and [export](docs/architecture/reminders/reminder-delivery-flow.png)
+- [Deployment and operations architecture](docs/architecture/operations/deployment-architecture.md)
+- [Operations decision register (OPS01–OPS10)](docs/architecture/operations/operations-decision-register.md)
+- [Deployment security checklist](docs/architecture/operations/deployment-security.md)
+- [CI/CD and release strategy](docs/architecture/operations/cicd-release-strategy.md)
+- [Backup and restore runbook](docs/architecture/operations/backup-restore-runbook.md)
+- [Observability and cost estimates](docs/architecture/operations/observability-costs.md)
+- [Recovery worker and maintenance jobs](docs/architecture/operations/operations-jobs.md)
+- [Operations design scenarios (OP01–OP40)](docs/architecture/operations/operations-test-scenarios.md)
+- [Deployment topology source](docs/architecture/operations/deployment-topology.dot) and [export](docs/architecture/operations/deployment-topology.png)
 - [UX flows](docs/ux/puml/)
 - [Figma design](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/Paced)
 
-Next: Phase 05.10 operations/security deployment design. RD01–RD08 and the Phase 05.9 reminder package are approved design choices, not verified delivery behavior. The two temporary technical relations and three reminder routes remain derived candidates; the nine-table domain ERD and 41-operation OpenAPI contract are unchanged. Preserve #27–28 acceptance criteria and keep #29–33 deferred; RT01–RT44 are design scenarios, not executed tests. G1–G4, browser delivery, concurrency, claim storage, retention, and other derived protocols remain unverified. Do not generate production code, models, or migrations from these documents, and do not infer production security readiness.
+Next: Phase 05.11 final architecture review. OPS01–OPS10 and the Phase 05.10 package record approved direction, not configured or verified services. DigitalOcean Managed PostgreSQL and Resend (password recovery only) are selected; exact hosting configuration remains open. Hosted beta and Vercel cost arithmetic was checked, but the figures are planning examples, not current-price verification or quotes. No provider accounts, workflows, deployment files, infrastructure, or costs were created. Preserve D06, the nine-table domain ERD, 41-operation OpenAPI contract, and existing implementation acceptance criteria. Keep issues #4 and #5 open; preserve #27–28 and keep #29–33 deferred. G1–G4, deployment security, backup restoration, operational protocols, and runtime behavior remain unverified. OP01–OP40 are design scenarios, not executed tests. Do not infer production readiness.

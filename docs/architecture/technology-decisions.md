@@ -25,6 +25,8 @@
 - **Initial frontend hosting:** Cloudflare Pages
 - **Planned production frontend hosting:** Vercel
 - **Backend hosting platform:** DigitalOcean App Platform
+- **Managed database hosting:** DigitalOcean Managed PostgreSQL for hosted persistent environments; local and CI environments use isolated PostgreSQL.
+- **Transactional email:** Resend for password-recovery messages only, not task reminders.
 
 ## Approved testing stack
 
@@ -38,7 +40,7 @@
 
 ## Authentication and authorization status
 
-AUTH01–AUTH08 are approved and documented in the [security decision register](security/security-decision-register.md). The [technical authentication data model](security/security-data-model.md) proposes six Paced security tables plus Django's native session table; these are separate technical candidates and are intentionally not added to the existing nine-table conceptual/domain ERD. No Django models, migrations, authentication implementation, email service, or infrastructure are authorized by these documents. Session/revocation concurrency, CSRF and proxy behavior, rate enforcement, recovery delivery, and deployment controls still require verification. The [security scenarios](security/security-test-scenarios.md) are acceptance plans, not executed tests or evidence of production readiness.
+AUTH01–AUTH08 are approved and documented in the [security decision register](security/security-decision-register.md). The [technical authentication data model](security/security-data-model.md) proposes six Paced security tables plus Django's native session table; these are separate technical candidates and are intentionally not added to the existing nine-table conceptual/domain ERD. No Django models, migrations, authentication implementation, email-service configuration or sending, or infrastructure are authorized by these documents. Session/revocation concurrency, CSRF and proxy behavior, rate enforcement, recovery delivery, and deployment controls still require verification. The [security scenarios](security/security-test-scenarios.md) are acceptance plans, not executed tests or evidence of production readiness.
 
 ## Backend service architecture status
 
@@ -54,11 +56,21 @@ RD01–RD08 Option B are approved in the [reminder decision register](reminders/
 
 The approved nine-table domain ERD and 41-operation OpenAPI contract are unchanged. Two temporary PostgreSQL relations and three reminder-delivery routes are derived technical candidates, not an approved schema or additions to the machine API contract. Browser continuity, display, permission and cross-tab coordination; trigger identity and cross-zone policy; bounded-query completeness; transaction/lock ordering; claim retention and cleanup; and API wire/error details remain unverified. G1–G4 remain open, and RT01–RT44 are design scenarios, not executed tests. No browser, concurrency, database, or runtime delivery tests were run; this package does not claim exactly-once display or production readiness.
 
+## Deployment and operations architecture status
+
+OPS01–OPS10 Option B are approved in the [operations decision register](operations/operations-decision-register.md). The [deployment architecture](operations/deployment-architecture.md), [security checklist](operations/deployment-security.md), [CI/CD release strategy](operations/cicd-release-strategy.md), [backup/restore runbook](operations/backup-restore-runbook.md), [worker and maintenance jobs](operations/operations-jobs.md), [observability and cost estimates](operations/observability-costs.md), [OP01–OP40 scenarios](operations/operations-test-scenarios.md), and [deployment topology](operations/deployment-topology.png) are design artifacts, not configured or tested infrastructure.
+
+The selected hosted direction is DigitalOcean App Platform with DigitalOcean Managed PostgreSQL, Cloudflare Pages initially and Vercel planned for production, and Resend for transactional password recovery only. OPS02's 1 GB web capacity and worker/database sizes are benchmark candidates. The package's $30 hosted-beta and $50 Vercel examples, $17 alternative, and 96,000-request illustration have internally consistent arithmetic but are not provider quotes or measured usage. No provider account, cost, deployment, workflow, Dockerfile, environment file, or infrastructure was created.
+
+Exact regions/runtime versions and sizing, proxy adapter and ingress trust, secret names and rotation operations, worker leases/retry/overlap, cleanup cadence, deployment gates, monitoring provider/thresholds, actual plan limits/prices, backup restoration, and post-restore deletion/revocation reconciliation remain unverified. G1–G4 and OP01–OP40 remain review/verification work; OP01–OP40 are design scenarios, not executed tests. In particular, backup restoration, deployment security, operational protocols, and recovery targets have not been tested or established.
+
 ## Decisions remaining for Phase 05
 
-- Database hosting provider
-- Email delivery provider
-- Production observability
-- Specific infrastructure configuration
+- Exact provider regions, runtime versions, web/worker/database sizing, HA plan, networking, and deployment configuration
+- Proxy adapter, ingress authentication/trust mechanism, effective origin handling, and actual cookie/CSRF behavior
+- Environment-variable names, secret rotation procedure, worker lease/retry policy, and cleanup/maintenance cadence
+- Backup and restore targets, isolated restore evidence, post-restore deletion/revocation reconciliation, and privacy/retention policy
+- Observability provider, redaction/retention policy, alert thresholds, quota limits, and cost alarms
+- Current provider pricing, plan limits, taxes/usage charges, and validated cost/performance evidence
 
-These choices establish the Phase 05 direction but do not authorize infrastructure provisioning or schema implementation before G1–G3 are reviewed and verified. G4, session/revocation sequencing, lock safety, rate-limit enforcement, idempotency persistence, cursor consistency, and frontend integration behavior also require verification. The API, security, and frontend contracts are not production-ready or approved for code generation. Dependency installation, migrations, scaffolding, authentication code, and application functionality remain separate implementation work.
+These decisions establish direction but do not authorize infrastructure provisioning, schema implementation, deployment, or production release before G1–G4 and relevant runtime/security/restore gates are reviewed and verified. Session/revocation sequencing, lock safety, rate-limit enforcement, idempotency persistence, cursor consistency, frontend integration, reminder delivery, and operational protocols remain unverified. The API, security, frontend, reminder, and operations documents are not production-ready or approved for code generation. Dependency installation, workflow configuration, migrations, scaffolding, authentication code, and application functionality remain separate implementation work.
