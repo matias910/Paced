@@ -10,7 +10,7 @@ Paced is a full-stack personal task planner with scheduling, categories, recurre
 - Phase 04.1–04.6 — Visually approved.
 - Phase 04.7 — Interactive Figma prototype intentionally skipped; interactions are tested in the working application.
 - Phase 04 — Product decisions reconciled and handoff merged; the original Paced vector-logo export remains a separate asset follow-up. Phase 06 edge-case and accessibility validation is documented as implementation acceptance criteria.
-- Phase 05 — API01–API08, AUTH01–AUTH08, and BE01–BE07 Option B are approved. Phase 05.5–05.7 architecture is documented but not runtime-verified; Phase 05.8 frontend architecture is next. G1–G3 and G4 remain verification gates, and no production-security readiness is claimed.
+- Phase 05 — API01–API08, AUTH01–AUTH08, BE01–BE07, and FE01–FE08 Option B are approved. Phase 05.5–05.8 architecture is documented, not runtime-verified; Phase 05.9 reminder delivery is next. G1–G4 remain verification gates, and no production-security readiness is claimed.
 
 ## Documentation
 
@@ -52,7 +52,16 @@ Paced is a full-stack personal task planner with scheduling, categories, recurre
 - [Backend transaction strategy](docs/architecture/backend/backend-transaction-strategy.md)
 - [Backend implementation sequence and gates](docs/architecture/backend/backend-implementation-sequence.md)
 - [Backend dependency diagram source](docs/architecture/backend/backend-dependency-diagram.puml) and [export](docs/architecture/backend/backend-dependency-diagram.png)
+- [Frontend architecture](docs/architecture/frontend/frontend-architecture.md)
+- [Frontend decision register (FE01–FE08)](docs/architecture/frontend/frontend-decision-register.md)
+- [Frontend API integration contract](docs/architecture/frontend/frontend-api-integration.md)
+- [Frontend routing and state](docs/architecture/frontend/frontend-routing-state.md)
+- [Frontend forms and date handling](docs/architecture/frontend/frontend-forms-and-dates.md)
+- [Frontend design system and responsive behavior](docs/architecture/frontend/frontend-design-system.md)
+- [41-operation frontend catalog](docs/architecture/frontend/frontend-operation-catalog.md)
+- [Frontend acceptance scenarios (FT01–FT40)](docs/architecture/frontend/frontend-test-scenarios.md)
+- [Frontend dependency diagram source](docs/architecture/frontend/frontend-dependency-diagram.dot) and [export](docs/architecture/frontend/frontend-dependency-diagram.png)
 - [UX flows](docs/ux/puml/)
 - [Figma design](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/Paced)
 
-Next: Phase 05.8 frontend architecture design. The backend package records approved service boundaries and transaction ownership, but its module layout, lock ordering, idempotency ledger/retention, cursor strategy, session/revocation integration, and other derived details remain candidates requiring proof. The 41-operation API and authentication contracts are not implementation specifications; G1–G3, G4, security and Phase 06 acceptance criteria remain open. Do not generate production API code, models, or migrations from these documents, and do not infer production security readiness.
+Next: Phase 05.9 reminder delivery design. The frontend package is an approved architecture baseline, not an implementation: route/history placement, query lifetimes/retries/cancellation, cross-tab coordination, CSRF lifecycle, and date/DST editor behavior remain derived proposals. The 41-operation API and authentication contracts are not implementation specifications; G1–G4, security and Phase 06 acceptance criteria remain open. FT01–FT40 are design scenarios, not executed tests. Do not generate production code, models, or migrations from these documents, and do not infer production security readiness.
