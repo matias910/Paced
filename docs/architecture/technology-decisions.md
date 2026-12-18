@@ -40,6 +40,10 @@
 
 AUTH01–AUTH08 are approved and documented in the [security decision register](security/security-decision-register.md). The [technical authentication data model](security/security-data-model.md) proposes six Paced security tables plus Django's native session table; these are separate technical candidates and are intentionally not added to the existing nine-table conceptual/domain ERD. No Django models, migrations, authentication implementation, email service, or infrastructure are authorized by these documents. Session/revocation concurrency, CSRF and proxy behavior, rate enforcement, recovery delivery, and deployment controls still require verification. The [security scenarios](security/security-test-scenarios.md) are acceptance plans, not executed tests or evidence of production readiness.
 
+## Backend service architecture status
+
+BE01–BE07 Option B are approved and documented in the [backend decision register](backend/backend-decision-register.md). The [service architecture](backend/backend-architecture.md), [domain service catalog](backend/domain-service-catalog.md), [proposed project structure](backend/backend-project-structure.md), [transaction strategy](backend/backend-transaction-strategy.md), [implementation sequence](backend/backend-implementation-sequence.md), and [dependency diagram](backend/backend-dependency-diagram.png) describe a design baseline, not a runnable backend. The existing D06 Django app boundary remains `accounts`, `tasks`, `categories`, `reminders`, and `core`: recurrence is inside the Tasks domain, while workspace reads and shared helpers belong to Core. Proposed service names, lock ordering, idempotency storage/retention, cursor snapshots, and service sequencing are derived candidates, not additional approvals or verified runtime behavior.
+
 ## Decisions remaining for Phase 05
 
 - Database hosting provider
@@ -47,4 +51,4 @@ AUTH01–AUTH08 are approved and documented in the [security decision register](
 - Production observability
 - Specific infrastructure configuration
 
-These choices establish the Phase 05 direction but do not authorize infrastructure provisioning or schema implementation before G1–G3 are reviewed and verified. The API and security contracts are not production-ready or approved for code generation. Dependency installation, migrations, scaffolding, authentication code, and application functionality remain separate implementation work.
+These choices establish the Phase 05 direction but do not authorize infrastructure provisioning or schema implementation before G1–G3 are reviewed and verified. G4, session/revocation sequencing, lock safety, rate-limit enforcement, idempotency persistence, and cursor consistency also require verification. The API and security contracts are not production-ready or approved for code generation. Dependency installation, migrations, scaffolding, authentication code, and application functionality remain separate implementation work.

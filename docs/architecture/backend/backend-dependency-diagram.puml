@@ -1,0 +1,58 @@
+@startuml
+title Paced V1 — Backend module dependencies (Phase 05.7)
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam ArrowColor #526071
+skinparam packageStyle rectangle
+skinparam rectangle {
+ BackgroundColor #F2F8F5
+ BorderColor #547B68
+}
+skinparam database {
+ BackgroundColor #EFF4FA
+ BorderColor #526071
+}
+top to bottom direction
+rectangle "React / Vite\nSame-origin API proxy" as client
+package "Django / DRF modular monolith" {
+ rectangle "HTTP adapters\nMiddleware · serializers · views" as http
+ rectangle "Application orchestration\nCross-domain use cases" as orchestrator
+ rectangle "Workspace\nRead composition" as workspace
+ package "Domain modules" {
+  rectangle "Accounts" as accounts
+  rectangle "Categories" as categories
+  rectangle "Tasks" as tasks
+  rectangle "Recurrence\nCanonical resolver" as recurrence
+  rectangle "Reminders\nConfiguration" as reminders
+ }
+ rectangle "Common technical helpers\nPrincipal · clock · errors · tokens · locks" as common
+ rectangle "Owner-scoped selectors and\nprivate ORM persistence operations" as persistence
+}
+database "PostgreSQL\nAuthoritative data" as db
+client --> http
+http --> orchestrator
+http --> workspace
+orchestrator --> accounts
+orchestrator --> categories
+orchestrator --> tasks
+orchestrator --> recurrence
+orchestrator --> reminders
+workspace ..> tasks : reads
+workspace ..> recurrence : reads
+workspace ..> categories : reads
+workspace ..> reminders : reads
+accounts --> persistence
+categories --> persistence
+tasks --> persistence
+recurrence --> persistence
+reminders --> persistence
+orchestrator ..> common
+http ..> common
+persistence --> db
+legend bottom
+  Arrows indicate allowed calls, not table relationships.
+  HTTP adapters can call single-domain services directly.
+  Domain modules do not call HTTP or orchestration.
+endlegend
+@enduml
