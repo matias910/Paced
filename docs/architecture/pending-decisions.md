@@ -1,52 +1,33 @@
-# TaskFlow V1 — Deferred Technical & Architecture Decisions
+# Paced — Pending Architecture Decisions
 
-**Status:** Handed off from Phase 03 (UX & User Flow) to Phase 05 (Technical Architecture & Database Design)  
-**Purpose:** Track unresolved implementation and infrastructure decisions explicitly kept out of UX flows and Figma wireframes so they are resolved cleanly during backend, database, and frontend architecture design.
+**Status:** Phase 05 is in progress. This register contains unresolved technical decisions only; approved product, architecture, technology, and DB01–DB12 decisions are recorded in their respective documents and must not be reopened here.
 
----
+## Phase 05.4 — Recurrence architecture gate
 
-## 1. Authentication, Security & Account Lifecycle
+The approved recurrence specification and the [database design baseline](database/decision-register.md) are authoritative. Finalize and validate these before designing recurrence migrations:
 
-- **Exact Rate-Limit Thresholds (`03.2`, `03.9`):** Define concrete window sizes, attempt caps, and backoff policies for Login, Registration, Password Recovery (request & code verification), Change Password, and Permanent Account Deletion.
-- **Temporary Reset Authorization Lifetime (`03.2b`):** Define exact expiration duration and storage/token format for the restricted post-verification password-reset authorization.
-- **Session Strategy & Cross-Tab/Cross-Device Revocation (`03.2c`, `03.9`):** Choose cookie-based vs. token-based sessions, refresh mechanics, and how atomic password changes and account deletions propagate revocation to other open tabs and devices.
-- **Deleted-Account Backup Retention Policy (`03.9b`):** Document how database backups handle permanently deleted user records (retention window and restoration safeguards).
-- **Post-Logout & Post-Deletion Cache Isolation (`03.2c`, `03.9b`):** Define client-side request cancellation / epoch-token guards so stale in-flight API responses cannot repopulate private cache after logout, session expiry, password change, or account deletion.
-- **Desktop Notification Cleanup on Account Deletion (`03.9b`):** Define how the client tracks and closes active application-controlled desktop notifications and halts queued reminder operations upon deletion.
+- Canonical occurrence identity and lineage across revisions, splits, detachment, and persistence; one stable identity must never transfer to a different original slot.
+- Original slot order, recurrence anchors, series segment boundaries, split/stop rules, and finite-count handling across edits.
+- How unchanged slots are matched and how completed state, exclusions, overrides, and historical schedule snapshots are preserved or detached when rules change.
+- When virtual slots become persisted, how sparse state is associated with revisions, and how ended/stopped series remain resolvable.
+- Efficient effective-overlap queries for moved occurrences, including cross-midnight and range-boundary cases, with deterministic deduplication and the approved bounded representative collection.
+- Proof against the approved recurrence lifecycle and acceptance scenarios before the physical schema is considered implementation-ready.
 
----
+One canonical backend recurrence-resolution service remains the approved architecture; these decisions define its persistence and query contract, not a second resolver.
 
-## 2. Synchronization, Concurrency & Retries
+## Remaining technical choices
 
-- **Idempotency Keys for Safe Manual Retries (`03.3`, `03.4a`, `03.7c`, `03.7d`):** Design client-generated idempotency keys for task creation, single-occurrence Inbox detachment, and series splitting so retrying after a lost network response never creates duplicate tasks or duplicate split series.
-- **Multi-Device Concurrent Edit Conflict Policy (`03.4a`, `03.7c`):** Choose conflict resolution strategy (e.g., optimistic concurrency with version/etag checks vs. last-write-wins) when two devices modify the same task or recurring series concurrently.
-- **Rapid Navigation Race Conditions (`03.5a`):** Implement request cancellation (`AbortController`) or response-sequence gating so slower responses from an earlier Timeline date range never overwrite a newly selected period.
-- **Workspace-Wide Overdue Count Strategy (`03.5a`, `03.5c`):** Decide how the backend exposes the global Overdue count independently of the currently loaded Timeline date range (e.g., lightweight summary endpoint or workspace sync payload).
-- **Automatic Sync & Inactivity Check Mechanism (`03.5`, `03.7b`, `03.8b`):** Select client-side mechanism (visibility/focus listeners, polling intervals, or WebSockets/SSE) for returning after inactivity and keeping derived Overdue badges fresh across time boundaries.
+- **API and security:** API resource/endpoint contracts; authentication/session and revocation mechanism; rate-limit thresholds; reset authorization lifetime and storage; account-deletion backup retention and restoration safeguards.
+- **Mutation and synchronization:** idempotency key protocol; optimistic-version token and conflict response; transaction/locking policy; request cancellation and stale-response/cache isolation; synchronization and inactive-tab refresh mechanism.
+- **Reminder delivery:** delivery-claim storage, TTL/reconciliation, and same-browser cross-tab coordination. Open-session reminders, start-time anchoring, no history, and no snooze are approved product requirements and are not open decisions.
+- **Frontend routing and initialization:** unknown-route behavior and synchronous theme preference initialization. The approved themes are Light, Dark, and System, with System default and device-local persistence.
+- **Operations:** database hosting provider, email delivery, production observability, and concrete infrastructure configuration.
 
----
+## Approved baselines — not pending decisions
 
-## 3. Recurrence Engine & Persistence
+- Modular monolith with an independently hosted React frontend and a single internally modular Django backend; monorepo; JavaScript (TypeScript is not selected for V1).
+- PostgreSQL; DB01–DB12 and the conceptual/logical/physical database design baseline are approved, but recurrence architecture gates implementation readiness.
+- React + Vite, Django REST Framework, OpenAPI, Docker, GitHub Actions, the approved hosting direction, and the testing stack are documented in [technology decisions](technology-decisions.md).
+- Product and UX decisions, approved scheduling/recurrence behavior, and Phase 06 visual, accessibility, responsive, and edge-case acceptance criteria remain authoritative; see the [developer handoff](../design/handoff.md), [recurrence specification](../requirements/recurrence-v1.md), and [UX flow sources](../ux/puml/).
 
-- **Persistent Occurrence Identity Schema (`03.7b`, `03.7c`):** Design the database representation separating stable original occurrence identity, original slot order, exclusions, and field-level overrides (including how moved overrides are indexed).
-- **Range-Overlap Querying (`03.5a`, `03.7b`):** Ensure Timeline queries return tasks and recurring occurrences whose *effective* range overlaps the visible window (capturing cross-midnight tasks starting the prior day and overrides moved into or out of the range).
-- **Single Shared Resolution Layer (`03.7b`):** Architect one canonical client/server occurrence-resolution module shared across Timeline, Tasks, Overdue, and Reminders to prevent divergent copies.
-- **Post-Filter & Post-Sort Completed Pagination (`03.5b`, `03.7b`):** Design the backend query and cursor/offset pagination strategy for completed recurring occurrences so pagination respects active search, filters, and deterministic sorting (including immutable ID tie-breaking).
-- **Server-Side Scope & Structural Re-Validation (`03.7c`, `03.7d`):** Enforce full scope eligibility, anchor/end-condition validation, and atomic structural preservation on the backend so stale frontend state from concurrent multi-device edits cannot corrupt a series.
-
----
-
-## 4. Reminders & Notification Coordination
-
-- **Cross-Tab Leader Election (`03.8b`):** Choose browser coordination mechanism (`BroadcastChannel`, `Web Locks API`, or `localStorage` heartbeat) to prevent duplicate alerts across open tabs in the same browser.
-- **Shared Cross-Device Delivery Claim & TTL (`03.8b`):** Design the server-side delivery claim record keyed by `(stable task/occurrence ID + effective trigger / timing policy)`, including claim expiration/release when a client fails presentation or loses channel availability after claiming.
-- **Uncertain Delivery & Failed Delivery-Record Reconciliation (`03.8b`):** Define conservative server/client reconciliation when presentation succeeds locally but the confirmation write fails, ensuring no duplicate alert storm occurs.
-- **Account-Match Verification on Notification Click (`03.8b`):** Embed/verify owning account identity when handling notification click events so clicking a stale desktop notification after switching accounts never leaks or loads another user's task.
-- **Reminder Lifecycle Test Suite (`REM-01` – `REM-17`):** Incorporate all 17 approved reminder scenarios from the `03.8` review into Phase 06 automated testing.
-
----
-
-## 5. Routing & Frontend Foundations
-
-- **Unknown Route (`404`) Policy (`03.1`):** Define exact fallback behavior for unrecognized URLs when authenticated vs. unauthenticated (e.g., dedicated 404 screen vs. redirect to `/timeline` or `/auth`).
-- **Pre-Paint Theme Initialization (`03.9a`):** Load the device-local `Light / Dark / System` preference synchronously before initial React hydration (including on `/auth`) to prevent flash-of-wrong-theme (FOWT).
+Keep issues [#4](https://github.com/matias910/Paced/issues/4) and [#5](https://github.com/matias910/Paced/issues/5) open for their remaining Phase 05 work. Do not generate Django models or migrations until the recurrence architecture gate is approved.

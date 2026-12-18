@@ -1,6 +1,6 @@
 # Paced V1 — Database constraints and indexing
 
-**Phase 05.3 | PostgreSQL design baseline, not executable DDL.** DB06–DB12 are approved; specific constraints below are the proposed enforcement contract. Complete recurrence identity/revision design (05.4) and later technical architecture before writing migrations. No application code or database has been changed.
+**Phase 05.3 | PostgreSQL design baseline, not executable DDL.** DB01–DB12 are approved; the constraints below describe the proposed enforcement contract. Complete recurrence identity/revision design (05.4) and later technical architecture before writing migrations. No application code or database has been changed.
 
 ## 1. Enforcement layers
 
@@ -196,7 +196,7 @@ Search matches title and description of effective bounded representative collect
 
 ## 8. Outstanding design gates
 
-05.4: recurrence canonical identity/lineage and revision mappings, original order/split boundaries, virtual-to-persisted slot correspondence, ended/stopped retention and query strategy. This may add technical tables/columns or refine states. Do not declare physical database schema final or close issue #4 yet.
+05.4: recurrence canonical identity/lineage and revision mappings, original order/split boundaries, virtual-to-persisted slot correspondence, ended/stopped retention and query strategy. This may add technical tables/columns or refine states. Do not declare physical database schema implementation-ready or close issue #4 yet.
 
 05.5–05.9: API contract, authentication/recovery/session tables and account deletion safeguards, idempotency, optimistic-conflict protocol, storage/TTL of reminder claims and coordination.
 
