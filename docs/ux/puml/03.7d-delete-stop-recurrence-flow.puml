@@ -1,5 +1,5 @@
 @startuml
-title TaskFlow — 03.7d Delete, Stop Recurrence & Detach to Inbox
+title Paced — 03.7d Delete, Stop Recurrence & Detach to Inbox
 
 skinparam shadowing false
 skinparam roundcorner 8
@@ -8,66 +8,66 @@ skinparam roundcorner 8
 start
 :Trigger recurring lifecycle exit action\non a recurring occurrence (identified by original series,\nstable identity, and original slot order);
 
-if (Requested operation?) then (Scoped Delete\n[from quick menu or Task Modal])
+if (Requested operation?) then (Scoped Delete\n[from quick menu or Task Editor])
   repeat
-    |TaskFlow|
+    |Paced|
     :Open Recurrence Scope Dialog\n(This occurrence / This & following / All occurrences\n— boundaries evaluated by original slot order);
     |User|
     if (Scope decision?) then (Cancel)
-      |TaskFlow|
-      :Dismiss Scope Dialog and return to parent context\n(Edit Modal or originating view/drawer);
+      |Paced|
+      :Dismiss Scope Dialog and return to parent context\n(Task Editor or originating view/drawer);
       stop
     else (Scope selected)
-      |TaskFlow|
+      |Paced|
       :Show permanent Delete Confirmation (no trash/recovery in V1):\n- This occurrence: permanently excludes slot (still counts toward After N)\n- This & following: truncates before original slot & permanently deletes\n  selected + all subsequent occurrences (including completed & overridden)\n- All occurrences: permanently deletes entire series & all history\n(Offer Confirm, Back to scope selection, or Cancel);
       |User|
       if (Confirmation choice?) then (Back to scope selection)
-        |TaskFlow|
+        |Paced|
         :Return to Recurrence Scope Dialog;
       elseif (Confirmation choice?) then (Cancel deletion)
-        |TaskFlow|
+        |Paced|
         :Dismiss confirmation and return to parent context;
         stop
       else (Confirm permanent deletion)
-        |TaskFlow|
+        |Paced|
         :Prepare atomic scoped deletion request\n(retain original series & scope metadata for safe retry);
       endif
     endif
-    |TaskFlow|
+    |Paced|
   repeat while (Deletion confirmed?) is (No — back to scope) not (Yes)
 
-elseif (Requested operation?) then (Stop repeating\n[dedicated action or Recurrence = Off in Edit Modal])
-  |TaskFlow|
-  :Show "Stop repeating?" confirmation clearly disclosing:\n- Earlier occurrences & selected occurrence are preserved\n  (any co-edited Edit Modal properties apply to selected occurrence;\n  if only occurrence with no other history, converts to standalone task)\n- All subsequent pending occurrences after this original slot\n  — INCLUDING any subsequent already-overdue/missed tasks —\n  and their overrides are permanently removed\n- Any subsequent already-completed occurrences are preserved\n  as detached independent completed tasks (Recurrence = Off);
+elseif (Requested operation?) then (Stop repeating\n[dedicated action or Recurrence = Off in Task Editor])
+  |Paced|
+  :Show "Stop repeating?" confirmation clearly disclosing:\n- Earlier occurrences & selected occurrence are preserved\n  (any co-edited Task Editor properties apply to selected occurrence;\n  if only occurrence with no other history, converts to standalone task)\n- All subsequent pending occurrences after this original slot\n  — INCLUDING any subsequent already-overdue/missed tasks —\n  and their overrides are permanently removed\n- Any subsequent already-completed occurrences are preserved\n  as detached independent completed tasks (Recurrence = Off);
 
   |User|
   if (Confirm Stop repeating?) then (No — Cancel)
-    |TaskFlow|
-    :Dismiss confirmation without applying changes\n(keep Edit Modal draft intact or return to originating view);
+    |Paced|
+    :Dismiss confirmation without applying changes\n(keep Task Editor draft intact or return to originating view);
     stop
   else (Yes — Stop repeating)
-    |TaskFlow|
+    |Paced|
     :Prepare atomic Stop repeating request\n(truncate series, apply co-edited properties to selected occurrence,\ndetach subsequent completed tasks, remove subsequent pending slots);
   endif
 
 else (Move to Inbox\n[single-occurrence detachment])
-  |TaskFlow|
+  |Paced|
   :Enforce V1 single-occurrence Inbox rule\n(never converts a recurring series into multiple Inbox tasks;\npoint user to Stop repeating or Delete for series-level changes);
   :Show detachment confirmation / inline disclosure:\n- Detaches ONLY this occurrence into an independent Unscheduled task\n  (preserves Title, Description, Category, Priority, Effort,\n  Completion status & any co-edited non-schedule properties;\n  clears schedule, Recurrence = Off, reminder & derived overdue)\n- Excludes this original slot on parent series so no duplicate\n  regenerates; rest of series continues unaffected;
 
   |User|
   if (Confirm detach to Inbox?) then (No — Cancel)
-    |TaskFlow|
-    :Dismiss confirmation without applying changes\n(return to Edit Modal with draft intact or originating view);
+    |Paced|
+    :Dismiss confirmation without applying changes\n(return to Task Editor with draft intact or originating view);
     stop
   else (Yes — Detach to Inbox)
-    |TaskFlow|
+    |Paced|
     :Prepare atomic single-occurrence detach request\n(create detached unscheduled task + exclude original slot together);
   endif
 endif
 
 repeat
-  |TaskFlow|
+  |Paced|
   :Show processing state and disable duplicate submission;
   :Send atomic operation request for full intended scope;
   :Clear processing state;
@@ -83,14 +83,14 @@ repeat
       :Reload synchronized workspace data to inspect series & Inbox;
       |User|
       if (Confirmed full intended operation\n& scope was applied?) then (Yes)
-        |TaskFlow|
+        |Paced|
         :Mark operation outcome as resolved;
       else (No / Unable to confirm)
         |User|
         if (Retry using retained series\n& scope metadata?) then (No — Cancel)
-          |TaskFlow|
+          |Paced|
           :Reconcile refreshed workspace, reminders & Overdue count;
-          :Close modal if target no longer exists &\nreturn to underlying workspace (never stale Edit Modal);
+          :Close modal if target no longer exists &\nreturn to underlying workspace (never stale Task Editor);
           stop
         else (Yes — Retry)
         endif
@@ -100,16 +100,16 @@ repeat
     :Show error explaining operation outcome is unknown\nacross requested scope (do not auto-replay);
     |User|
     if (Refresh workspace to verify\nfull intended scope?) then (Yes)
-      |TaskFlow|
+      |Paced|
       :Reload synchronized workspace data;
       |User|
       if (Confirmed full intended operation\n& scope was applied?) then (Yes)
-        |TaskFlow|
+        |Paced|
         :Mark operation outcome as resolved;
       else (No / Unable to confirm)
         |User|
         if (Retry operation?) then (No — Cancel)
-          |TaskFlow|
+          |Paced|
           :Return to parent context (or underlying workspace\nif target occurrence no longer exists);
           stop
         else (Yes — Retry)
@@ -118,7 +118,7 @@ repeat
     else (No)
       |User|
       if (Retry operation?) then (No — Cancel)
-        |TaskFlow|
+        |Paced|
         :Return to parent context (or underlying workspace\nif target occurrence no longer exists);
         stop
       else (Yes — Retry)
@@ -128,7 +128,7 @@ repeat
     :Show server error feedback;
     |User|
     if (Retry operation?) then (No — Cancel)
-      |TaskFlow|
+      |Paced|
       :Return to parent context with draft preserved;
       stop
     else (Yes — Retry)
@@ -137,13 +137,13 @@ repeat
     :Mark operation outcome as resolved;
   endif
 
-  |TaskFlow|
+  |Paced|
 repeat while (Operation outcome resolved?) is (No — retry) not (Yes)
 
 :Synchronize workspace across Timeline, Tasks, Inbox & Overdue\n(reflect removed slots, detached Inbox/completed tasks, or updated series);
 :Cancel and reconcile pending reminders for all affected\noccurrences & detached tasks (see 03.8);
 :Recalculate global derived Overdue count from synchronized state;
-:Close confirmation (and Edit Modal if open) &\nreturn to originating view or drawer (or underlying workspace\nif target was deleted) with contextual outcome notice;
+:Close confirmation (and Task Editor if open) &\nreturn to originating view or drawer (or underlying workspace\nif target was deleted) with contextual outcome notice;
 
 stop
 @enduml

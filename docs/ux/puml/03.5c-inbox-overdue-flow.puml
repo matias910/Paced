@@ -1,5 +1,5 @@
 @startuml
-title TaskFlow — 03.5c Inbox & Overdue Drawers
+title Paced — 03.5c Inbox & Overdue Drawers
 
 skinparam shadowing false
 skinparam roundcorner 8
@@ -8,7 +8,7 @@ skinparam roundcorner 8
 start
 :Trigger Inbox or Overdue drawer\nfrom persistent workspace chrome\n(available on both Timeline and Tasks views);
 
-|TaskFlow|
+|Paced|
 if (Another drawer is already open?) then (Yes)
   :Close currently open drawer\n(Inbox and Overdue are mutually exclusive);
 else (No)
@@ -17,7 +17,7 @@ endif
 :Open requested drawer as overlay\nover active primary view (preserve underlying view state);
 
 repeat
-  |TaskFlow|
+  |Paced|
   if (Workspace data needs initial load\nor manual refresh/retry?) then (Yes)
     :Show drawer loading indicator and fetch synchronized tasks;
     :Clear loading indicator;
@@ -26,7 +26,7 @@ repeat
       :Handle expired session (see 03.2c);
       stop
     elseif (Load or refresh succeeded?) then (Yes)
-      :Update synchronized workspace data\nand global Overdue badge count;
+      :Update synchronized workspace data\nand workspace-wide Pending, Completed & Overdue counters;
     else (No — load or refresh failed)
       :Check whether cached synchronized task data exists;
     endif
@@ -54,7 +54,7 @@ repeat
       endif
 
     else (Overdue Drawer)
-      :Select all Pending tasks currently satisfying\nderived overdue condition (All-Day: local day ended,\nTimed: due time passed, never Completed or Unscheduled);
+      :Select every pending task and occurrence currently satisfying\nderived overdue condition (All-Day: local day ended,\nTimed: due time passed, never Completed or Unscheduled;\nrecurring occurrences deduplicated by stable identity);
       :Order items: Earliest missed deadline first\n(stable secondary sort: creation date, then immutable ID);
 
       if (Overdue tasks exist?) then (No — empty)
@@ -66,48 +66,48 @@ repeat
   endif
 
   if (Next event?) then (Automatic update\n[time passes, task op completes, sync arrives, or return after inactivity])
-    |TaskFlow|
-    :Run synchronization check on return after inactivity,\nre-evaluate derived Inbox & Overdue membership live,\nand update global Overdue badge automatically\n(badge also updates live while drawers are closed);
+    |Paced|
+    :Run synchronization check on return after inactivity,\nre-evaluate derived Inbox & Overdue membership live,\nand update workspace-wide Pending, Completed & Overdue counters\n(counters also update live while drawers are closed);
 
   else (User action in drawer)
     |User|
     :Perform drawer action;
 
     if (User action?) then (Create task\n[Inbox Drawer only])
-      |TaskFlow|
+      |Paced|
       :Launch 03.3 — Create a Task\n(prefilled Unscheduled, Uncategorized);
       :Keep Inbox Drawer open and re-evaluate membership\n(if user scheduled task during creation, show contextual\nconfirmation that it was saved to Timeline);
 
     elseif (User action?) then (Open, Edit, or Reschedule task)
-      |TaskFlow|
+      |Paced|
       :Launch 03.4a — Open & Edit Task;
       :Return to same open drawer and re-evaluate derived membership\n(Inbox: remove only if task is no longer Unscheduled,\nOverdue: remove only if task no longer satisfies derived overdue\ncondition — e.g. future deadline, Inbox, or Completed,\nrescheduling to another past date or editing title keeps it Overdue);
 
     elseif (User action?) then (Quick Complete or Reopen task)
-      |TaskFlow|
+      |Paced|
       :Launch 03.4b — Complete & Reopen Task;
       :Keep drawer open and re-evaluate derived membership\n(Inbox: completed unscheduled task stays visible with completed styling,\nOverdue: completed task leaves drawer immediately\nwith brief confirmation and updated Overdue count);
 
     elseif (User action?) then (Duplicate or Delete task)
-      |TaskFlow|
+      |Paced|
       :Launch 03.4c — Duplicate & Delete Task;
       :Return to same open drawer and re-evaluate membership\n(deleted task removed, duplicated task appears if it satisfies\nthe active drawer's membership rules);
 
     elseif (User action?) then (Switch to the other drawer\n[Inbox <-> Overdue])
-      |TaskFlow|
+      |Paced|
       :Close current drawer and switch active drawer\n(mutually exclusive);
 
     elseif (User action?) then (Retry failed load or manual refresh)
-      |TaskFlow|
+      |Paced|
       :Trigger synchronized workspace refresh;
 
     else (Close drawer)
-      |TaskFlow|
+      |Paced|
       :Close drawer and restore focus to underlying\nTimeline or Tasks view (state preserved);
     endif
   endif
 
-  |TaskFlow|
+  |Paced|
 repeat while (Keep a drawer open?) is (Yes) not (Closed)
 stop
 

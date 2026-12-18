@@ -1,8 +1,8 @@
-# TaskFlow V1 — Recurring Tasks Specification
+# Paced V1 — Recurring Tasks Specification
 
 **Status:** Approved (Authoritative Reference for Phase 03–05)  
 **Related UX Diagrams:** `03.7a-configure-recurrence-flow.puml`, `03.7b-occurrence-lifecycle-flow.puml`, `03.7c-edit-recurring-task-flow.puml`, `03.7d-delete-stop-recurrence-flow.puml`  
-**Aligned With:** TaskFlow Requirements Specification v1.0 (`FR-04.6`, `FR-04.7`, `US-SCHRCE-02`, `US-SCHRCE-04`, `US-SCHRCE-05`)
+**Aligned With:** Paced Requirements Specification v1.0 (`FR-04.6`, `FR-04.7`, `US-SCHRCE-02`, `US-SCHRCE-04`, `US-SCHRCE-05`)
 
 ---
 
@@ -16,7 +16,7 @@ Recurrence separates three distinct entities:
 
 ### Separation of Identity, Ordering, and Effective Schedule
 
-TaskFlow strictly separates three concepts for every occurrence:
+Paced strictly separates three concepts for every occurrence:
 
 1. **Stable Original Identity:** Identifies *which* original occurrence this is. Never tied to a mutable ordinal index; structural edits must never transfer completion states, overrides, or exclusions to unrelated occurrences.
 2. **Original Slot Order:** Determines *where* the occurrence belongs in the series sequence. All scope boundaries (*This occurrence*, *This & following*, splitting, truncation, scoped deletion, *Stop repeating*, and `After N occurrences` counting) evaluate strictly by original slot order—never by overridden effective date.
@@ -36,7 +36,7 @@ TaskFlow strictly separates three concepts for every occurrence:
 | **End Conditions** | Mutually exclusive: **Never**, **On a specific date** (inclusive, validated `>= actualFirstOccurrenceDate` to prevent zero-occurrence rules), or **After N occurrences** (`1–999`). |
 | **Occurrence Counting** | The initial occurrence counts as `#1`. Completed, overridden, individually deleted, and detached slots all consume their slot in `N`. |
 | **Scheduling Compatibility** | **Unscheduled** tasks cannot recur (switching to Unscheduled clears and disables recurrence). Switching **All-Day <-> Timed** preserves date-based recurrence rules. Past start dates and overlapping occurrences are allowed. Timed duration cap (`<= 23h 59m`, cross-midnight allowed) applies to every generated occurrence. |
-| **Draft Persistence & Preview** | Recurrence configuration modifies only the unsaved Shared Task Modal draft (persisted on Save). Live preview displays the **first few actual occurrence dates** (highlighting clamped or re-anchored dates). Toggling recurrence Off and back On before saving clears any pending *Stop repeating* flag. |
+| **Draft Persistence & Preview** | Recurrence configuration modifies only the unsaved Shared Task Editor draft (persisted on Save). Live preview displays the **first few actual occurrence dates** (highlighting clamped or re-anchored dates). Toggling recurrence Off and back On before saving clears any pending *Stop repeating* flag. |
 
 ---
 
@@ -66,7 +66,7 @@ Applied consistently across Timeline, Tasks, Overdue, and Reminders (driven from
 ### View-Specific Representation
 
 - **Timeline (Day / Week):** Expands occurrences on demand for the visible date range (indefinite series are never infinitely materialized).
-- **Overdue Drawer & Global Badge:** Collects every pending past-due occurrence individually across all retained series. TaskFlow never silently drops or auto-completes missed occurrences.
+- **Overdue Drawer & Global Badge:** Collects every pending past-due occurrence individually across all retained series. Paced never silently drops or auto-completes missed occurrences.
 - **Inbox Drawer:** Excludes all active recurring occurrences (shows only standalone tasks and detached Inbox tasks).
 - **Tasks View (`/tasks`) Bounded Pipeline:**
   1. Collect eligible occurrences across all retained series:
@@ -81,6 +81,16 @@ Applied consistently across Timeline, Tasks, Overdue, and Reminders (driven from
   5. Apply deterministic sorting within each category group.
   6. Paginate completed recurring results **after** filtering and sorting, preserving sort order.
   7. Render Tasks view with recurrence indicators.
+
+### Workspace-Wide Sidebar Counters
+
+Sidebar counts are workspace-wide and do not change with the selected Timeline date, Tasks filters, or pagination:
+
+- **Overdue:** Count every pending overdue standalone task and recurring occurrence across all retained series. Overdue is derived from the approved scheduling rules and is never a stored completion status.
+- **Pending:** Count pending tasks that are not overdue, including ongoing and unscheduled standalone tasks. For recurring series, use the authoritative bounded representative collection above; do not expand indefinite future series infinitely.
+- **Completed:** Count all retained completed standalone tasks and occurrences, including completed occurrences from ended or manually stopped series that remain retained.
+
+Use stable task/occurrence identity to deduplicate items across views and representations. Counter calculation and API delivery must preserve these semantics; implementation strategy is a Phase 05 architecture decision.
 
 ### Shared Lifecycle Reevaluation
 Any event affecting occurrence eligibility—completing an occurrence, reopening an earlier future slot, deleting, detaching, time crossing a schedule boundary, synced updates, or series edits—triggers a shared lifecycle reevaluation to recalculate the next upcoming representative, view membership, and global Overdue badge.

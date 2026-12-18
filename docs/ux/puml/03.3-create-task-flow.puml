@@ -1,5 +1,5 @@
 @startuml
-title TaskFlow — 03.3 Create a Task
+title Paced — 03.3 Create a Task
 
 skinparam shadowing false
 skinparam roundcorner 8
@@ -8,8 +8,8 @@ skinparam roundcorner 8
 start
 :Trigger task creation from an entry point\n(Timeline general +, Timeline time slot, Timeline all-day area,\nTasks general +, Tasks category group, or Inbox Drawer);
 
-|TaskFlow|
-:Open Shared Task Modal in Create mode;
+|Paced|
+:Open Shared Task Editor in Create mode;
 :Initialize contextual defaults for entry point\n(Timeline general + / all-day -> All-Day on selected date;\nTimeline time slot -> Timed with selected start & valid default end;\nTasks general + / Inbox -> Unscheduled, Uncategorized;\nTasks category group -> Unscheduled, selected category;\nStatus = Pending; Priority & Effort = Unset;\nRecurrence = Off [unavailable if Unscheduled];\nReminder = Timed: 30 min before start, All-Day: Off, Unscheduled: unavailable);
 
 repeat
@@ -19,7 +19,7 @@ repeat
   if (Select or change scheduling mode?) then (Yes)
     :Choose Unscheduled, All-Day, or Timed;
 
-    |TaskFlow|
+    |Paced|
     if (Target mode?) then (Unscheduled)
       :Clear schedule fields;
       :Clear and disable recurrence and reminders\n(show brief notice if previously configured);
@@ -40,7 +40,7 @@ repeat
     if (Current mode is scheduled\n[All-Day or Timed]?) then (Yes)
       :Configure recurrence rule (see 03.7)\nand/or reminder timing (most recent explicit toggle\noverrides prior Off/On state, see 03.8);
     else (No — Unscheduled)
-      |TaskFlow|
+      |Paced|
       :Keep recurrence and reminder controls disabled\nwith hint that a schedule is required;
     endif
   else (No)
@@ -48,26 +48,26 @@ repeat
 
   |User|
   if (User action?) then (Cancel / Close)
-    |TaskFlow|
+    |Paced|
     if (Form has unsaved changes?) then (No)
-      :Close Task Modal and return\nto originating view or drawer;
+      :Close Task Editor and return\nto originating view or drawer;
       stop
     else (Yes)
       :Show "Discard unsaved changes?" confirmation;
 
       |User|
       if (Confirm discard?) then (Yes — Discard)
-        |TaskFlow|
-        :Discard form inputs, close Task Modal,\nand return to originating view or drawer;
+        |Paced|
+        :Discard form inputs, close Task Editor,\nand return to originating view or drawer;
         stop
       else (No — Keep editing)
-        |TaskFlow|
-        :Dismiss confirmation and keep Task Modal open;
+        |Paced|
+        :Dismiss confirmation and keep Task Editor open;
       endif
     endif
 
   else (Submit / Save task)
-    |TaskFlow|
+    |Paced|
     :Validate form inputs before submission\n(Title non-empty & <= 200 chars; Description <= 2000 chars;\nAll-Day: valid date required;\nTimed: both start & due required, due > start, duration <= 23h 59m;\nOverlaps and past dates permitted;\nRecurrence & reminder valid for selected mode);
 
     if (Form validation passed?) then (No)
@@ -81,29 +81,29 @@ repeat
         :Handle expired session (see 03.2c);
         stop
       elseif (Connection failure or\nunknown save outcome?) then (Yes)
-        :Keep Task Modal open with user inputs preserved;
+        :Keep Task Editor open with user inputs preserved;
         :Show error explaining the task may or may not\nhave been saved (do not auto-replay creation);
 
         |User|
         if (Refresh workspace to check\nbefore retrying?) then (Yes)
-          |TaskFlow|
+          |Paced|
           :Reload synchronized workspace data\nso user can check if task already exists;
 
           |User|
           if (Confirmed task was\nalready created?) then (Yes)
-            |TaskFlow|
-            :Discard modal form state, close Task Modal,\nand return to originating view or drawer;
+            |Paced|
+            :Discard modal form state, close Task Editor,\nand return to originating view or drawer;
             stop
           else (No / Unable to confirm)
-            |TaskFlow|
-            :Keep Task Modal open with inputs preserved\nand warn that manual retry may create a duplicate;
+            |Paced|
+            :Keep Task Editor open with inputs preserved\nand warn that manual retry may create a duplicate;
           endif
         else (No)
-          |TaskFlow|
-          :Keep Task Modal open with inputs preserved\nand warn that manual retry may create a duplicate;
+          |Paced|
+          :Keep Task Editor open with inputs preserved\nand warn that manual retry may create a duplicate;
         endif
       elseif (Rejected by server?\n[e.g., invalid field or deleted category]) then (Yes)
-        :Keep Task Modal open with user inputs preserved;
+        :Keep Task Editor open with user inputs preserved;
         :Show server error feedback so user can adjust inputs;
       else (Accepted — task created)
         :Receive newly created task from server;
@@ -111,7 +111,7 @@ repeat
     endif
   endif
 
-  |TaskFlow|
+  |Paced|
 repeat while (Task created successfully?) is (No — remain in modal) not (Yes)
 
 :Update synchronized workspace data\n(place task in Timeline or Inbox and its Tasks category group);
@@ -129,7 +129,7 @@ else (No)
   :Keep task in normal pending state;
 endif
 
-:Close Task Modal and return\nto originating view or drawer;
+:Close Task Editor and return\nto originating view or drawer;
 
 if (Created task is visible in current\nviewport, date range, and active filters?) then (Yes)
   :Display new task immediately\nand show brief creation confirmation;

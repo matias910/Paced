@@ -1,30 +1,30 @@
 @startuml
-title TaskFlow — 03.8a Configure Reminders & Permissions (Task Modal Subflow)
+title Paced — 03.8a Configure Reminders & Permissions (Task Editor Subflow)
 
 skinparam shadowing false
 skinparam roundcorner 8
 
 |User|
 start
-:Open Reminder section inside Shared Task Modal\n(from 03.3 Create or 03.4a Edit — modifies unsaved task draft only);
+:Open Reminder section inside Shared Task Editor\n(from 03.3 Create or 03.4a Edit — modifies unsaved task draft only);
 
-|TaskFlow|
+|Paced|
 if (Task draft scheduling mode?) then (Unscheduled)
   :Keep reminder controls disabled\nwith hint that an All-Day or Timed schedule is required;
-  :Return to Shared Task Modal (03.3 or 03.4a);
+  :Return to Shared Task Editor (03.3 or 03.4a);
   stop
 else (All-Day or Timed)
-  :Display reminder controls for current scheduling mode\n(One reminder per task or recurring occurrence,\nreuses 03.3 mode-transition rules & latest explicit preference,\ndiscloses that reminders require TaskFlow to remain open);
+  :Display reminder controls for current scheduling mode\n(One reminder per task or recurring occurrence,\nreuses 03.3 mode-transition rules & latest explicit preference,\ndiscloses that reminders require Paced to remain open);
 endif
 
 repeat
   |User|
   if (Reminder action?) then (Toggle reminder Off)
-    |TaskFlow|
+    |Paced|
     :Set draft reminder to Off and record explicit Off preference\n(preventing mode switches from silently re-enabling during this form);
 
   elseif (Reminder action?) then (Enable or edit reminder timing)
-    |TaskFlow|
+    |Paced|
     if (Current scheduling mode?) then (Timed)
       :Show start-time offset presets\n(At start, 5 min, 15 min, 30 min [default], 1 hour, 1 day before start\n— presets only in V1, clears any prior explicit Off preference);
       |User|
@@ -35,7 +35,7 @@ repeat
       :Choose local reminder time (HH:MM);
     endif
 
-    |TaskFlow|
+    |Paced|
     :Validate timing selection and compute resolved trigger preview\n(Timed: effective start time minus preset offset;\nAll-Day: floating date + selected local time);
 
     if (Valid reminder timing?) then (No)
@@ -50,25 +50,25 @@ repeat
       :Inspect browser desktop notification capability & permission\n(never auto-request on login, registration, or modal open);
 
       if (Browser desktop notification state?) then (Granted)
-        :Show status: Desktop notifications allowed &\nin-app reminders available while TaskFlow remains open;
+        :Show status: Desktop notifications allowed &\nin-app reminders available while Paced remains open;
       elseif (Browser desktop notification state?) then (Not yet requested)
         :Show optional "Enable desktop notifications" prompt\n(explain in-app reminders still work if skipped);
       elseif (Browser desktop notification state?) then (Denied)
-        :Show calm non-blocking notice: Desktop notifications blocked\nin browser settings — in-app reminders remain available\nwhile TaskFlow is open (never blocks saving task);
+        :Show calm non-blocking notice: Desktop notifications blocked\nin browser settings — in-app reminders remain available\nwhile Paced is open (never blocks saving task);
       else (Unsupported / unavailable)
-        :Hide desktop opt-in and note in-app reminders\nwill be used while TaskFlow is open (never blocks saving);
+        :Hide desktop opt-in and note in-app reminders\nwill be used while Paced is open (never blocks saving);
       endif
     endif
 
   elseif (Reminder action?) then (Click "Enable desktop notifications"\n[explicit user gesture])
-    |TaskFlow|
+    |Paced|
     if (Browser supports desktop notifications\nand state is "Not yet requested"?) then (Yes)
       :Invoke browser notification permission request\n(browser permission persists independently even if task draft is discarded);
       |User|
       :Allow, Block, or Dismiss browser permission prompt;
-      |TaskFlow|
+      |Paced|
       if (Permission result?) then (Granted)
-        :Update status: Desktop notifications allowed &\nin-app reminders available while TaskFlow remains open;
+        :Update status: Desktop notifications allowed &\nin-app reminders available while Paced remains open;
       elseif (Permission result?) then (Denied)
         :Update notice: Desktop notifications blocked\n(provide browser-settings hint, confirm in-app fallback available,\nnever block or clear task reminder draft);
       else (Dismissed / still not granted)
@@ -82,11 +82,11 @@ repeat
   endif
 
   |User|
-repeat while (Continue adjusting reminder\nor permissions?) is (Yes) not (Return to Task Modal)
+repeat while (Continue adjusting reminder\nor permissions?) is (Yes) not (Return to Task Editor)
 
-|TaskFlow|
+|Paced|
 :Keep reminder configuration on unsaved task draft only\n(persisted atomically when user saves in 03.3, 03.4a, or 03.7c,\nreconciled per occurrence for recurring series);
-:Return to Shared Task Modal (03.3 or 03.4a);
+:Return to Shared Task Editor (03.3 or 03.4a);
 stop
 
 @enduml

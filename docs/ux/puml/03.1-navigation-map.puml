@@ -1,5 +1,5 @@
 @startuml
-title TaskFlow — 03.1 Application Navigation Map
+title Paced — 03.1 Application Navigation Map
 
 top to bottom direction
 hide empty description
@@ -24,6 +24,20 @@ state "Public Area" as PublicArea {
 }
 
 state "Authenticated Workspace" as Workspace {
+  note right of Workspace
+    **Persistent Desktop Sidebar**
+    • Home (maps to /timeline)
+    • Tasks
+    • Inbox
+    • Workspace-wide Pending, Completed & Overdue counters
+      (independent of selected date, filters & pagination)
+    • Settings
+    • My Account
+    • Tasks grouped alphabetically by category,
+      Uncategorized last; preserve approved Figma list style
+    • Category CRUD within Tasks; no standalone Categories page
+  end note
+
   state "Primary Views" as PrimaryViews {
     state "Timeline (/timeline) [Default]" as Timeline
     Timeline : Day (default) & Week views
@@ -46,9 +60,10 @@ state "Authenticated Workspace" as Workspace {
     OverdueDrawer : Pending tasks past due
   }
 
-  state "Shared Modals & Dialogs" as Overlays {
-    state "Shared Task Modal" as TaskModal
-    TaskModal : Create or edit task
+  state "Right-Side Details, Editors & Dialogs" as Overlays {
+    state "Task Details & Editor" as TaskModal
+    TaskModal : Nonmodal details panel
+    TaskModal : Create, edit or duplicate in responsive shared editor
     TaskModal : Configure task reminder
     TaskModal : Complete, reopen, duplicate, move to Inbox
 
@@ -107,20 +122,30 @@ note right of Workspace
   • Exposes Inbox and Overdue triggers from both primary views
 
   **Overlay Return & Context Restoration Rules**
-  • Completing a save, confirming deletion, or closing Task Modal
+  • Completing a save, confirming deletion, or closing Task Editor
     returns the user to the exact originating view or drawer
-    (e.g., Inbox Drawer -> Task Modal -> Save -> Inbox Drawer)
+    (e.g., Inbox Drawer -> Task Editor -> Save -> Inbox Drawer)
+  • Settings and My Account use their approved Figma page layouts;
+  on exit restore exact workspace context, including selected date,
+  active filters, and relevant drawer state
   • Canceling a nested confirmation returns to its parent overlay
     rather than closing everything (e.g., canceling task deletion or
-    recurrence scope returns to Task Modal; canceling category
+    recurrence scope returns to Task Editor; canceling category
     deletion returns to Tasks)
   • Selecting an edit recurrence scope only supplies the scope for
-    the pending save; Task Modal closes and returns to the
+    the pending save; Task Editor closes and returns to the
     originating context only after the save succeeds (detailed in 03.7)
 
   **Responsive Adaptation**
-  • Same navigation structure across desktop, tablet, and mobile
-  • Drawers and modals adapt into full-screen or bottom sheets on small screens
+  • Desktop sidebar persists; tablet/phone navigation adapts responsively
+  • Larger screens use seven-column Week; mobile stacks the weekly agenda by day
+  • Task details/editors and Inbox/Overdue drawers adapt without background blur
+  • Mobile task editors use full-screen forms; details/deletion use bottom sheets
+  • Pending excludes overdue and includes ongoing/unscheduled items;
+    recurring Pending uses bounded representatives. Overdue counts
+    every pending overdue task/occurrence. Completed counts all retained
+    completed tasks/occurrences. Deduplicate by stable occurrence identity;
+    never materialize an infinite future series; overdue is derived.
 end note
 
 RouteGuard --> Auth : Unauthenticated\n(/, /auth, /timeline, /tasks)

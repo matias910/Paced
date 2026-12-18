@@ -1,14 +1,14 @@
 @startuml
-title TaskFlow — 03.2a Initial Access, Login & Registration
+title Paced — 03.2a Initial Access, Login & Registration
 
 skinparam shadowing false
 skinparam roundcorner 8
 
 |User|
 start
-:Open TaskFlow or navigate to a route;
+:Open Paced or navigate to a route;
 
-|TaskFlow|
+|Paced|
 if (Active authenticated session?) then (Yes)
   :Resolve route\n(/ or /auth -> /timeline;\n/timeline or /tasks -> requested route);
   :Load workspace and synced user data;
@@ -32,7 +32,7 @@ repeat
       :Enter email and password;
       :Submit Login form;
 
-      |TaskFlow|
+      |Paced|
       if (Required fields filled\nand email format valid?) then (No)
         :Show inline field validation errors;
       else (Yes)
@@ -61,10 +61,10 @@ repeat
   elseif (Selected action?) then (Register)
     repeat
       |User|
-      :Enter email, password,\nand confirm password;
+      :Enter email, password,\nand confirm password\n(no display-name field);
       :Submit Registration form;
 
-      |TaskFlow|
+      |Paced|
       if (Valid email, password 15-128 chars\n[spaces/symbols allowed, no forced classes],\nand passwords match?) then (No)
         :Show inline validation errors\nbeneath invalid fields;
       else (Yes)
@@ -79,7 +79,7 @@ repeat
         elseif (Registration rejected by server?\n[e.g., email unavailable]) then (Yes)
           :Show generic registration rejection\n(do not reveal whether email is registered;\nsuggest logging in or recovering password);
         else (Accepted — account created)
-          :Create account\n(no email verification in V1 —\ndocumented trade-off);
+          :Create account with email and password only\n(no display name or email verification in V1);
           :Establish authenticated session;
           :Redirect to remembered protected route\n(or /timeline by default);
           :Clear remembered protected route;
@@ -92,7 +92,7 @@ repeat
     repeat while (Fix inputs or retry registration?) is (Yes) not (Switch action or leave)
 
   else (Forgot password)
-    |TaskFlow|
+    |Paced|
     :Open Password Recovery flow\n(see 03.2b);
     stop
   endif
