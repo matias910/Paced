@@ -6,6 +6,8 @@
 
 The model describes business concepts and relationships, not a final PostgreSQL schema. The independently hosted React frontend consumes the backend-authoritative Django REST API. No migrations, indexes, storage keys, or physical tables are specified here. See the [conceptual ERD](conceptual-model.png).
 
+The approved conceptual `RecurringSeries` remains one user-facing recurring definition. The Phase 05.4 physical candidate refines its representation into a permanent lineage root and technical recurrence segments that hold rule/default slices across structural edits. Segments and provenance edges are implementation architecture, not additional product concepts or a change to the approved recurrence behavior; see the [recurrence architecture](recurrence-architecture.md).
+
 ## Approved decisions
 
 | ID | Decision | Rationale |
@@ -23,7 +25,7 @@ The model describes business concepts and relationships, not a final PostgreSQL 
 | User | Account identity, email, authentication ownership. Registration does not collect first or last name. Credential storage and session handling belong to the security design; never store plaintext passwords. |
 | Category | User-owned category name; can exist with no assigned activities. Uncategorized is a view of unassigned items, not a required category record. Custom colors/icons are deferred. |
 | Task | Independent standalone activity, including a detached occurrence when applicable. Title, optional description/category, priority/effort, schedule and independent completion state. |
-| RecurringSeries | User-owned repeating definition: shared task properties, recurrence rule, original anchor, and origin time zone where applicable. A series has no single completion state for all of its occurrences. |
+| RecurringSeries | User-owned repeating definition: shared task properties, recurrence rule, original anchor, and origin time zone where applicable. A series has no single completion state for all of its occurrences. Its physical lineage root and technical segment descriptors are described separately in the recurrence architecture. |
 | Occurrence | A conceptual original slot associated with one series; stable original identity, original slot order, effective schedule and independent pending/completed state. A slot can exist conceptually without being materialized as a row. Excluded slots are not active task occurrences. |
 | OccurrenceOverride | An optional record/concept of field-level changes or an exclusion for one stable original slot. Supports explicit cleared values distinct from inherited values; exclusion is not an active occurrence. |
 | Reminder | One effective reminder at most per standalone task or repeating definition. Represents timing configuration, not a notification log, delivery claim or separate scheduled background job. An occurrence inherits, disables, or customizes the series reminder; physical occurrence ownership is an override representation, not an additional reminder slot. |
@@ -56,7 +58,7 @@ The model describes business concepts and relationships, not a final PostgreSQL 
 
 ## Deferred to subsequent phases
 
-- Final occurrence identity/lineage across revisions and splits, original ordering, segment boundaries, virtual-to-persisted mapping, and efficient effective-overlap queries; see the [Phase 05.4 gate](../pending-decisions.md).
+- Technical proof and verification of occurrence identity/lineage across revisions and splits, original ordering, segment boundaries, virtual-to-persisted mapping, and effective-overlap queries remain outstanding; see [G1–G3](recurrence-architecture.md#9-remaining-technical-and-product-review-gates-do-not-hide-them).
 - Selective persistence, status/history and structural split implementation, with safe atomic mutation and deterministic resolution.
 - Concrete API contracts, concurrency/version checks, idempotency, security/session/recovery mechanisms, reminder delivery claims, and deployment/backup choices.
 - Exact priority/effort defaults, technical timestamps and user-facing field limits are to be reconciled with the authoritative requirements in the logical data dictionary.
