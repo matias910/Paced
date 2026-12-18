@@ -1,0 +1,151 @@
+@startuml
+title Paced V1 | Physical PostgreSQL model — review baseline
+left to right direction
+skinparam backgroundColor #FAFBFA
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 14
+skinparam shadowing false
+skinparam linetype polyline
+skinparam nodesep 45
+skinparam ranksep 60
+skinparam class {
+  BackgroundColor #FFFFFF
+  BorderColor #416A58
+  ArrowColor #416A58
+  FontColor #183D30
+  AttributeFontColor #233E34
+  HeaderBackgroundColor #E1F3E9
+}
+hide circle
+hide methods
+hide stereotypes
+
+entity "users" as U {
+  id : UUID [PK] [NN]
+  --
+  email : VARCHAR(254) [UQ: lower(email)] [NN]
+  password : VARCHAR(128) [NN]
+  is_active : BOOLEAN [NN]
+  is_staff : BOOLEAN [NN]
+  is_superuser : BOOLEAN [NN]
+  created_at : TIMESTAMPTZ [NN]
+  last_login : TIMESTAMPTZ
+}
+entity "categories" as C {
+  id : UUID [PK] [NN]
+  --
+  user_id : UUID [FK] [NN]
+  name : VARCHAR(50) [UQ: owner + lower(name)] [NN]
+  created_at : TIMESTAMPTZ [NN]
+  updated_at : TIMESTAMPTZ [NN]
+  version : BIGINT [NN]
+}
+entity "tasks" as T {
+  id : UUID [PK] [NN]
+  --
+  user_id : UUID [FK] [NN]
+  category_id : UUID [FK]
+  title : VARCHAR(200) [NN]
+  description : VARCHAR(2000)
+  priority : VARCHAR(10)
+  effort : VARCHAR(10)
+  status : VARCHAR(10) [NN]
+  start_at : TIMESTAMPTZ
+  due_at : TIMESTAMPTZ
+  all_day_date : DATE
+  completed_at : TIMESTAMPTZ
+  created_at : TIMESTAMPTZ [NN]
+  updated_at : TIMESTAMPTZ [NN]
+  version : BIGINT [NN]
+}
+entity "recurring_series" as S {
+  id : UUID [PK] [NN]
+  --
+  user_id : UUID [FK] [NN]
+  category_id : UUID [FK]
+  title : VARCHAR(200) [NN]
+  description : VARCHAR(2000)
+  priority : VARCHAR(10)
+  effort : VARCHAR(10)
+  frequency : VARCHAR(10) [NN]
+  repeat_interval : SMALLINT [NN]
+  weekdays : SMALLINT[]
+  pattern_anchor_date : DATE [NN]
+  first_occurrence_date : DATE [NN]
+  local_start_time : TIME
+  duration_minutes : SMALLINT
+  origin_timezone : VARCHAR(100)
+  end_type : VARCHAR(10) [NN]
+  end_date : DATE
+  end_count : SMALLINT
+  created_at : TIMESTAMPTZ [NN]
+  updated_at : TIMESTAMPTZ [NN]
+  version : BIGINT [NN]
+}
+entity "occurrence_states" as O {
+  occurrence_id : UUID [PK] [NN]
+  --
+  user_id : UUID [FK] [NN]
+  series_id : UUID [FK] [NN]
+  original_slot_date : DATE [NN]
+  status : VARCHAR(10)
+  disposition : VARCHAR(10) [NN]
+  completed_at : TIMESTAMPTZ
+  overridden_fields : TEXT[] [NN]
+  override_title : VARCHAR(200)
+  override_description : VARCHAR(2000)
+  override_category_id : UUID [FK]
+  override_priority : VARCHAR(10)
+  override_effort : VARCHAR(10)
+  override_start_at : TIMESTAMPTZ
+  override_due_at : TIMESTAMPTZ
+  override_all_day_date : DATE
+  completed_snapshot_start_at : TIMESTAMPTZ
+  completed_snapshot_due_at : TIMESTAMPTZ
+  completed_snapshot_all_day_date : DATE
+  reminder_mode : VARCHAR(10)
+  created_at : TIMESTAMPTZ [NN]
+  updated_at : TIMESTAMPTZ [NN]
+  version : BIGINT [NN]
+}
+entity "reminders" as R {
+  id : UUID [PK] [NN]
+  --
+  task_id : UUID [FK] [UQ]
+  series_id : UUID [FK] [UQ]
+  occurrence_id : UUID [FK] [UQ]
+  offset_minutes : SMALLINT
+  local_reminder_time : TIME
+  created_at : TIMESTAMPTZ [NN]
+  updated_at : TIMESTAMPTZ [NN]
+}
+U ||--o{ C : owns
+U ||--o{ T : owns
+U ||--o{ S : owns
+C |o--o{ T : category
+C |o--o{ S : default category
+S ||--o{ O : sparse states
+U ||..o{ O : same-user owner
+C |o..o{ O : category override
+T |o--o| R : task owner
+S |o--o| R : series owner
+O |o--o| R : custom owner
+
+note bottom of R
+  Exactly one owner (XOR).
+  At most one reminder per owner.
+end note
+note bottom of O
+  Persist only meaningful state.
+  Identity, slot order and series revision
+  mapping pending Phase 05.4.
+end note
+legend bottom
+  Crow's foot = many; circle = optional; bar = one.
+  PK = primary key; FK = foreign key; UQ = uniqueness.
+  NN = NOT NULL; conditional nullability: see data dictionary.
+  Category and series also have UQ(user_id, id) for composite FKs.
+  Dashed edges emphasize same-user integrity or optional override references.
+  Draft baseline; not a migration. Technical tables and recurrence revisions deferred.
+endlegend
+@enduml

@@ -1,0 +1,150 @@
+@startuml
+title Paced V1 | Logical data model — review baseline
+left to right direction
+skinparam backgroundColor #FAFBFA
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 14
+skinparam shadowing false
+skinparam linetype polyline
+skinparam nodesep 45
+skinparam ranksep 60
+skinparam class {
+  BackgroundColor #FFFFFF
+  BorderColor #416A58
+  ArrowColor #416A58
+  FontColor #183D30
+  AttributeFontColor #233E34
+  HeaderBackgroundColor #E1F3E9
+}
+hide circle
+hide methods
+hide stereotypes
+
+entity "users" as U {
+  id [PK]
+  --
+  email [UQ: lower(email)]
+  password
+  is_active
+  is_staff
+  is_superuser
+  created_at
+  last_login
+}
+entity "categories" as C {
+  id [PK]
+  --
+  user_id [FK]
+  name [UQ: owner + lower(name)]
+  created_at
+  updated_at
+  version
+}
+entity "tasks" as T {
+  id [PK]
+  --
+  user_id [FK]
+  category_id [FK]
+  title
+  description
+  priority
+  effort
+  status
+  start_at
+  due_at
+  all_day_date
+  completed_at
+  created_at
+  updated_at
+  version
+}
+entity "recurring_series" as S {
+  id [PK]
+  --
+  user_id [FK]
+  category_id [FK]
+  title
+  description
+  priority
+  effort
+  frequency
+  repeat_interval
+  weekdays
+  pattern_anchor_date
+  first_occurrence_date
+  local_start_time
+  duration_minutes
+  origin_timezone
+  end_type
+  end_date
+  end_count
+  created_at
+  updated_at
+  version
+}
+entity "occurrence_states" as O {
+  occurrence_id [PK]
+  --
+  user_id [FK]
+  series_id [FK]
+  original_slot_date
+  status
+  disposition
+  completed_at
+  overridden_fields
+  override_title
+  override_description
+  override_category_id [FK]
+  override_priority
+  override_effort
+  override_start_at
+  override_due_at
+  override_all_day_date
+  completed_snapshot_start_at
+  completed_snapshot_due_at
+  completed_snapshot_all_day_date
+  reminder_mode
+  created_at
+  updated_at
+  version
+}
+entity "reminders" as R {
+  id [PK]
+  --
+  task_id [FK] [UQ]
+  series_id [FK] [UQ]
+  occurrence_id [FK] [UQ]
+  offset_minutes
+  local_reminder_time
+  created_at
+  updated_at
+}
+U ||--o{ C : owns
+U ||--o{ T : owns
+U ||--o{ S : owns
+C |o--o{ T : category
+C |o--o{ S : default category
+S ||--o{ O : sparse states
+U ||..o{ O : same-user owner
+C |o..o{ O : category override
+T |o--o| R : task owner
+S |o--o| R : series owner
+O |o--o| R : custom owner
+
+note bottom of R
+  Exactly one owner (XOR).
+  At most one reminder per owner.
+end note
+note bottom of O
+  Persist only meaningful state.
+  Identity, slot order and series revision
+  mapping pending Phase 05.4.
+end note
+legend bottom
+  Crow's foot = many; circle = optional; bar = one.
+  PK = primary key; FK = foreign key; UQ = uniqueness.
+  Category and series also have UQ(user_id, id) for composite FKs.
+  Dashed edges emphasize same-user integrity or optional override references.
+  Draft baseline; not a migration. Technical tables and recurrence revisions deferred.
+endlegend
+@enduml
