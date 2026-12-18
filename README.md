@@ -10,7 +10,7 @@ Paced is a full-stack personal task planner with scheduling, categories, recurre
 - Phase 04.1–04.6 — Visually approved.
 - Phase 04.7 — Interactive Figma prototype intentionally skipped; interactions are tested in the working application.
 - Phase 04 — Product decisions reconciled and handoff merged; the original Paced vector-logo export remains a separate asset follow-up. Phase 06 edge-case and accessibility validation is documented as implementation acceptance criteria.
-- Phase 05 — API01–API08 and AUTH01–AUTH08 are approved and documented as provisional Phase 05.5–05.6 contracts. Authentication is not implemented or production-security-verified; reminder delivery remains a later stage, and G1–G3 recurrence verification gates remain open.
+- Phase 05 — API01–API08, AUTH01–AUTH08, and BE01–BE07 Option B are approved. Phase 05.5–05.7 architecture is documented but not runtime-verified; Phase 05.8 frontend architecture is next. G1–G3 and G4 remain verification gates, and no production-security readiness is claimed.
 
 ## Documentation
 
@@ -45,7 +45,14 @@ Paced is a full-stack personal task planner with scheduling, categories, recurre
 - [Authentication technical data model](docs/architecture/security/security-data-model.md)
 - [Security configuration baseline](docs/architecture/security/security-configuration.md)
 - [Security acceptance and regression scenarios](docs/architecture/security/security-test-scenarios.md)
+- [Backend service architecture](docs/architecture/backend/backend-architecture.md)
+- [Backend decision register (BE01–BE07)](docs/architecture/backend/backend-decision-register.md)
+- [Domain service catalog](docs/architecture/backend/domain-service-catalog.md)
+- [Backend project structure](docs/architecture/backend/backend-project-structure.md)
+- [Backend transaction strategy](docs/architecture/backend/backend-transaction-strategy.md)
+- [Backend implementation sequence and gates](docs/architecture/backend/backend-implementation-sequence.md)
+- [Backend dependency diagram source](docs/architecture/backend/backend-dependency-diagram.puml) and [export](docs/architecture/backend/backend-dependency-diagram.png)
 - [UX flows](docs/ux/puml/)
 - [Figma design](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/Paced)
 
-Next: Phase 05.7 backend service and concurrency design. The 41-operation API and authentication contracts are design artifacts, not implementation specifications; session/revocation ordering, recovery delivery, proxy behavior, and security controls still require implementation and deployment verification. Authentication tables are a technical candidate outside the nine-table domain ERD. Do not generate production API code, models, or migrations from these documents. G1–G3 and Phase 06 acceptance criteria remain open; this documentation does not establish production security readiness.
+Next: Phase 05.8 frontend architecture design. The backend package records approved service boundaries and transaction ownership, but its module layout, lock ordering, idempotency ledger/retention, cursor strategy, session/revocation integration, and other derived details remain candidates requiring proof. The 41-operation API and authentication contracts are not implementation specifications; G1–G3, G4, security and Phase 06 acceptance criteria remain open. Do not generate production API code, models, or migrations from these documents, and do not infer production security readiness.
