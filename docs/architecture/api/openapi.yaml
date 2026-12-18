@@ -1,0 +1,2281 @@
+openapi: 3.1.0
+info:
+  title: Paced V1 API — Phase 05.5 candidate
+  version: 0.5.5
+  description: Design-only domain contract. Auth/security schemes, account endpoints and reminder delivery
+    protocol deferred to Phase 05.6/05.9; x-auth-required true is documentation, not enforcement. Do not
+    generate production server or schema migrations. G1–G3 unresolved.
+servers:
+- url: /api/v1
+tags:
+- name: Tasks
+- name: Categories
+- name: Recurrence
+- name: Views
+paths:
+  /tasks/:
+    post:
+      operationId: createTask
+      tags:
+      - Tasks
+      summary: Create independent task
+      description: Save an independent pending task. An unsaved duplicate uses this endpoint after explicit
+        Save.
+      x-auth-required: true
+      responses:
+        '201':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskActivity'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+        '409':
+          $ref: '#/components/responses/Error409'
+      parameters:
+      - $ref: '#/components/parameters/Timezone'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TaskCreate'
+  /tasks/{task_id}/:
+    get:
+      operationId: getTask
+      tags:
+      - Tasks
+      summary: Read independent task
+      description: Read independent task
+      x-auth-required: true
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskActivity'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+      parameters:
+      - $ref: '#/components/parameters/TaskId'
+      - $ref: '#/components/parameters/Timezone'
+    patch:
+      operationId: editTask
+      tags:
+      - Tasks
+      summary: Edit independent task
+      description: Edit independent task
+      x-auth-required: true
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskActivity'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+        '409':
+          $ref: '#/components/responses/Error409'
+      parameters:
+      - $ref: '#/components/parameters/TaskId'
+      - $ref: '#/components/parameters/Timezone'
+      - $ref: '#/components/parameters/ExpectedVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TaskPatch'
+    delete:
+      operationId: deleteTask
+      tags:
+      - Tasks
+      summary: Permanently delete independent task
+      description: Call only after UI confirmation. Hard delete and reconcile reminder.
+      x-auth-required: true
+      responses:
+        '204':
+          description: No response body
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+        '409':
+          $ref: '#/components/responses/Error409'
+      parameters:
+      - $ref: '#/components/parameters/TaskId'
+      - $ref: '#/components/parameters/ExpectedVersion'
+      - $ref: '#/components/parameters/IdempotencyKey'
+  /tasks/{task_id}/complete/:
+    post:
+      operationId: completeTask
+      tags:
+      - Tasks
+      summary: Complete independent task
+      description: Complete independent task
+      x-auth-required: true
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskActivity'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+        '409':
+          $ref: '#/components/responses/Error409'
+      parameters:
+      - $ref: '#/components/parameters/TaskId'
+      - $ref: '#/components/parameters/Timezone'
+      - $ref: '#/components/parameters/ExpectedVersion'
+  /tasks/{task_id}/reopen/:
+    post:
+      operationId: reopenTask
+      tags:
+      - Tasks
+      summary: Reopen independent task
+      description: Reopen independent task
+      x-auth-required: true
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskActivity'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+        '409':
+          $ref: '#/components/responses/Error409'
+      parameters:
+      - $ref: '#/components/parameters/TaskId'
+      - $ref: '#/components/parameters/Timezone'
+      - $ref: '#/components/parameters/ExpectedVersion'
+  /tasks/{task_id}/duplicate-draft/:
+    get:
+      operationId: duplicateTaskDraft
+      tags:
+      - Tasks
+      summary: Read unsaved independent duplicate draft
+      description: No writes. Copy effective saved properties and compatible reminder, recurrence off,
+        implicit pending status, no ID. Save via POST /tasks/.
+      x-auth-required: true
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DuplicateDraft'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+      parameters:
+      - $ref: '#/components/parameters/TaskId'
+      - $ref: '#/components/parameters/Timezone'
+  /tasks/{task_id}/convert-to-series/:
+    post:
+      operationId: convertTaskToSeries
+      tags:
+      - Recurrence
+      summary: Convert independent task to recurrence
+      description: Atomic conversion on confirmed Save, preserving approved effective co-edits and status/schedule
+        semantics. Exact completed conversion policy requires review before implementation; no second
+        independent task left behind.
+      x-auth-required: true
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OccurrenceActivity'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+        '409':
+          $ref: '#/components/responses/Error409'
+      parameters:
+      - $ref: '#/components/parameters/TaskId'
+      - $ref: '#/components/parameters/Timezone'
+      - $ref: '#/components/parameters/ExpectedVersion'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConvertToSeries'
+      x-review-gate: Completed conversion identity/status policy to reconcile with approved UX before
+        implementation.
+  /categories/:
+    get:
+      operationId: listCategories
+      tags:
+      - Categories
+      summary: List owned categories
+      description: List owned categories
+      x-auth-required: true
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CategoryCollection'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+    post:
+      operationId: createCategory
+      tags:
+      - Categories
+      summary: Create category
+      description: Create category
+      x-auth-required: true
+      responses:
+        '201':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Category'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+        '409':
+          $ref: '#/components/responses/Error409'
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CategoryWrite'
+  /categories/{category_id}/:
+    patch:
+      operationId: editCategory
+      tags:
+      - Categories
+      summary: Rename category
+      description: Rename category
+      x-auth-required: true
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Category'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+        '409':
+          $ref: '#/components/responses/Error409'
+      parameters:
+      - $ref: '#/components/parameters/CategoryId'
+      - $ref: '#/components/parameters/ExpectedVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CategoryWrite'
+    delete:
+      operationId: deleteCategory
+      tags:
+      - Categories
+      summary: Delete category, retain tasks Uncategorized
+      description: Call after UI confirmation. Atomically clear category references, retain explicit-null
+        mask; increment affected versions.
+      x-auth-required: true
+      responses:
+        '204':
+          description: No response body
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+        '409':
+          $ref: '#/components/responses/Error409'
+      parameters:
+      - $ref: '#/components/parameters/CategoryId'
+      - $ref: '#/components/parameters/ExpectedVersion'
+      - $ref: '#/components/parameters/IdempotencyKey'
+  /series/preview/:
+    post:
+      operationId: previewSeries
+      tags:
+      - Recurrence
+      summary: Preview unsaved recurrence pattern
+      description: Read-only calculation, first up to five nominal slots; no persisted draft or allocated
+        series UUID. Backend validates pattern.
+      x-auth-required: true
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecurrencePreview'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecurrencePreviewRequest'
+  /series/:
+    post:
+      operationId: createSeries
+      tags:
+      - Recurrence
+      summary: Save new recurring series
+      description: Returns first actual resolved occurrence; series_id and lineage version included. No
+        endless future rows.
+      x-auth-required: true
+      responses:
+        '201':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OccurrenceActivity'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+        '409':
+          $ref: '#/components/responses/Error409'
+      parameters:
+      - $ref: '#/components/parameters/Timezone'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SeriesCreate'
+  /series/{series_id}/:
+    get:
+      operationId: getSeries
+      tags:
+      - Recurrence
+      summary: Read lineage identity and aggregate version
+      description: Not a single rule representation; editor reads selected occurrence because segments
+        can differ.
+      x-auth-required: true
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SeriesSummary'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+      parameters:
+      - $ref: '#/components/parameters/SeriesId'
+  /occurrences/{occurrence_id}/:
+    get:
+      operationId: getOccurrence
+      tags:
+      - Recurrence
+      summary: Read resolved occurrence
+      description: Read resolved occurrence
+      x-auth-required: true
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OccurrenceActivity'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+        '409':
+          $ref: '#/components/responses/Error409'
+      parameters:
+      - $ref: '#/components/parameters/OccurrenceId'
+      - $ref: '#/components/parameters/Timezone'
+      - $ref: '#/components/parameters/OccurrenceRef'
+  /occurrences/{occurrence_id}/duplicate-draft/:
+    get:
+      operationId: duplicateOccurrenceDraft
+      tags:
+      - Recurrence
+      summary: Read unsaved independent duplicate draft
+      description: Copy effective saved properties and compatible reminder; recurrence off, implicit pending,
+        no persisted row.
+      x-auth-required: true
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DuplicateDraft'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+        '409':
+          $ref: '#/components/responses/Error409'
+      parameters:
+      - $ref: '#/components/parameters/OccurrenceId'
+      - $ref: '#/components/parameters/Timezone'
+      - $ref: '#/components/parameters/OccurrenceRef'
+  /occurrences/{occurrence_id}/complete/:
+    post:
+      operationId: completeOccurrence
+      tags:
+      - Recurrence
+      summary: Complete selected occurrence only
+      description: Complete selected occurrence only
+      x-auth-required: true
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OccurrenceActivity'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+        '409':
+          $ref: '#/components/responses/Error409'
+      parameters:
+      - $ref: '#/components/parameters/OccurrenceId'
+      - $ref: '#/components/parameters/Timezone'
+      - $ref: '#/components/parameters/OccurrenceRef'
+      - $ref: '#/components/parameters/ExpectedVersion'
+  /occurrences/{occurrence_id}/reopen/:
+    post:
+      operationId: reopenOccurrence
+      tags:
+      - Recurrence
+      summary: Reopen selected occurrence only
+      description: Reopen selected occurrence only
+      x-auth-required: true
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OccurrenceActivity'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+        '409':
+          $ref: '#/components/responses/Error409'
+      parameters:
+      - $ref: '#/components/parameters/OccurrenceId'
+      - $ref: '#/components/parameters/Timezone'
+      - $ref: '#/components/parameters/OccurrenceRef'
+      - $ref: '#/components/parameters/ExpectedVersion'
+  /occurrences/{occurrence_id}/edit-options/:
+    post:
+      operationId: getOccurrenceEditOptions
+      tags:
+      - Recurrence
+      summary: Evaluate allowed scopes for editor changes
+      description: Read-only. Returns valid scope intersection for normal scheduled edit; editor uses
+        only explicitly changed fields and may translate a schedule edit into a scope-specific pattern
+        patch. Move to Inbox and Stop repeating use special plans directly; no scope dialog. Final plan
+        revalidates.
+      x-auth-required: true
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EditOptions'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+        '409':
+          $ref: '#/components/responses/Error409'
+      parameters:
+      - $ref: '#/components/parameters/OccurrenceId'
+      - $ref: '#/components/parameters/Timezone'
+      - $ref: '#/components/parameters/OccurrenceRef'
+      - $ref: '#/components/parameters/ExpectedVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EditOptionsRequest'
+  /occurrences/{occurrence_id}/plan/:
+    post:
+      operationId: planOccurrenceMutation
+      tags:
+      - Recurrence
+      summary: Validate intended scope and preview impact
+      description: No domain writes. Validate change/scope intersection, effective context and ambiguity;
+        token binds proposed operation, owner, occurrence, normalized request, root version and context.
+        Warnings not authorization.
+      x-auth-required: true
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OccurrencePlan'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+        '409':
+          $ref: '#/components/responses/Error409'
+      parameters:
+      - $ref: '#/components/parameters/OccurrenceId'
+      - $ref: '#/components/parameters/Timezone'
+      - $ref: '#/components/parameters/OccurrenceRef'
+      - $ref: '#/components/parameters/ExpectedVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OccurrencePlanRequest'
+  /occurrences/{occurrence_id}/edit/:
+    post:
+      operationId: commitEdit
+      tags:
+      - Recurrence
+      summary: Commit confirmed edit plan
+      description: Only execute matching server-validated plan. Recompute and validate token/root version/eligibility
+        in transaction; if impact changed materially, require new plan. Return selected activity when
+        retained, detached task on detach, otherwise null; refresh affected views. Deletion all returns
+        null root version.
+      x-auth-required: true
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MutationResult'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+        '409':
+          $ref: '#/components/responses/Error409'
+      parameters:
+      - $ref: '#/components/parameters/OccurrenceId'
+      - $ref: '#/components/parameters/Timezone'
+      - $ref: '#/components/parameters/OccurrenceRef'
+      - $ref: '#/components/parameters/ExpectedVersion'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfirmPlan'
+  /occurrences/{occurrence_id}/delete/:
+    post:
+      operationId: commitDelete
+      tags:
+      - Recurrence
+      summary: Commit confirmed delete plan
+      description: Only execute matching server-validated plan. Recompute and validate token/root version/eligibility
+        in transaction; if impact changed materially, require new plan. Return selected activity when
+        retained, detached task on detach, otherwise null; refresh affected views. Deletion all returns
+        null root version.
+      x-auth-required: true
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MutationResult'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+        '409':
+          $ref: '#/components/responses/Error409'
+      parameters:
+      - $ref: '#/components/parameters/OccurrenceId'
+      - $ref: '#/components/parameters/Timezone'
+      - $ref: '#/components/parameters/OccurrenceRef'
+      - $ref: '#/components/parameters/ExpectedVersion'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfirmPlan'
+  /occurrences/{occurrence_id}/detach/:
+    post:
+      operationId: commitDetach
+      tags:
+      - Recurrence
+      summary: Commit confirmed detach plan
+      description: Only execute matching server-validated plan. Recompute and validate token/root version/eligibility
+        in transaction; if impact changed materially, require new plan. Return selected activity when
+        retained, detached task on detach, otherwise null; refresh affected views. Deletion all returns
+        null root version.
+      x-auth-required: true
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MutationResult'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+        '409':
+          $ref: '#/components/responses/Error409'
+      parameters:
+      - $ref: '#/components/parameters/OccurrenceId'
+      - $ref: '#/components/parameters/Timezone'
+      - $ref: '#/components/parameters/OccurrenceRef'
+      - $ref: '#/components/parameters/ExpectedVersion'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfirmPlan'
+  /occurrences/{occurrence_id}/stop-repeating/:
+    post:
+      operationId: commitStopRepeating
+      tags:
+      - Recurrence
+      summary: Commit confirmed stop repeating plan
+      description: Only execute matching server-validated plan. Recompute and validate token/root version/eligibility
+        in transaction; if impact changed materially, require new plan. Return selected activity when
+        retained, detached task on detach, otherwise null; refresh affected views. Deletion all returns
+        null root version.
+      x-auth-required: true
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MutationResult'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+        '409':
+          $ref: '#/components/responses/Error409'
+      parameters:
+      - $ref: '#/components/parameters/OccurrenceId'
+      - $ref: '#/components/parameters/Timezone'
+      - $ref: '#/components/parameters/OccurrenceRef'
+      - $ref: '#/components/parameters/ExpectedVersion'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfirmPlan'
+  /timeline/:
+    get:
+      operationId: getTimeline
+      tags:
+      - Views
+      summary: Resolve one Day or Week calendar range
+      description: Resolve one Day or Week calendar range
+      x-auth-required: true
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActivityCollection'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+      parameters:
+      - $ref: '#/components/parameters/Timezone'
+      - name: start_date
+        in: query
+        required: true
+        schema: &id001
+          type: string
+          format: date
+        description: Inclusive display-local date.
+      - name: end_date
+        in: query
+        required: true
+        schema: *id001
+        description: Exclusive display-local date, difference 1 or 7 days; weekly Monday start.
+  /inbox/:
+    get:
+      operationId: getInbox
+      tags:
+      - Views
+      summary: List independent unscheduled tasks
+      description: List independent unscheduled tasks
+      x-auth-required: true
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActivityCollection'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+      parameters:
+      - $ref: '#/components/parameters/Timezone'
+  /overdue/:
+    get:
+      operationId: getOverdue
+      tags:
+      - Views
+      summary: List all eligible overdue activities
+      description: No arbitrary historical cutoff. Future paging optimization must preserve complete results;
+        not specified in initial contract.
+      x-auth-required: true
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActivityCollection'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+      parameters:
+      - $ref: '#/components/parameters/Timezone'
+  /activities/:
+    get:
+      operationId: getActivities
+      tags:
+      - Views
+      summary: Resolve bounded Tasks view
+      description: First page returns all eligible non-paginated activities plus first page of completed
+        recurring activities. Continuations only return completed recurring slices with global positions.
+        Cursor binds filters/order/as_of/coherent result revision; 409 if snapshot can no longer be guaranteed.
+        Sort/group/filter before pagination.
+      x-auth-required: true
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActivitiesPage'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+        '409':
+          $ref: '#/components/responses/Error409'
+      parameters:
+      - $ref: '#/components/parameters/Timezone'
+      - name: search
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 200
+        description: Case-insensitive title/description substring; max length proposed.
+      - name: category
+        in: query
+        required: false
+        schema:
+          type: string
+        description: UUID or uncategorized; omit for any.
+      - name: priority
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - low
+          - medium
+          - high
+          - none
+      - name: effort
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - low
+          - medium
+          - high
+          - none
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - pending
+          - completed
+      - name: start_date
+        in: query
+        required: false
+        schema: *id001
+        description: Inclusive display-local date filter; require end_date too.
+      - name: end_date
+        in: query
+        required: false
+        schema: *id001
+        description: Exclusive display-local date; require start_date too.
+      - name: sort
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - title
+          - due_at
+          - priority
+          - effort
+      - name: direction
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - asc
+          - desc
+      - name: cursor
+        in: query
+        required: false
+        schema: &id017
+          type: string
+          minLength: 1
+          description: Opaque server-issued value, not authentication.
+        description: Opaque continuation; repeat exact query parameters.
+      - name: page_size
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+        description: Completed recurring page size only, proposed bounds.
+  /overview/:
+    get:
+      operationId: getOverview
+      tags:
+      - Views
+      summary: Return exact workspace-wide counters
+      description: Return exact workspace-wide counters
+      x-auth-required: true
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Counters'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+      parameters:
+      - $ref: '#/components/parameters/Timezone'
+components:
+  schemas:
+    Error:
+      type: object
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          pattern: ^[A-Z][A-Z0-9_]*$
+        message:
+          type: string
+        details:
+          type: object
+          additionalProperties: true
+      required:
+      - code
+      - message
+    Category:
+      type: object
+      additionalProperties: false
+      properties:
+        id: &id005
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+          maxLength: 50
+        version: &id011
+          type: string
+          pattern: ^[1-9][0-9]*$
+          maxLength: 19
+          description: Positive BIGINT serialized as decimal text; server validates maximum.
+      required:
+      - id
+      - name
+      - version
+    CategoryWrite:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 50
+      required:
+      - name
+    Unscheduled:
+      type: object
+      additionalProperties: false
+      properties:
+        kind:
+          const: unscheduled
+      required:
+      - kind
+    AllDay:
+      type: object
+      additionalProperties: false
+      properties:
+        kind:
+          const: all_day
+        date: *id001
+      required:
+      - kind
+      - date
+    Timed:
+      type: object
+      additionalProperties: false
+      properties:
+        kind:
+          const: timed
+        start_at: &id002
+          type: string
+          format: date-time
+        due_at: *id002
+      required:
+      - kind
+      - start_at
+      - due_at
+    TimedRead:
+      type: object
+      additionalProperties: false
+      properties:
+        kind:
+          const: timed
+        start_at: &id003
+          type: string
+          format: date-time
+          pattern: Z$
+          description: Canonical UTC instant ending in Z.
+        due_at: *id003
+      required:
+      - kind
+      - start_at
+      - due_at
+    ScheduleWrite:
+      oneOf:
+      - $ref: '#/components/schemas/Unscheduled'
+      - $ref: '#/components/schemas/AllDay'
+      - $ref: '#/components/schemas/Timed'
+    ScheduleRead:
+      oneOf:
+      - $ref: '#/components/schemas/Unscheduled'
+      - $ref: '#/components/schemas/AllDay'
+      - $ref: '#/components/schemas/TimedRead'
+    ScheduledWrite:
+      oneOf:
+      - $ref: '#/components/schemas/AllDay'
+      - $ref: '#/components/schemas/Timed'
+    ScheduledRead:
+      oneOf:
+      - $ref: '#/components/schemas/AllDay'
+      - $ref: '#/components/schemas/TimedRead'
+    TimedPattern:
+      type: object
+      additionalProperties: false
+      properties:
+        kind:
+          const: timed
+        anchor_date: *id001
+        local_start_time: &id004
+          type: string
+          pattern: ^(?:[01][0-9]|2[0-3]):[0-5][0-9]$
+          description: Local wall clock HH:mm, minute precision.
+        duration_minutes:
+          type: integer
+          minimum: 1
+          maximum: 1439
+        origin_timezone: &id018
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: IANA timezone name, validated by backend.
+      required:
+      - kind
+      - anchor_date
+      - local_start_time
+      - duration_minutes
+      - origin_timezone
+    AllDayPattern:
+      type: object
+      additionalProperties: false
+      properties:
+        kind:
+          const: all_day
+        anchor_date: *id001
+      required:
+      - kind
+      - anchor_date
+    Pattern:
+      oneOf:
+      - $ref: '#/components/schemas/TimedPattern'
+      - $ref: '#/components/schemas/AllDayPattern'
+    EndNever:
+      type: object
+      additionalProperties: false
+      properties:
+        kind:
+          const: never
+      required:
+      - kind
+    EndDate:
+      type: object
+      additionalProperties: false
+      properties:
+        kind:
+          const: date
+        date: *id001
+      required:
+      - kind
+      - date
+    EndCount:
+      type: object
+      additionalProperties: false
+      properties:
+        kind:
+          const: count
+        count:
+          type: integer
+          minimum: 1
+          maximum: 999
+      required:
+      - kind
+      - count
+    End:
+      oneOf:
+      - $ref: '#/components/schemas/EndNever'
+      - $ref: '#/components/schemas/EndDate'
+      - $ref: '#/components/schemas/EndCount'
+    Rule:
+      type: object
+      additionalProperties: false
+      properties:
+        frequency:
+          type: string
+          enum:
+          - daily
+          - weekly
+          - monthly
+          - yearly
+        interval:
+          type: integer
+          minimum: 1
+          maximum: 99
+        weekdays:
+          type: array
+          items:
+            type: integer
+            minimum: 1
+            maximum: 7
+          minItems: 1
+          maxItems: 7
+          uniqueItems: true
+        end:
+          $ref: '#/components/schemas/End'
+      required:
+      - frequency
+      - interval
+      - end
+      allOf:
+      - if:
+          properties:
+            frequency:
+              const: weekly
+        then:
+          required:
+          - weekdays
+        else:
+          not:
+            required:
+            - weekdays
+    OffsetReminder:
+      type: object
+      additionalProperties: false
+      properties:
+        kind:
+          const: timed
+        offset_minutes:
+          type: integer
+          enum:
+          - 0
+          - 5
+          - 15
+          - 30
+          - 60
+          - 1440
+      required:
+      - kind
+      - offset_minutes
+    AllDayReminder:
+      type: object
+      additionalProperties: false
+      properties:
+        kind:
+          const: all_day
+        local_time: *id004
+      required:
+      - kind
+      - local_time
+    ReminderTiming:
+      oneOf:
+      - $ref: '#/components/schemas/OffsetReminder'
+      - $ref: '#/components/schemas/AllDayReminder'
+    ReminderOff:
+      type: object
+      additionalProperties: false
+      properties:
+        mode:
+          const: 'off'
+      required:
+      - mode
+    ReminderInherit:
+      type: object
+      additionalProperties: false
+      properties:
+        mode:
+          const: inherit
+      required:
+      - mode
+    ReminderCustom:
+      type: object
+      additionalProperties: false
+      properties:
+        mode:
+          const: custom
+        timing:
+          $ref: '#/components/schemas/ReminderTiming'
+      required:
+      - mode
+      - timing
+    TaskReminderWrite:
+      oneOf:
+      - $ref: '#/components/schemas/ReminderOff'
+      - $ref: '#/components/schemas/ReminderCustom'
+    OccurrenceReminderWrite:
+      oneOf:
+      - $ref: '#/components/schemas/ReminderOff'
+      - $ref: '#/components/schemas/ReminderInherit'
+      - $ref: '#/components/schemas/ReminderCustom'
+    EffectiveReminder:
+      type: object
+      additionalProperties: false
+      properties:
+        mode:
+          type: string
+          enum:
+          - 'off'
+          - inherit
+          - custom
+        effective_timing:
+          oneOf:
+          - $ref: '#/components/schemas/ReminderTiming'
+          - type: 'null'
+      required:
+      - mode
+      - effective_timing
+    TaskCreate:
+      type: object
+      additionalProperties: false
+      properties:
+        title: &id006
+          type: string
+          minLength: 1
+          maxLength: 200
+        description: &id007
+          oneOf:
+          - type: string
+            maxLength: 2000
+          - type: 'null'
+        category_id: &id008
+          oneOf:
+          - *id005
+          - type: 'null'
+        priority: &id009
+          oneOf:
+          - type: string
+            enum:
+            - low
+            - medium
+            - high
+          - type: 'null'
+        effort: &id010
+          oneOf:
+          - type: string
+            enum:
+            - low
+            - medium
+            - high
+          - type: 'null'
+        schedule:
+          $ref: '#/components/schemas/ScheduleWrite'
+        reminder:
+          $ref: '#/components/schemas/TaskReminderWrite'
+      required:
+      - title
+      - schedule
+      - reminder
+    TaskPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        title: *id006
+        description: *id007
+        category_id: *id008
+        priority: *id009
+        effort: *id010
+        schedule:
+          $ref: '#/components/schemas/ScheduleWrite'
+        reminder:
+          $ref: '#/components/schemas/TaskReminderWrite'
+      required: []
+      minProperties: 1
+    SeriesCreate:
+      type: object
+      additionalProperties: false
+      properties:
+        title: *id006
+        description: *id007
+        category_id: *id008
+        priority: *id009
+        effort: *id010
+        pattern:
+          $ref: '#/components/schemas/Pattern'
+        rule:
+          $ref: '#/components/schemas/Rule'
+        reminder:
+          $ref: '#/components/schemas/TaskReminderWrite'
+      required:
+      - title
+      - pattern
+      - rule
+      - reminder
+    ConvertToSeries:
+      type: object
+      additionalProperties: false
+      properties:
+        pattern:
+          $ref: '#/components/schemas/Pattern'
+        rule:
+          $ref: '#/components/schemas/Rule'
+        changes:
+          type: object
+          additionalProperties: false
+          properties:
+            title: *id006
+            description: *id007
+            category_id: *id008
+            priority: *id009
+            effort: *id010
+            reminder:
+              $ref: '#/components/schemas/TaskReminderWrite'
+          required: []
+      required:
+      - pattern
+      - rule
+    RecurrencePreviewRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        pattern:
+          $ref: '#/components/schemas/Pattern'
+        rule:
+          $ref: '#/components/schemas/Rule'
+      required:
+      - pattern
+      - rule
+    PreviewSlot:
+      type: object
+      additionalProperties: false
+      properties:
+        nominal_date: *id001
+        effective_schedule:
+          $ref: '#/components/schemas/ScheduledRead'
+        clamped:
+          type: boolean
+        reanchored:
+          type: boolean
+      required:
+      - nominal_date
+      - effective_schedule
+      - clamped
+      - reanchored
+    RecurrencePreview:
+      type: object
+      additionalProperties: false
+      properties:
+        actual_first_date: *id001
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/PreviewSlot'
+          minItems: 1
+          maxItems: 5
+      required:
+      - actual_first_date
+      - results
+    RecurrenceEditor:
+      type: object
+      additionalProperties: false
+      properties:
+        pattern:
+          $ref: '#/components/schemas/Pattern'
+        rule:
+          $ref: '#/components/schemas/Rule'
+        is_first_original_slot:
+          type: boolean
+      required:
+      - pattern
+      - rule
+      - is_first_original_slot
+    TaskActivity:
+      type: object
+      additionalProperties: false
+      properties:
+        id: *id005
+        title: *id006
+        description: *id007
+        category: &id012
+          oneOf:
+          - $ref: '#/components/schemas/Category'
+          - type: 'null'
+        priority: *id009
+        effort: *id010
+        status: &id013
+          type: string
+          enum:
+          - pending
+          - completed
+        completed_at: &id014
+          oneOf:
+          - *id003
+          - type: 'null'
+        is_overdue: &id015
+          type: boolean
+        reminder: &id016
+          $ref: '#/components/schemas/EffectiveReminder'
+        version: *id011
+        type:
+          const: task
+        schedule:
+          $ref: '#/components/schemas/ScheduleRead'
+      required:
+      - id
+      - title
+      - description
+      - category
+      - priority
+      - effort
+      - status
+      - completed_at
+      - is_overdue
+      - reminder
+      - version
+      - type
+      - schedule
+    OccurrenceActivity:
+      type: object
+      additionalProperties: false
+      properties:
+        id: *id005
+        title: *id006
+        description: *id007
+        category: *id012
+        priority: *id009
+        effort: *id010
+        status: *id013
+        completed_at: *id014
+        is_overdue: *id015
+        reminder: *id016
+        version: *id011
+        type:
+          const: recurring_occurrence
+        series_id: *id005
+        occurrence_ref: *id017
+        recurrence:
+          $ref: '#/components/schemas/RecurrenceEditor'
+        schedule:
+          $ref: '#/components/schemas/ScheduledRead'
+      required:
+      - id
+      - title
+      - description
+      - category
+      - priority
+      - effort
+      - status
+      - completed_at
+      - is_overdue
+      - reminder
+      - version
+      - type
+      - series_id
+      - occurrence_ref
+      - recurrence
+      - schedule
+    Activity:
+      oneOf:
+      - $ref: '#/components/schemas/TaskActivity'
+      - $ref: '#/components/schemas/OccurrenceActivity'
+    ActivityCollection:
+      type: object
+      additionalProperties: false
+      properties:
+        as_of: *id003
+        display_timezone: *id018
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Activity'
+      required:
+      - as_of
+      - display_timezone
+      - results
+    OrderedActivity:
+      type: object
+      additionalProperties: false
+      properties:
+        position:
+          type: string
+          pattern: ^(0|[1-9][0-9]*)$
+        activity:
+          $ref: '#/components/schemas/Activity'
+      required:
+      - position
+      - activity
+    ActivitiesPage:
+      type: object
+      additionalProperties: false
+      properties:
+        as_of: *id003
+        display_timezone: *id018
+        snapshot: *id017
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/OrderedActivity'
+        next_cursor:
+          oneOf:
+          - *id017
+          - type: 'null'
+      required:
+      - as_of
+      - display_timezone
+      - snapshot
+      - results
+      - next_cursor
+    Counters:
+      type: object
+      additionalProperties: false
+      properties:
+        as_of: *id003
+        display_timezone: *id018
+        pending:
+          type: integer
+          minimum: 0
+        overdue:
+          type: integer
+          minimum: 0
+        completed:
+          type: integer
+          minimum: 0
+      required:
+      - as_of
+      - display_timezone
+      - pending
+      - overdue
+      - completed
+    CategoryCollection:
+      type: object
+      additionalProperties: false
+      properties:
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Category'
+      required:
+      - results
+    SeriesSummary:
+      type: object
+      additionalProperties: false
+      properties:
+        id: *id005
+        version: *id011
+      required:
+      - id
+      - version
+    PatternPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        kind:
+          type: string
+          enum:
+          - timed
+          - all_day
+        anchor_date: *id001
+        local_start_time: *id004
+        duration_minutes:
+          type: integer
+          minimum: 1
+          maximum: 1439
+        origin_timezone: *id018
+      required: []
+      minProperties: 1
+    RulePatch:
+      type: object
+      additionalProperties: false
+      properties:
+        frequency:
+          type: string
+          enum:
+          - daily
+          - weekly
+          - monthly
+          - yearly
+        interval:
+          type: integer
+          minimum: 1
+          maximum: 99
+        weekdays:
+          oneOf:
+          - type: array
+            items:
+              type: integer
+              minimum: 1
+              maximum: 7
+            minItems: 1
+            maxItems: 7
+            uniqueItems: true
+          - type: 'null'
+        end:
+          $ref: '#/components/schemas/End'
+      required: []
+      minProperties: 1
+    OccurrenceChanges:
+      type: object
+      additionalProperties: false
+      properties:
+        title: *id006
+        description: *id007
+        category_id: *id008
+        priority: *id009
+        effort: *id010
+        schedule:
+          $ref: '#/components/schemas/ScheduledWrite'
+        pattern_patch:
+          $ref: '#/components/schemas/PatternPatch'
+        rule_patch:
+          $ref: '#/components/schemas/RulePatch'
+        reminder:
+          $ref: '#/components/schemas/OccurrenceReminderWrite'
+      required: []
+      minProperties: 1
+    EditOptionsRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        changes:
+          $ref: '#/components/schemas/OccurrenceChanges'
+      required:
+      - changes
+    EditOptions:
+      type: object
+      additionalProperties: false
+      properties:
+        allowed_scopes:
+          type: array
+          items:
+            type: string
+            enum:
+            - this
+            - following
+            - all
+          uniqueItems: true
+        disabled_reasons:
+          type: object
+          additionalProperties: false
+          properties:
+            this:
+              type: string
+            following:
+              type: string
+            all:
+              type: string
+          required: []
+      required:
+      - allowed_scopes
+      - disabled_reasons
+    EditPlanRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        operation:
+          const: edit
+        scope:
+          type: string
+          enum:
+          - this
+          - following
+          - all
+        changes:
+          $ref: '#/components/schemas/OccurrenceChanges'
+      required:
+      - operation
+      - scope
+      - changes
+    DeletePlanRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        operation:
+          const: delete
+        scope:
+          type: string
+          enum:
+          - this
+          - following
+          - all
+      required:
+      - operation
+      - scope
+    StopPlanRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        operation:
+          const: stop_repeating
+        changes:
+          type: object
+          additionalProperties: false
+          properties:
+            title: *id006
+            description: *id007
+            category_id: *id008
+            priority: *id009
+            effort: *id010
+            schedule:
+              $ref: '#/components/schemas/ScheduledWrite'
+            reminder:
+              $ref: '#/components/schemas/TaskReminderWrite'
+          required: []
+      required:
+      - operation
+    DetachPlanRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        operation:
+          const: detach
+        changes:
+          type: object
+          additionalProperties: false
+          properties:
+            title: *id006
+            description: *id007
+            category_id: *id008
+            priority: *id009
+            effort: *id010
+          required: []
+      required:
+      - operation
+    OccurrencePlanRequest:
+      oneOf:
+      - $ref: '#/components/schemas/EditPlanRequest'
+      - $ref: '#/components/schemas/DeletePlanRequest'
+      - $ref: '#/components/schemas/StopPlanRequest'
+      - $ref: '#/components/schemas/DetachPlanRequest'
+    ImpactCount:
+      type: object
+      additionalProperties: false
+      properties:
+        kind:
+          const: finite
+        count:
+          type: integer
+          minimum: 0
+      required:
+      - kind
+      - count
+    UnboundedImpact:
+      type: object
+      additionalProperties: false
+      properties:
+        kind:
+          const: unbounded
+      required:
+      - kind
+    Impact:
+      oneOf:
+      - $ref: '#/components/schemas/ImpactCount'
+      - $ref: '#/components/schemas/UnboundedImpact'
+    PlanWarning:
+      type: object
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          pattern: ^[A-Z][A-Z0-9_]*$
+        message:
+          type: string
+      required:
+      - code
+      - message
+    OccurrencePlan:
+      type: object
+      additionalProperties: false
+      properties:
+        confirmation_token: *id017
+        expected_version: *id011
+        operation:
+          type: string
+          enum:
+          - edit
+          - delete
+          - stop_repeating
+          - detach
+        scope:
+          type: string
+          enum:
+          - this
+          - following
+          - all
+        requires_explicit_confirmation:
+          type: boolean
+        warnings:
+          type: array
+          items:
+            $ref: '#/components/schemas/PlanWarning'
+        affected_slots:
+          $ref: '#/components/schemas/Impact'
+        detached_protected_count:
+          type: integer
+          minimum: 0
+        removed_overdue_count:
+          type: integer
+          minimum: 0
+        invalidated_future_pending:
+          $ref: '#/components/schemas/Impact'
+      required:
+      - confirmation_token
+      - expected_version
+      - operation
+      - scope
+      - requires_explicit_confirmation
+      - warnings
+      - affected_slots
+      - detached_protected_count
+      - removed_overdue_count
+      - invalidated_future_pending
+    ConfirmPlan:
+      type: object
+      additionalProperties: false
+      properties:
+        confirmation_token: *id017
+        confirmed:
+          const: true
+      required:
+      - confirmation_token
+      - confirmed
+    MutationResult:
+      type: object
+      additionalProperties: false
+      properties:
+        series_id: *id005
+        version:
+          oneOf:
+          - *id011
+          - type: 'null'
+        activity:
+          oneOf:
+          - $ref: '#/components/schemas/Activity'
+          - type: 'null'
+        refresh_required:
+          const: true
+      required:
+      - series_id
+      - version
+      - activity
+      - refresh_required
+    DuplicateDraft:
+      type: object
+      additionalProperties: false
+      properties:
+        task:
+          $ref: '#/components/schemas/TaskCreate'
+      required:
+      - task
+  parameters:
+    TaskId:
+      name: task_id
+      in: path
+      required: true
+      schema: *id005
+    OccurrenceId:
+      name: occurrence_id
+      in: path
+      required: true
+      schema: *id005
+    SeriesId:
+      name: series_id
+      in: path
+      required: true
+      schema: *id005
+    CategoryId:
+      name: category_id
+      in: path
+      required: true
+      schema: *id005
+    ExpectedVersion:
+      name: X-Expected-Version
+      in: header
+      required: true
+      schema: *id011
+      description: Current aggregate version. Occurrence operations use owning series lineage version.
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+      description: New value per logical mutation; reuse exact request only on uncertain outcome. Maximum
+        length proposed.
+    OccurrenceRef:
+      name: X-Occurrence-Ref
+      in: header
+      required: true
+      schema: *id017
+      description: Opaque locator returned with occurrence; authenticated owner, UUID and current membership
+        validated. Not a credential.
+    Timezone:
+      name: timezone
+      in: query
+      required: true
+      schema: *id018
+  responses:
+    Error400:
+      description: Validation failure or required precondition missing
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Error401:
+      description: Authentication required (mechanism Phase 05.6)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Error403:
+      description: Authenticated but operation forbidden
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Error404:
+      description: Resource not found or not visible to caller
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Error409:
+      description: Conflict, stale version/locator/plan/cursor or ambiguous recurrence mapping
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Error429:
+      description: Rate limit exceeded
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Error500:
+      description: Unexpected server error; no internal details
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Error503:
+      description: Authoritative data currently unavailable
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+x-design-status: candidate
+x-deferred:
+- Authentication/account security schemes and lifecycle endpoints (05.6)
+- Reminder delivery eligibility/claims (05.9)
+- Recurrence identity mapping G1–G3
+- Completed standalone to recurring conversion edge case
+- Cursor/fingerprint implementation and idempotency retention
