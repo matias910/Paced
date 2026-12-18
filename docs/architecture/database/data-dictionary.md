@@ -1,8 +1,8 @@
 # Paced V1 — Logical & physical data dictionary
 
-**Phase 05.3 | Approved decisions, reviewed design baseline—not an implementation-ready migration.**
+**Phase 05.3 | Approved DB01–DB12; reviewed design baseline—not implementation-ready.**
 
-Related: [Issue #4](https://github.com/matias910/Paced/issues/4), `conceptual-model.md`, `logical-model.puml`, `physical-model.puml`, `database-constraints.md`. The source of truth remains the approved requirements and recurrence specification on the Phase 04 handoff branch. PR #45 is a separate integration dependency; no repository changes are made by this document.
+Related: [Issue #4](https://github.com/matias910/Paced/issues/4), [decision register](decision-register.md), [conceptual model](conceptual-model.md), [logical model source](logical-model.puml), [physical model source](physical-model.puml), and [constraints](database-constraints.md). Requirements and recurrence semantics are authoritative in [`../../requirements/recurrence-v1.md`](../../requirements/recurrence-v1.md); Phase 04 is merged.
 
 ## Decision record
 
@@ -38,7 +38,7 @@ Related: [Issue #4](https://github.com/matias910/Paced/issues/4), `conceptual-mo
 Account identity and ownership.
 
 | Column | PostgreSQL type | Required | Key / check | Default | Meaning |
-| --- | --- | --- | --- | --- | --- | --- |
+| --- | --- | --- | --- | --- | --- |
 | `id` | `UUID` | Yes | PK | App-generated UUID | Immutable domain identifier. |
 | `email` | `VARCHAR(254)` | Yes | UQ² | — | Email login identifier; normalize case and whitespace consistently. |
 | `password` | `VARCHAR(128)` | Yes | — | — | Django encoded credential hash, never plaintext or confirmation. |
@@ -53,7 +53,7 @@ Account identity and ownership.
 User-owned grouping.
 
 | Column | PostgreSQL type | Required | Key / check | Default | Meaning |
-| --- | --- | --- | --- | --- | --- | --- |
+| --- | --- | --- | --- | --- | --- |
 | `id` | `UUID` | Yes | PK | App-generated UUID | Immutable category identifier. |
 | `user_id` | `UUID` | Yes | FK | — | References users.id. |
 | `name` | `VARCHAR(50)` | Yes | UQ³ | — | Trimmed 1–50 chars; Uncategorized reserved. |
@@ -66,7 +66,7 @@ User-owned grouping.
 Independent standalone activity.
 
 | Column | PostgreSQL type | Required | Key / check | Default | Meaning |
-| --- | --- | --- | --- | --- | --- | --- |
+| --- | --- | --- | --- | --- | --- |
 | `id` | `UUID` | Yes | PK | App-generated UUID | Immutable task identifier, including detached copies. |
 | `user_id` | `UUID` | Yes | FK | — | Owner; never trusted from client input. |
 | `category_id` | `UUID` | No | FK¹ | NULL | Optional category owned by the same user. |
@@ -88,7 +88,7 @@ Independent standalone activity.
 Repeating activity defaults and pattern.
 
 | Column | PostgreSQL type | Required | Key / check | Default | Meaning |
-| --- | --- | --- | --- | --- | --- | --- |
+| --- | --- | --- | --- | --- | --- |
 | `id` | `UUID` | Yes | PK | App-generated UUID | Immutable series segment identifier; split creates new segment. |
 | `user_id` | `UUID` | Yes | FK | — | Owner; never trusted from client input. |
 | `category_id` | `UUID` | No | FK¹ | NULL | Optional category owned by the same user. |
@@ -116,7 +116,7 @@ Repeating activity defaults and pattern.
 Sparse state for original occurrence identity.
 
 | Column | PostgreSQL type | Required | Key / check | Default | Meaning |
-| --- | --- | --- | --- | --- | --- | --- |
+| --- | --- | --- | --- | --- | --- |
 | `occurrence_id` | `UUID` | Yes | PK⁴ | Canonical resolver | Stable identity, not random per resolution; algorithm pending Phase 05.4. |
 | `user_id` | `UUID` | Yes | FK | — | Redundant owner for same-user composite integrity; service derives from series. |
 | `series_id` | `UUID` | Yes | FK¹ | — | Owning series segment; reassociation only by recurrence service. |
@@ -146,7 +146,7 @@ Sparse state for original occurrence identity.
 One timing configuration per owner.
 
 | Column | PostgreSQL type | Required | Key / check | Default | Meaning |
-| --- | --- | --- | --- | --- | --- | --- |
+| --- | --- | --- | --- | --- | --- |
 | `id` | `UUID` | Yes | PK | App-generated UUID | Configuration identity, not delivery history. |
 | `task_id` | `UUID` | Conditional | FK/UQ | NULL | Standalone task; one of three exclusive owner references. |
 | `series_id` | `UUID` | Conditional | FK/UQ | NULL | Recurring series default. |
@@ -192,7 +192,7 @@ The reminders table has three individually unique optional foreign keys, with an
 - [Issues #18–20: categories](https://github.com/matias910/Paced/issues/18)
 - [Issue #27: reminders](https://github.com/matias910/Paced/issues/27)
 - [Issue #28: browser permission](https://github.com/matias910/Paced/issues/28)
-- [Recurrence V1 specification](https://github.com/matias910/Paced/blob/docs/paced-design-handoff/docs/requirements/recurrence-v1.md)
-- `03.3-create-task-flow.puml`, `03.7a–d`, `03.8a–b` on the handoff branch; update links after the approved PR is merged.
+- [Recurrence V1 specification](../../requirements/recurrence-v1.md)
+- Approved flow sources: [task creation](../../ux/puml/03.3-create-task-flow.puml), [recurrence configuration](../../ux/puml/03.7a-configure-recurrence-flow.puml), [occurrence lifecycle](../../ux/puml/03.7b-occurrence-lifecycle-flow.puml), [recurring edits](../../ux/puml/03.7c-edit-recurring-task-flow.puml), [recurrence deletion](../../ux/puml/03.7d-delete-stop-recurrence-flow.puml), and [reminder delivery](../../ux/puml/03.8b-reminder-delivery-flow.puml).
 
-If these sources conflict, flag and reconcile instead of changing behavior. The diagram and dictionary are a review baseline; no physical schema is final until the deferred gates are resolved.
+If these sources conflict, flag and reconcile instead of changing behavior. The diagram and dictionary are an approved design baseline; the physical schema is not implementation-ready until the Phase 05.4 recurrence architecture gate and later technical decisions are resolved.
