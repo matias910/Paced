@@ -1,6 +1,6 @@
 # Paced V1 — Database constraints and indexing
 
-**Phase 05.3 | PostgreSQL design baseline, not executable DDL.** DB01–DB12 are approved; the constraints below describe the proposed enforcement contract. Complete recurrence identity/revision design (05.4) and later technical architecture before writing migrations. No application code or database has been changed.
+**Phase 05.4 | PostgreSQL design candidate, not executable DDL.** DB01–DB12 are approved; the constraints below describe the proposed enforcement contract. RE01–RE08 approved; implement only after mapping review gates and later technical architecture. No application code or database has been changed.
 
 ## 1. Enforcement layers
 
@@ -16,11 +16,14 @@
 | users | id UUID | lower(email), after canonical normalization | Account ownership; irreversible deletion through authenticated account-deletion service. |
 | categories | id UUID | (user_id, id), (user_id, lower(name)) | user_id → users; remove category only after clearing all category references. |
 | tasks | id UUID | — | user_id → users; (user_id, category_id) → categories(user_id, id), optional category. |
-| recurring_series | id UUID | (user_id, id) | user_id → users; (user_id, category_id) → categories(user_id, id), optional category. |
-| occurrence_states | occurrence_id UUID | Canonical slot ID by PK; further constraints deferred | user_id → users; (user_id, series_id) → recurring_series(user_id, id); (user_id, override_category_id) → categories(user_id, id). |
-| reminders | id UUID | Unique individually on each nullable owner FK | task_id, series_id, occurrence_id point to exactly one owner; delete with owner. |
+| recurring_series | id UUID | (user_id, id) | user_id → users; aggregate root. |
+| recurrence_segments | id UUID | (user_id, series_id, id); partial unique (series_id, active_order) | composite owner/lineage FK; optional same-lineage anchor source; category same user. |
+| recurrence_segment_sources | id UUID | (target_segment_id, source_order) | same-lineage composite FKs to target/source; source and target differ. |
+| recurrence_exclusion_ranges | id UUID | service-normalized ranges | same-lineage source segment; durable scoped permanent deletion, no per-slot rows. |
+| occurrence_states | occurrence_id UUID | (origin_segment_id, original_slot_date); (last_segment_id, last_slot_index) | same-owner lineage, origin and last segment; optional category same user. |
+| reminders | id UUID | Unique individually on each nullable owner FK | task_id, segment_id, occurrence_id; exactly one; delete with owner. |
 
-Use normal nullable-category composite FK matching: non-null user_id, nullable category_id, enforce both when category is non-null. Keep category owner immutable. Clearing category references uses transactional updates followed by hard deletion; do not cascade category deletion into tasks. Use preventing FKs (NO ACTION/RESTRICT behavior) for category links so bypassing the service cannot remove a referenced category silently. Ownership cascades across activities and reminders may be native or explicit atomic service deletes; verify migration ordering and exact constraints. User deletion may explicitly delete activities and dependent state/reminders, then categories then account. Never expose another user's data even if their UUID is known.
+Use normal nullable-category composite FK matching: non-null user_id, nullable category_id, enforce both when category is non-null. Keep category owner immutable. Clearing category references (including retained descriptors) uses transactional updates followed by hard deletion; do not cascade category deletion into tasks. Use preventing FKs (NO ACTION/RESTRICT behavior) for category links so bypassing the service cannot remove a referenced category silently. Ownership cascades across activities and reminders may be native or explicit atomic service deletes; verify migration ordering and exact constraints. User deletion may explicitly delete activities and dependent state/reminders, then categories then account. Never expose another user's data even if their UUID is known.
 
 Partial SQL illustrations, **not a complete migration** (target table names may require explicit Django mapping):
 
@@ -34,9 +37,24 @@ ALTER TABLE recurring_series ADD CONSTRAINT series_user_id_uq UNIQUE (user_id, i
 ALTER TABLE tasks ADD CONSTRAINT tasks_category_same_user_fk
     FOREIGN KEY (user_id, category_id)
     REFERENCES categories(user_id, id);
-ALTER TABLE recurring_series ADD CONSTRAINT series_category_same_user_fk
-    FOREIGN KEY (user_id, category_id)
-    REFERENCES categories(user_id, id);
+ALTER TABLE recurrence_segments ADD CONSTRAINT segment_owner_key UNIQUE (user_id, series_id, id);
+ALTER TABLE recurrence_segments ADD CONSTRAINT segment_series_fk
+    FOREIGN KEY (user_id, series_id) REFERENCES recurring_series(user_id, id);
+ALTER TABLE recurrence_segments ADD CONSTRAINT segment_category_same_user_fk
+    FOREIGN KEY (user_id, category_id) REFERENCES categories(user_id, id);
+CREATE UNIQUE INDEX segments_live_order_uq
+    ON recurrence_segments(series_id, active_order) WHERE active_order IS NOT NULL;
+-- Analogous composite FKs for source/target, anchor and exclusion-range segment.
+ALTER TABLE occurrence_states ADD CONSTRAINT occurrence_origin_fk
+    FOREIGN KEY (user_id, series_id, origin_segment_id)
+    REFERENCES recurrence_segments(user_id, series_id, id);
+ALTER TABLE occurrence_states ADD CONSTRAINT occurrence_last_fk
+    FOREIGN KEY (user_id, series_id, last_segment_id)
+    REFERENCES recurrence_segments(user_id, series_id, id);
+ALTER TABLE occurrence_states ADD CONSTRAINT occurrence_birth_uq
+    UNIQUE (origin_segment_id, original_slot_date);
+ALTER TABLE occurrence_states ADD CONSTRAINT occurrence_assignment_uq
+    UNIQUE (last_segment_id, last_slot_index);
 ALTER TABLE occurrence_states ADD CONSTRAINT occurrence_series_same_user_fk
     FOREIGN KEY (user_id, series_id)
     REFERENCES recurring_series(user_id, id);
@@ -79,6 +97,11 @@ All-day and unscheduled differ by date presence; no stored scheduling mode. Over
 
 ### recurring_series
 
+- User immutable, version positive (initial 1). Root contains identity/ownership only. All segment, source, state and reminder changes serialized under root lock.
+
+### recurrence_segments
+
+- active_order NULL for retired descriptor, otherwise >=0; unique within lineage. start_index >=0; end_index_exclusive NULL or > start_index; anchor_source_segment_id and anchor_source_index both NULL or both present; index >=0 if present. Anchor source is same lineage and within an eligible source slice. The service ensures nonempty effective slice, immutable generator/anchor bounds, no current open slice followed by another slice and ordered provenance. Rule termination bounds the slice even if end_index_exclusive is NULL.
 - Same activity field rules as tasks, but no status/completed_at. Frequency NOT NULL in daily/weekly/monthly/yearly; interval NOT NULL 1–99. Both anchor and first occurrence dates required.
 - Weekly weekdays array must be nonempty, one-dimensional, contain 1–7 distinct integers, all in 1..7; no null elements. Nonweekly rules require NULL. Model canonical ascending order, with no duplicates. A bounded check can enforce membership, dimension and length; distinctness and sort canonicalization are enforced by domain service or a deterministic DB constraint helper. This is not an unbounded child collection.
 - Timed fields local_start_time, duration_minutes, origin_timezone all present; duration 1–1439 minutes and local start minute precision. All-day: all three NULL. Backend validates IANA zone, gap and ambiguity rules; no time zone is attached to an all-day DATE. When converting modes, preserve approved date pattern and reconcile reminder type.
@@ -94,15 +117,21 @@ CHECK (
 )
 ```
 
-The backend verifies the first actual slot, clamping, weekly re-anchor, remaining count, original order and allowed editing scope. Rule termination/truncation and retained-revision constraints depend on 05.4. No generic delete or update should rewrite original identities.
+The backend verifies the first actual slot, clamping, weekly re-anchor, remaining count, original order and allowed editing scope. Rule termination and slice clipping are enforced by service. Retired descriptors cannot become live again or change their generator bounds. Explicit default-only edits may update non-identity properties on live segments. No generic delete or update rewrites original identity.
+
+### recurrence_segment_sources and recurrence_exclusion_ranges
+
+- Sources: same owner and lineage for source/target, source != target; source_start_index >=0; source_end_index_exclusive NULL or > start; source_order >=0, unique within target; match_mode IN ('copy','date'). Edges immutable; ensure acyclic DAG, source slice subset of descriptor, copy same generator coordinates. New descriptor references only older descriptors. No lineage-wide uniqueness by calendar date. Service validates identity mapping and scope; G1–G3 are not solved by SQL CHECK alone.
+- Exclusion ranges: source_segment_id same owner/lineage, start_index >=0, end_index_exclusive NULL or > start_index; immutable scoped-deletion slice, within source generator. Union compatible overlapping/adjacent ranges in service or query membership without double counting. Only delete this & following uses this durable range; individual delete/detach uses sparse markers. Stop repeating and invalidated ordinary future slots are not permanent exclusion ranges. Evaluate against source-coordinate provenance; ensure no deleted birth identity revives. Exact ancestry range composition still requires verification.
+- All lineage records hard-delete together in a deliberate order (reminders, states, ranges, sources, segments, root); optional self anchor references require constraint-aware deletion sequence or deferred constraints, not generic row deletion. No soft delete feature.
 
 ### occurrence_states
 
-- Primary key is canonical stable occurrence ID; no random ID per rendering. Unique slot-to-ID mapping, current segment association, slot ordering across splits and identity namespace remain blocking 05.4.
-- Original slot date is distinct from effective schedule. Do not assume uniqueness of original_slot_date, or use the current date/ordinal as identity, particularly after structural change or split.
+- PK = UUIDv5(origin_segment_id, original_slot_date ISO), after canonical provenance resolution. Unique birth and assignment pairs; service verifies canonical UUID and origin date membership. last_slot_index >=0. Active row must map to a live slice and canonical identity; excluded/detached may be assigned to retired slice.
+- Original slot date is distinct from effective schedule. Do not use current date/ordinal as identity. No uniqueness by root and date; overlapping different segments are valid.
 - Disposition active/excluded/detached; active status pending/completed; tombstone status/completed_at/reminder_mode NULL, empty mask, all override and historical snapshot fields NULL. Service removes any custom reminder row. Marker is never an active task and survives standalone detached-task deletion.
 - Active pending ⇒ completed_at NULL and snapshot schedule NULL; active completed ⇒ completed_at NOT NULL and a valid scheduled snapshot (timed pair or all-day date, never unscheduled).
-- Completed snapshot is system data, not a user override; retain historical mode/date/times where required by series edits. The recurrence engine specifies how explicit individual edits or reopening update/clear it.
+- Completed snapshot is system data, not a user override; retain historical mode/date/times where required by series edits. Explicit individual schedule edits update snapshot; both series scopes protect it. On reopen preserve effective schedule via grouped override if needed and clear snapshot/completed_at.
 - Mask NOT NULL, 1-dimensional nonempty canonical set or empty array, distinct permitted names only: title, description, category, priority, effort, schedule. No NULL entries. If not flagged, associated override columns must be NULL; if flagged, title nonblank and other nullable properties may be explicitly NULL. When schedule is flagged, it must be all-day or timed, using the tasks schedule check without the unscheduled branch. A move to Inbox must detach.
 - Example: absent category flag + NULL category = inherit; present category flag + NULL = explicit Uncategorized; present flag + UUID = explicit assignment. Deleting a category used by an explicit override clears the UUID but retains its category flag; it must not fall back to the series category.
 - Reminder_mode active values inherit/off/custom. Custom requires exactly one owned reminder row. Inherit/off require no such row. Validate these cross-table conditions atomically; override no active delivery on an excluded or completed occurrence (completed may retain configuration for reopen when appropriate).
@@ -112,7 +141,7 @@ The backend verifies the first actual slot, clamping, weekly re-anchor, remainin
 Two different XOR contracts: only one owner; only one timing mode.
 
 ```sql
-CHECK (num_nonnulls(task_id, series_id, occurrence_id) = 1)
+CHECK (num_nonnulls(task_id, segment_id, occurrence_id) = 1)
 CHECK (
     (offset_minutes IS NOT NULL AND local_reminder_time IS NULL
         AND offset_minutes IN (0, 5, 15, 30, 60, 1440))
@@ -120,18 +149,18 @@ CHECK (
 )
 ```
 
-Each FK also has a uniqueness constraint permitting NULL, so at most one configured row per owner. All-day time uses minute precision. Validate effective schedule compatibility in the service. Reminder mode changes, rescheduling, completion, category deletion where relevant, series edits and owner deletion must reconcile claims and delivery eligibility. No notification history table or multiple independent reminders; browser permission is local. Reminder claims are a separate technical table.
+Each FK also has a uniqueness constraint permitting NULL, so at most one configured row per owner. Segment default is inherited by live occurrence; no reminder on retired segment. All-day time uses minute precision. Validate effective schedule compatibility in the service. Reminder mode changes, rescheduling, completion, category deletion where relevant, series edits and owner deletion must reconcile claims and delivery eligibility. No notification history table or multiple independent reminders; browser permission is local. Reminder claims are a separate technical table.
 
 ## 4. Hard deletion and lifecycle
 
 | Operation | Required atomic outcome |
 | --- | --- |
 | Standalone task hard delete | Remove task, associated reminder and applicable claims; not a recycle bin. |
-| Category hard delete | Clear task/series category_id and override_category_id, preserving explicit override mask; remove category. Task/series/state versions are affected as needed. |
+| Category hard delete | Clear task/segment category_id and override_category_id, preserving explicit override mask; remove category. Task/lineage/state versions are affected as needed. |
 | One occurrence deletion | Persist exclusion marker targeting original stable slot; remove active state payload and custom reminder; no later regeneration. |
 | Move occurrence to Inbox | Create independent unscheduled task with effective co-edited fields and preserved status; suppress original slot with detached marker; do not carry active reminder. |
 | Structural edit | Follow approved preservation matrix: removed completed/overdue/active occurrences can require standalone preservation; removed future pending slots follow explicit confirmed rule replacement; exclusions survive. |
-| Scoped series deletion | Apply this/this-and-following/all in original slot order; all may permanently remove series/history/reminders. Do not erase a detached independent task as a side effect. |
+| Scoped series deletion | Apply scopes across lineage in original order. Scoped suffix deletion preserves range exclusions; all hard-deletes lineage, provenance, ranges, states and reminders. Do not erase a detached independent task as a side effect. |
 | Stop repeating | Preserve earlier and selected occurrences; remove subsequent pending slots; preserve subsequent completed as independent tasks as approved. |
 | Account deletion | Revoke access and erase owned domain records; backup retention/restoration safeguards are a separate security gate. |
 
@@ -139,11 +168,11 @@ No blanket soft-delete column. Recurrence exclusion records are domain state, no
 
 ## 5. Optimistic concurrency (DB12)
 
-Proposed aggregate-level contract for Phase 05.8:
+Approved RE08 aggregate-level contract (exact protocol later):
 - Use positive BIGINT version counters, initial 1. A mutation must validate expected owner version and increment atomically; do not read/compare/write in separate unprotected steps.
-- Tasks and categories have own version. Series-level version protects series mutations including sparse occurrence state, reminder config and split boundaries; occurrence-state version can additionally protect existing row changes. Virtual occurrences still need a series version precondition, so absence of a state row is not a loophole.
+- Tasks and categories have own version. Lineage-level version and short root lock protect series mutations including sparse occurrence state, reminder config and split boundaries; occurrence-state version can additionally protect existing row changes. Virtual occurrences still need a series version precondition, so absence of a state row is not a loophole.
 - Reminder config changes bump the corresponding activity/series versions. Category reassignment/deletion must update applicable versions and invalidate relevant summaries.
-- Multi-row mutations lock/revalidate affected roots and use one database transaction. Reject stale writes instead of silently overwriting; conflict payload, idempotency records, version token representation and lock ordering are deferred.
+- Multi-row mutations lock/revalidate affected roots and use one database transaction. Reject stale writes instead of silently overwriting; conflict payload, idempotency records, version token representation and lock ordering are deferred to API/service design. Idempotent mutation result persisted atomically; do not retry stale edits automatically. Coherent multi-query read snapshot or version validation; external effects only after commit.
 - Example single task operation, illustrative only:
 
 ```sql
@@ -167,12 +196,15 @@ Index names/strategies are proposed; benchmark with PostgreSQL EXPLAIN/EXPLAIN A
 | tasks | (user_id, all_day_date) WHERE all_day_date IS NOT NULL | Floating-day views and range filters; overdue uses display-local date. |
 | tasks | (user_id, start_at) WHERE start_at IS NOT NULL | Candidate overlap retrieval; filter actual overlap by both start/due. Consider due_at index/range GiST only if measured. |
 | tasks | (user_id, category_id); (user_id, status, completed_at, id) | Grouping/filtering and completed candidates with stable tie-breaker. |
-| recurring_series | unique (user_id, id); (user_id, category_id) | Owner and category lookup; retained ended series remain candidates. |
-| occurrence_states | (user_id, series_id, original_slot_date); (series_id, disposition, status) | Sparse state and original-slot lookup; not unique until resolver architecture is approved. |
+| recurring_series | unique (user_id, id) | Owner and aggregate row. |
+| recurrence_segments | partial unique (series_id, active_order); (user_id, category_id); (user_id, series_id, id) unique | Live slices, category clearing, composite source references. |
+| recurrence_segment_sources | (target_segment_id, source_order) unique; (source_segment_id) | Provenance traversal and hard deletion. |
+| recurrence_exclusion_ranges | (source_segment_id, start_index) | Scoped permanent range suppression; measure end-bound filtering. |
+| occurrence_states | (user_id, series_id, original_slot_date); (series_id, disposition, status); unique birth / last assignment pairs | Sparse state and original-slot lookup; root/date lookup not unique across slices. |
 | occurrence_states | (user_id, override_category_id) WHERE override_category_id IS NOT NULL | Category reference clearing/query. |
 | occurrence_states | (user_id, override_start_at), (user_id, override_due_at), (user_id, override_all_day_date), partial on nonnull | Discover moved-in schedule overrides even if original slot is outside the window. |
-| occurrence_states | (user_id, status, completed_at, occurrence_id) WHERE disposition = 'active' | Completed sparse candidates; actual sort/filter use effective properties. Consider snapshot schedule indexes if measured. |
-| reminders | unique task_id, series_id, occurrence_id separately | One per owner and fast joins; not delivery coordination. |
+| occurrence_states | (user_id, status, completed_at, occurrence_id) WHERE disposition = 'active' | Completed sparse candidates; actual sort/filter use effective properties. Add effective snapshot start/due/date and override due indexes if measured; exact overlap must test both ends. |
+| reminders | unique task_id, segment_id, occurrence_id separately | One per owner and fast joins; not delivery coordination. |
 
 Search matches title and description of effective bounded representative collection. For a first implementation choose straightforward case-insensitive matching, preserving filter then grouping then sort then completed pagination. If measurements require substring search optimization, consider pg_trgm GIN indexes on underlying text or indexed derived projection; don't change behavior or add an extension automatically.
 
@@ -196,7 +228,7 @@ Search matches title and description of effective bounded representative collect
 
 ## 8. Outstanding design gates
 
-05.4: recurrence canonical identity/lineage and revision mappings, original order/split boundaries, virtual-to-persisted slot correspondence, ended/stopped retention and query strategy. This may add technical tables/columns or refine states. Do not declare physical database schema implementation-ready or close issue #4 yet.
+05.4: RE01–RE08 are approved and the nine-table recurrence candidate is documented. G1–G3 remain: ambiguous identity/default mapping policy; exact ancestry clipping and range-exclusion composition; and symbolic proof of one-to-one identity/order mapping plus queryability/depth verification. Do not declare the physical database schema implementation-ready or close issue #4 until these gates are reviewed and verified.
 
 05.5–05.9: API contract, authentication/recovery/session tables and account deletion safeguards, idempotency, optimistic-conflict protocol, storage/TTL of reminder claims and coordination.
 

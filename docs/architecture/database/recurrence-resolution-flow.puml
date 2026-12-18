@@ -1,0 +1,37 @@
+@startuml
+title Paced V1 | Authoritative recurrence resolution
+skinparam backgroundColor #FAFBFA
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam activity {
+  BackgroundColor #E1F3E9
+  BorderColor #416A58
+  FontColor #183D30
+  DiamondBackgroundColor #FFFFFF
+  DiamondBorderColor #416A58
+}
+start
+:Authorize owner and capture as_of, display timezone\n and view query policy;
+if (Authoritative data available?) then (yes)
+  :Load retained live segment slices and standalone candidates\n in coherent snapshot;
+  fork
+    :Seek relevant nominal slot ranges\nResolve birth UUID through source edges;
+  fork again
+    :Fetch moved-in overrides, snapshots, status,\n exclusion range and reminder context;
+  end fork
+  :Union candidates by canonical identity\nBatch fetch relevant sparse states;
+  :Suppress excluded and detached slots\nApply scoped exclusion ranges;
+  :Inherit segment defaults and explicit override mask\nProtect completed snapshot;
+  :Resolve timezone and effective schedule;
+  :Evaluate exact view membership\nMerge independent tasks and deduplicate;
+  if (Counter policy?) then (yes)
+    :Exact arithmetic when proven\nOtherwise evaluate finite ranges in batches;
+  else (no)
+    :Effective search, filter, group and sort\nPaginate completed results as specified;
+  endif
+  :Return authoritative results;
+else (no)
+  :Return stale or unavailable state\nNever fabricate an empty result;
+endif
+stop
+@enduml

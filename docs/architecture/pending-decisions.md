@@ -2,16 +2,15 @@
 
 **Status:** Phase 05 is in progress. This register contains unresolved technical decisions only; approved product, architecture, technology, and DB01–DB12 decisions are recorded in their respective documents and must not be reopened here.
 
-## Phase 05.4 — Recurrence architecture gate
+## Phase 05.4 — Recurrence design verification gates
 
-The approved recurrence specification and the [database design baseline](database/decision-register.md) are authoritative. Finalize and validate these before designing recurrence migrations:
+RE01–RE08 are approved (Option C) and documented in the [recurrence decision register](database/recurrence-decision-register.md). The supplied nine-table schema is a detailed design candidate, not an implementation contract. Keep these technical review and verification gates open:
 
-- Canonical occurrence identity and lineage across revisions, splits, detachment, and persistence; one stable identity must never transfer to a different original slot.
-- Original slot order, recurrence anchors, series segment boundaries, split/stop rules, and finite-count handling across edits.
-- How unchanged slots are matched and how completed state, exclusions, overrides, and historical schedule snapshots are preserved or detached when rules change.
-- When virtual slots become persisted, how sparse state is associated with revisions, and how ended/stopped series remain resolvable.
-- Efficient effective-overlap queries for moved occurrences, including cross-midnight and range-boundary cases, with deterministic deduplication and the approved bounded representative collection.
-- Proof against the approved recurrence lifecycle and acceptance scenarios before the physical schema is considered implementation-ready.
+- **G1 — Ambiguous mapping and default transitions:** Review same-date collisions across source slices, explicit anchor collisions, survivor-order conflicts, and default transitions when replacement rules span differently configured segments. Fail-closed preview is proposed; approve its UX/policy or an explicit mapping policy. Do not silently choose.
+- **G2 — Ancestry and range exclusions:** Verify dormant ancestry clipping and source-coordinate range exclusions, especially permanent deletion in an indefinite series followed by extension. Preserve the distinction between stop-repeating and permanent deletion; no infinite tombstones.
+- **G3 — Identity/order proof and queryability:** Prove one-to-one identity and order mapping for supported rules, finite symbolic validation of unbounded pattern combinations, query-executable ancestry composition, safe compaction, and acceptable graph depth. Validate with finite reference/property tests and long histories; UML alone is not proof.
+
+These are technical review gates, not reopened product decisions. If resolving a gate requires behavior not covered by approved requirements, request explicit product-owner approval before encoding it. Do not freeze schema or generate migrations until gates are verified.
 
 One canonical backend recurrence-resolution service remains the approved architecture; these decisions define its persistence and query contract, not a second resolver.
 
@@ -26,8 +25,8 @@ One canonical backend recurrence-resolution service remains the approved archite
 ## Approved baselines — not pending decisions
 
 - Modular monolith with an independently hosted React frontend and a single internally modular Django backend; monorepo; JavaScript (TypeScript is not selected for V1).
-- PostgreSQL; DB01–DB12 and the conceptual/logical/physical database design baseline are approved, but recurrence architecture gates implementation readiness.
+- PostgreSQL; DB01–DB12 and RE01–RE08 are approved. The revised nine-table recurrence candidate does not become implementation-ready until G1–G3 are verified.
 - React + Vite, Django REST Framework, OpenAPI, Docker, GitHub Actions, the approved hosting direction, and the testing stack are documented in [technology decisions](technology-decisions.md).
 - Product and UX decisions, approved scheduling/recurrence behavior, and Phase 06 visual, accessibility, responsive, and edge-case acceptance criteria remain authoritative; see the [developer handoff](../design/handoff.md), [recurrence specification](../requirements/recurrence-v1.md), and [UX flow sources](../ux/puml/).
 
-Keep issues [#4](https://github.com/matias910/Paced/issues/4) and [#5](https://github.com/matias910/Paced/issues/5) open for their remaining Phase 05 work. Do not generate Django models or migrations until the recurrence architecture gate is approved.
+API design may proceed in Phase 05.5 against stable approved public behavior; keep issues [#4](https://github.com/matias910/Paced/issues/4) and [#5](https://github.com/matias910/Paced/issues/5) open. Do not generate Django models or migrations until G1–G3 are verified and the recurrence design is explicitly cleared for implementation.

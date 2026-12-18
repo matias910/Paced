@@ -1,5 +1,5 @@
 @startuml
-title Paced V1 | Logical data model — review baseline
+title Paced V1 | Logical data model — Phase 05.4 review
 left to right direction
 skinparam backgroundColor #FAFBFA
 skinparam defaultFontName SansSerif
@@ -62,6 +62,20 @@ entity "recurring_series" as S {
   id [PK]
   --
   user_id [FK]
+  created_at
+  updated_at
+  version
+}
+entity "recurrence_segments" as G {
+  id [PK]
+  --
+  user_id [FK]
+  series_id [FK]
+  active_order [UQ within active lineage]
+  start_index
+  end_index_exclusive
+  anchor_source_segment_id [FK]
+  anchor_source_index
   category_id [FK]
   title
   description
@@ -80,14 +94,38 @@ entity "recurring_series" as S {
   end_count
   created_at
   updated_at
-  version
+}
+entity "recurrence_segment_sources" as X {
+  id [PK]
+  --
+  user_id [FK]
+  series_id [FK]
+  target_segment_id [FK]
+  source_segment_id [FK]
+  source_start_index
+  source_end_index_exclusive
+  source_order
+  match_mode
+}
+entity "recurrence_exclusion_ranges" as E {
+  id [PK]
+  --
+  user_id [FK]
+  series_id [FK]
+  source_segment_id [FK]
+  start_index
+  end_index_exclusive
+  created_at
 }
 entity "occurrence_states" as O {
   occurrence_id [PK]
   --
   user_id [FK]
   series_id [FK]
+  origin_segment_id [FK]
   original_slot_date
+  last_segment_id [FK]
+  last_slot_index
   status
   disposition
   completed_at
@@ -112,7 +150,7 @@ entity "reminders" as R {
   id [PK]
   --
   task_id [FK] [UQ]
-  series_id [FK] [UQ]
+  segment_id [FK] [UQ]
   occurrence_id [FK] [UQ]
   offset_minutes
   local_reminder_time
@@ -123,12 +161,21 @@ U ||--o{ C : owns
 U ||--o{ T : owns
 U ||--o{ S : owns
 C |o--o{ T : category
-C |o--o{ S : default category
+C |o--o{ G : default category
+S ||--o{ G : segments
+G ||--o{ X : target
+G ||--o{ X : source
+S ||..o{ X : same lineage
+S ||--o{ E : excluded ranges
+G ||--o{ E : source slice
+G |o..o{ G : explicit anchor source
 S ||--o{ O : sparse states
+G ||..o{ O : origin
+G ||--o{ O : last assignment
 U ||..o{ O : same-user owner
 C |o..o{ O : category override
 T |o--o| R : task owner
-S |o--o| R : series owner
+G |o--o| R : segment owner
 O |o--o| R : custom owner
 
 note bottom of R
@@ -137,14 +184,17 @@ note bottom of R
 end note
 note bottom of O
   Persist only meaningful state.
-  Identity, slot order and series revision
-  mapping pending Phase 05.4.
+  UUIDv5(origin segment, original date).
+  Active states mapped to a live slot;
+  suppressed states may reference retired slots.
 end note
 legend bottom
   Crow's foot = many; circle = optional; bar = one.
   PK = primary key; FK = foreign key; UQ = uniqueness.
-  Category and series also have UQ(user_id, id) for composite FKs.
+  Category and lineage: UQ(user_id, id).
+  Segment: UQ(user_id, series_id, id); source and state FKs use composite ownership.
   Dashed edges emphasize same-user integrity or optional override references.
-  Draft baseline; not a migration. Technical tables and recurrence revisions deferred.
+  Source edges and range exclusions are technical; no per-slot materialization.
+  Phase 05.4 design candidate; collision policies require review. Not a migration.
 endlegend
 @enduml

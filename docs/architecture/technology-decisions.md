@@ -1,7 +1,7 @@
 # Paced — Technology Decisions
 
 **Status:** Approved direction for Phase 05
-**Scope:** Technology choices only; no application implementation, provisioning, or schema design is included.
+**Scope:** Approved technology and architecture direction; no application implementation, infrastructure provisioning, or schema implementation is included.
 
 ## Approved application stack
 
@@ -17,7 +17,7 @@
 - **Architecture pattern:** Modular monolith. The React frontend is independently hosted; one deployable Django backend contains internally modular `accounts`, `tasks`, `categories`, `reminders`, and `core` apps.
 - **Business logic:** Backend-authoritative persistence and centralized business rules. The Tasks domain owns recurrence; one canonical backend recurrence-resolution service serves Timeline, Tasks, Overdue, counters, previews, and Reminders. Synchronization is cross-cutting, not a standalone service.
 - **Repository and language:** Monorepo for frontend, backend, documentation, and GitHub Actions workflows. Frontend uses JavaScript; TypeScript is not selected for V1.
-- **Database design status:** DB01–DB12 are approved and documented in the [database decision register](database/decision-register.md). Final recurrence identity/lineage, split boundaries, original ordering, and effective-overlap query design remain a Phase 05.4 gate before Django models or migrations.
+- **Database design status:** DB01–DB12 and recurrence decisions RE01–RE08 (Option C) are approved and documented in the [database decision register](database/decision-register.md) and [recurrence register](database/recurrence-decision-register.md). The nine-table design is a technical candidate; G1–G3 mapping, ancestry/exclusion composition, symbolic identity/order proof, and queryability verification remain before schema freeze or migrations.
 
 ## Hosting
 
@@ -42,4 +42,4 @@
 - Production observability
 - Specific infrastructure configuration
 
-These choices establish the Phase 05 direction but do not authorize infrastructure provisioning or schema implementation before the Phase 05.4 recurrence architecture gate. Dependency installation, migrations, scaffolding, and application functionality remain separate implementation work.
+These choices establish the Phase 05 direction but do not authorize infrastructure provisioning or schema implementation before G1–G3 are reviewed and verified. API design may proceed against stable public behavior. Dependency installation, migrations, scaffolding, and application functionality remain separate implementation work.
