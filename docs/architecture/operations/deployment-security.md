@@ -1,0 +1,28 @@
+# Paced — Gateway, cookies and environment security
+OPS04/OPS08 approved; [security configuration](../security/security-configuration.md) and [frontend API integration](../frontend/frontend-api-integration.md) authoritative. This is a configuration checklist, not an executable settings file or security proof.
+
+## 1. Transport
+Public HTTPS frontend origin serves SPA and same-origin /api/v1/*. Cloudflare Pages Functions scoped to API path (static assets excluded using approved routing mechanism). Vercel external rewrite or narrowly scoped server-side adapter candidate; choose only after testing cookie/header forwarding, cache and trust requirements. Never fallback API errors to index.html; SPA fallback only on recognized non-API navigation. Use HTTPS upstream certificate verification (never disable). Preserve HTTP method, path/trailing slash, query encoding, body, status, structured API errors, Retry-After, independent Set-Cookie headers, Cookie, Origin/Referer, CSRF and version/idempotency/occurrence/reset headers. No redirects exposing upstream or tokens. Host routing and effective host/origin semantics must be tested with actual providers. Upstream host may differ; exact browser origins allowlisted if necessary. Do not allow wildcards or cross-origin credentials shortcut.
+
+Gateway must strip untrusted forwarded/client-supplied trust headers, set canonical scheme/origin/host values using trusted edge data only, and protect upstream ingress (candidate server-side authentication between proxy and backend, network restrictions where supported). A public rewrite does not inherently prevent direct origin access; static rewrite alone insufficient if it cannot authenticate trusted ingress or forward cookies correctly. Use a provider-compatible scoped server-side proxy/adapter if required; verify actual behavior rather than asserting. Reject spoofed origin/host/IP/scheme, no trust of arbitrary X-Forwarded-*; enable Django SECURE_PROXY_SSL_HEADER only after proof. Rate limits proxy/IP attribution require verified boundaries. Restrict endpoint/path target to configured upstream; no arbitrary URL forwarding. API/auth/errors/redirects no-store, no CDN cache of private data, no cookie stripping or cross-user response reuse. Static fingerprinted assets may be cached separately. Avoid logging URL query containing private search data, sensitive headers/bodies, raw IP/email where not required.
+
+Cookie names and security flags follow AUTH configuration: host-only __Host-paced_session and __Host-paced_csrf, Secure, HttpOnly, Path=/, SameSite=Lax; no Domain. CSRF masked token JSON in memory, explicit unsafe pre-auth protection and rotation. No JWT or localStorage. Local Vite proxy on loopback; prefer HTTPS, isolated dev override never loads in deployed settings. Exact ALLOWED_HOSTS and CSRF_TRUSTED_ORIGINS environment-scoped. DEBUG false, enforce HTTPS, HSTS after verified HTTPS and host scope; CSP tested with actual Figtree/static assets and pre-paint theme bootstrap (nonce/hash as appropriate; no broad unsafe-inline). Frame ancestors none, nosniff, appropriate referrer policy. No application private service-worker cache. Verify browser behavior with actual deployment adapter, including multiple Set-Cookie, invalid CSRF, session rotation, logout, stale native writes, preview cross-origin and direct origin bypass.
+
+## 2. Configuration inventory (names illustrative, no values)
+| Key/purpose | Scope | Exposure |
+|---|---|---|
+| DJANGO_SECRET_KEY | Backend/authorized worker/job per env | Secret; independent of other keys |
+| DATABASE_URL / TLS CA | Backend/worker and approved job roles | Secret credentials; verified TLS |
+| ALLOWED_HOSTS / CSRF_TRUSTED_ORIGINS | Backend | Explicit nonsecret configuration |
+| PUBLIC_ORIGIN / UPSTREAM_API_ORIGIN | Proxy/backend as needed | Nonsecret fixed allowlist |
+| PROXY_AUTH_SECRET or provider identity | Server-side gateway/backend only | Secret; candidate trust mechanism |
+| RESEND_API_KEY | Recovery worker only | Scoped secret, rotate/revoke |
+| RECOVERY_CODE_HMAC_KEY and key ID | Auth backend | Separate secret |
+| RECOVERY_OUTBOX_AEAD_KEY and key ID | Auth backend/worker | Separate encryption key |
+| TARGET_DIGEST/RATE_LIMIT_KEY and key ID | Backend | Purpose-separated HMAC keys |
+| LOCATOR/PLAN/CURSOR_SIGNING_KEY | Backend if chosen after protocol review | Separate purpose; not shared login key |
+| DEPLOY_TOKEN | GitHub protected environment | Least privilege deploy only |
+| VITE build config | Frontend public build | Public only; no secrets |
+| Observability credential/config | Restricted emitting service | Secret where required, sanitized payload only |
+
+No committed .env; sanitized .env.example later. Provider-managed runtime secrets and per-environment GitHub credentials with protected promotion gates. Never put secrets in frontend source/build variables, logs, Docker image layers, artifacts, test fixtures or PR comments. Limit worker/job privileges, no global production token in PR workflows. Rotation: inventory and scope, create new version, deploy compatible reads/writes or intentionally invalidate tokens/session grants, verify, revoke old key; recovery HMAC/AEAD old versions retained only as necessary for valid unexpired payloads or invalidate safely. Target HMAC rotation must preserve rate/challenge safety per security design. If compromised, revoke provider token, rotate affected purpose, invalidate impacted sessions/recovery/grants, audit redacted events and verify. No assumption Django key rotation alone revokes all DB metadata. G4/session middleware ordering and provider security tests remain unverified.

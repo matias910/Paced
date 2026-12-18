@@ -1,0 +1,33 @@
+digraph Ops {
+ graph [rankdir=TB,bgcolor=white,pad=.25,nodesep=.36,ranksep=.48,fontname="DejaVu Sans",labelloc=t,label="Paced V1 — Deployment topology (design)"];
+ node [shape=box,style="rounded,filled",fillcolor="#F2F8F5",color="#547B68",fontname="DejaVu Sans",margin=".12,.08"];
+ edge [fontname="DejaVu Sans",fontsize=10,color="#526071"];
+ user [label="Browser\nReact SPA"];
+ git [label="GitHub Actions\nPR checks · manual promotion",fillcolor="#EFF4FA"];
+ subgraph cluster_front {
+  label="";color="#B5C9BD";style=rounded;labelloc=b;
+  static [label="Static Vite assets\nCloudflare Pages → Vercel"];
+  proxy [label="Same-origin API gateway\n/api/v1/* · no-store"];
+ }
+ subgraph cluster_do {
+  label="DigitalOcean — isolated staging / production";color="#B5C9BD";style=rounded;labelloc=b;
+  web [label="App Platform Django web\nGunicorn · 1 GB"];
+  worker [label="Recovery outbox worker\nSame code · separate process"];
+  job [label="Controlled migration\nand scheduled cleanup"];
+  db [shape=cylinder,label="Managed PostgreSQL\nAuthoritative data",fillcolor="#EFF4FA"];
+  web -> db [label="TLS"];
+  worker -> db [label="TLS"];
+  job -> db [label="TLS"];
+ }
+ email [label="Resend\nRecovery email only",fillcolor="#EFF4FA"];
+ monitor [label="Sanitized metrics / logs\nUptime · errors · cost",fillcolor="#EFF4FA"];
+ user -> static [label="HTTPS"];
+ user -> proxy [label="HTTPS"];
+ proxy -> web [label="TLS · trusted ingress"];
+ worker -> email [label="TLS"];
+ git -> static [style=dashed,label="approved release"];
+ git -> web [style=dashed];
+ git -> worker [style=dashed];
+ web -> monitor [style=dotted];
+ worker -> monitor [style=dotted];
+}
