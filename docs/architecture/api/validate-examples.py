@@ -47,6 +47,16 @@ for case in cases:
             assert prm["name"] in supplied, (case["title"], prm["name"])
         if prm["name"] in supplied:
             check(supplied[prm["name"]], prm["schema"])
+    # Check illustrative auth/CSRF credentials for successful fixtures; this
+    # only checks presence, not cryptographic validity or actual enforcement.
+    if case["status"] < 400:
+        def has_scheme(name):
+            scheme = doc["components"]["securitySchemes"][name]
+            location = case.get("cookies", {}) if scheme["in"] == "cookie" else case["headers"]
+            return bool(location.get(scheme["name"]))
+        alternatives = op.get("security", [])
+        if alternatives:
+            assert any(all(has_scheme(name) for name in option) for option in alternatives), case["title"]
     if "requestBody" in op:
         check(case["request"], op["requestBody"]["content"]["application/json"]["schema"])
     else:

@@ -19,7 +19,7 @@ Related: [Issue #4](https://github.com/matias910/Paced/issues/4), [decision regi
 | DB09 | PostgreSQL SMALLINT array for weekly weekdays. |
 | DB10 | Dedicated reminders table with one exclusive task, segment, or occurrence owner; segment ownership supports inherited defaults across splits without adding a product reminder. |
 | DB11 | Hard deletion; use sparse slot suppression and source-coordinate exclusion ranges for scoped deletion, subject to G2 verification. |
-| DB12 | Optimistic version checking; RE08 adds short-lived lineage locking and atomic mutation. Exact API protocol remains for Phase 05.5. |
+| DB12 | Optimistic version checking; RE08 adds short-lived lineage locking and atomic mutation. The provisional API token/conflict contract is documented in Phase 05.5; service-level concurrency verification remains Phase 05.7. |
 
 ## Conventions
 
@@ -29,7 +29,7 @@ Related: [Issue #4](https://github.com/matias910/Paced/issues/4), [decision regi
 - Store instants in TIMESTAMPTZ and distinguish floating DATE and local TIME. TIME means time without time zone; timed series persist IANA origin zone separately. User display timezone is not a permanent schedule attribute.
 - All timestamps use backend-controlled time; defaults in this document describe intended behavior, not necessarily SQL server defaults. All durations and selected local times use minute resolution in the proposed V1 recurrence/reminder implementation.
 - Category, segment, source and occurrence owner duplication provides composite integrity. Users cannot select a different owner or change owner identifiers. No custom icon/color/name registration fields or persisted overdue/ongoing values.
-- User authentication framework/admin fields shown are a **proposed integration**; framework-managed permission joins and technical tables are not enumerated in this domain baseline.
+- User authentication framework/admin fields shown are a **proposed integration**; the technical authentication tables are documented separately in [`../security/security-data-model.md`](../security/security-data-model.md) and are not part of this domain ERD.
 
 ## Tables
 

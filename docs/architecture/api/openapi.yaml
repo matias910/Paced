@@ -1,10 +1,10 @@
 openapi: 3.1.0
 info:
-  title: Paced V1 API — Phase 05.5 candidate
-  version: 0.5.5
-  description: Design-only domain contract. Auth/security schemes, account endpoints and reminder delivery
-    protocol deferred to Phase 05.6/05.9; x-auth-required true is documentation, not enforcement. Do not
-    generate production server or schema migrations. G1–G3 unresolved.
+  title: Paced V1 API — Phase 05.6 security contract candidate
+  version: 0.5.6
+  description: Design-only REST domain and authentication contract with approved DB-backed session/CSRF
+    topology. Reminder delivery protocol deferred (05.9), recurrence G1–G3 unresolved, deploy/security
+    verification required. Do not generate production server or migrations.
 servers:
 - url: /api/v1
 tags:
@@ -12,6 +12,8 @@ tags:
 - name: Categories
 - name: Recurrence
 - name: Views
+- name: Authentication
+- name: Account
 paths:
   /tasks/:
     post:
@@ -21,7 +23,6 @@ paths:
       summary: Create independent task
       description: Save an independent pending task. An unsaved duplicate uses this endpoint after explicit
         Save.
-      x-auth-required: true
       responses:
         '201':
           description: Successful result
@@ -29,10 +30,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TaskActivity'
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
         '400':
           $ref: '#/components/responses/Error400'
-        '401':
-          $ref: '#/components/responses/Error401'
         '403':
           $ref: '#/components/responses/Error403'
         '404':
@@ -54,6 +58,10 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/TaskCreate'
+      security: &id001
+      - SessionCookie: []
+        CsrfCookie: []
+        CsrfHeader: []
   /tasks/{task_id}/:
     get:
       operationId: getTask
@@ -61,7 +69,6 @@ paths:
       - Tasks
       summary: Read independent task
       description: Read independent task
-      x-auth-required: true
       responses:
         '200':
           description: Successful result
@@ -69,10 +76,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TaskActivity'
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
         '400':
           $ref: '#/components/responses/Error400'
-        '401':
-          $ref: '#/components/responses/Error401'
         '403':
           $ref: '#/components/responses/Error403'
         '404':
@@ -86,13 +96,14 @@ paths:
       parameters:
       - $ref: '#/components/parameters/TaskId'
       - $ref: '#/components/parameters/Timezone'
+      security: &id002
+      - SessionCookie: []
     patch:
       operationId: editTask
       tags:
       - Tasks
       summary: Edit independent task
       description: Edit independent task
-      x-auth-required: true
       responses:
         '200':
           description: Successful result
@@ -100,10 +111,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TaskActivity'
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
         '400':
           $ref: '#/components/responses/Error400'
-        '401':
-          $ref: '#/components/responses/Error401'
         '403':
           $ref: '#/components/responses/Error403'
         '404':
@@ -126,20 +140,23 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/TaskPatch'
+      security: *id001
     delete:
       operationId: deleteTask
       tags:
       - Tasks
       summary: Permanently delete independent task
       description: Call only after UI confirmation. Hard delete and reconcile reminder.
-      x-auth-required: true
       responses:
         '204':
           description: No response body
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
         '400':
           $ref: '#/components/responses/Error400'
-        '401':
-          $ref: '#/components/responses/Error401'
         '403':
           $ref: '#/components/responses/Error403'
         '404':
@@ -156,6 +173,7 @@ paths:
       - $ref: '#/components/parameters/TaskId'
       - $ref: '#/components/parameters/ExpectedVersion'
       - $ref: '#/components/parameters/IdempotencyKey'
+      security: *id001
   /tasks/{task_id}/complete/:
     post:
       operationId: completeTask
@@ -163,7 +181,6 @@ paths:
       - Tasks
       summary: Complete independent task
       description: Complete independent task
-      x-auth-required: true
       responses:
         '200':
           description: Successful result
@@ -171,10 +188,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TaskActivity'
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
         '400':
           $ref: '#/components/responses/Error400'
-        '401':
-          $ref: '#/components/responses/Error401'
         '403':
           $ref: '#/components/responses/Error403'
         '404':
@@ -191,6 +211,7 @@ paths:
       - $ref: '#/components/parameters/TaskId'
       - $ref: '#/components/parameters/Timezone'
       - $ref: '#/components/parameters/ExpectedVersion'
+      security: *id001
   /tasks/{task_id}/reopen/:
     post:
       operationId: reopenTask
@@ -198,7 +219,6 @@ paths:
       - Tasks
       summary: Reopen independent task
       description: Reopen independent task
-      x-auth-required: true
       responses:
         '200':
           description: Successful result
@@ -206,10 +226,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TaskActivity'
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
         '400':
           $ref: '#/components/responses/Error400'
-        '401':
-          $ref: '#/components/responses/Error401'
         '403':
           $ref: '#/components/responses/Error403'
         '404':
@@ -226,6 +249,7 @@ paths:
       - $ref: '#/components/parameters/TaskId'
       - $ref: '#/components/parameters/Timezone'
       - $ref: '#/components/parameters/ExpectedVersion'
+      security: *id001
   /tasks/{task_id}/duplicate-draft/:
     get:
       operationId: duplicateTaskDraft
@@ -234,7 +258,6 @@ paths:
       summary: Read unsaved independent duplicate draft
       description: No writes. Copy effective saved properties and compatible reminder, recurrence off,
         implicit pending status, no ID. Save via POST /tasks/.
-      x-auth-required: true
       responses:
         '200':
           description: Successful result
@@ -242,10 +265,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DuplicateDraft'
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
         '400':
           $ref: '#/components/responses/Error400'
-        '401':
-          $ref: '#/components/responses/Error401'
         '403':
           $ref: '#/components/responses/Error403'
         '404':
@@ -259,6 +285,7 @@ paths:
       parameters:
       - $ref: '#/components/parameters/TaskId'
       - $ref: '#/components/parameters/Timezone'
+      security: *id002
   /tasks/{task_id}/convert-to-series/:
     post:
       operationId: convertTaskToSeries
@@ -268,7 +295,6 @@ paths:
       description: Atomic conversion on confirmed Save, preserving approved effective co-edits and status/schedule
         semantics. Exact completed conversion policy requires review before implementation; no second
         independent task left behind.
-      x-auth-required: true
       responses:
         '200':
           description: Successful result
@@ -276,10 +302,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/OccurrenceActivity'
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
         '400':
           $ref: '#/components/responses/Error400'
-        '401':
-          $ref: '#/components/responses/Error401'
         '403':
           $ref: '#/components/responses/Error403'
         '404':
@@ -305,6 +334,7 @@ paths:
               $ref: '#/components/schemas/ConvertToSeries'
       x-review-gate: Completed conversion identity/status policy to reconcile with approved UX before
         implementation.
+      security: *id001
   /categories/:
     get:
       operationId: listCategories
@@ -312,7 +342,6 @@ paths:
       - Categories
       summary: List owned categories
       description: List owned categories
-      x-auth-required: true
       responses:
         '200':
           description: Successful result
@@ -320,10 +349,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CategoryCollection'
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
         '400':
           $ref: '#/components/responses/Error400'
-        '401':
-          $ref: '#/components/responses/Error401'
         '403':
           $ref: '#/components/responses/Error403'
         '404':
@@ -334,13 +366,13 @@ paths:
           $ref: '#/components/responses/Error500'
         '503':
           $ref: '#/components/responses/Error503'
+      security: *id002
     post:
       operationId: createCategory
       tags:
       - Categories
       summary: Create category
       description: Create category
-      x-auth-required: true
       responses:
         '201':
           description: Successful result
@@ -348,10 +380,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Category'
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
         '400':
           $ref: '#/components/responses/Error400'
-        '401':
-          $ref: '#/components/responses/Error401'
         '403':
           $ref: '#/components/responses/Error403'
         '404':
@@ -372,6 +407,7 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/CategoryWrite'
+      security: *id001
   /categories/{category_id}/:
     patch:
       operationId: editCategory
@@ -379,7 +415,6 @@ paths:
       - Categories
       summary: Rename category
       description: Rename category
-      x-auth-required: true
       responses:
         '200':
           description: Successful result
@@ -387,10 +422,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Category'
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
         '400':
           $ref: '#/components/responses/Error400'
-        '401':
-          $ref: '#/components/responses/Error401'
         '403':
           $ref: '#/components/responses/Error403'
         '404':
@@ -412,6 +450,7 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/CategoryWrite'
+      security: *id001
     delete:
       operationId: deleteCategory
       tags:
@@ -419,14 +458,16 @@ paths:
       summary: Delete category, retain tasks Uncategorized
       description: Call after UI confirmation. Atomically clear category references, retain explicit-null
         mask; increment affected versions.
-      x-auth-required: true
       responses:
         '204':
           description: No response body
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
         '400':
           $ref: '#/components/responses/Error400'
-        '401':
-          $ref: '#/components/responses/Error401'
         '403':
           $ref: '#/components/responses/Error403'
         '404':
@@ -443,6 +484,7 @@ paths:
       - $ref: '#/components/parameters/CategoryId'
       - $ref: '#/components/parameters/ExpectedVersion'
       - $ref: '#/components/parameters/IdempotencyKey'
+      security: *id001
   /series/preview/:
     post:
       operationId: previewSeries
@@ -451,7 +493,6 @@ paths:
       summary: Preview unsaved recurrence pattern
       description: Read-only calculation, first up to five nominal slots; no persisted draft or allocated
         series UUID. Backend validates pattern.
-      x-auth-required: true
       responses:
         '200':
           description: Successful result
@@ -459,10 +500,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RecurrencePreview'
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
         '400':
           $ref: '#/components/responses/Error400'
-        '401':
-          $ref: '#/components/responses/Error401'
         '403':
           $ref: '#/components/responses/Error403'
         '404':
@@ -479,6 +523,7 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/RecurrencePreviewRequest'
+      security: *id001
   /series/:
     post:
       operationId: createSeries
@@ -487,7 +532,6 @@ paths:
       summary: Save new recurring series
       description: Returns first actual resolved occurrence; series_id and lineage version included. No
         endless future rows.
-      x-auth-required: true
       responses:
         '201':
           description: Successful result
@@ -495,10 +539,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/OccurrenceActivity'
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
         '400':
           $ref: '#/components/responses/Error400'
-        '401':
-          $ref: '#/components/responses/Error401'
         '403':
           $ref: '#/components/responses/Error403'
         '404':
@@ -520,6 +567,7 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/SeriesCreate'
+      security: *id001
   /series/{series_id}/:
     get:
       operationId: getSeries
@@ -528,7 +576,6 @@ paths:
       summary: Read lineage identity and aggregate version
       description: Not a single rule representation; editor reads selected occurrence because segments
         can differ.
-      x-auth-required: true
       responses:
         '200':
           description: Successful result
@@ -536,10 +583,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SeriesSummary'
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
         '400':
           $ref: '#/components/responses/Error400'
-        '401':
-          $ref: '#/components/responses/Error401'
         '403':
           $ref: '#/components/responses/Error403'
         '404':
@@ -552,6 +602,7 @@ paths:
           $ref: '#/components/responses/Error503'
       parameters:
       - $ref: '#/components/parameters/SeriesId'
+      security: *id002
   /occurrences/{occurrence_id}/:
     get:
       operationId: getOccurrence
@@ -559,7 +610,6 @@ paths:
       - Recurrence
       summary: Read resolved occurrence
       description: Read resolved occurrence
-      x-auth-required: true
       responses:
         '200':
           description: Successful result
@@ -567,10 +617,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/OccurrenceActivity'
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
         '400':
           $ref: '#/components/responses/Error400'
-        '401':
-          $ref: '#/components/responses/Error401'
         '403':
           $ref: '#/components/responses/Error403'
         '404':
@@ -587,6 +640,7 @@ paths:
       - $ref: '#/components/parameters/OccurrenceId'
       - $ref: '#/components/parameters/Timezone'
       - $ref: '#/components/parameters/OccurrenceRef'
+      security: *id002
   /occurrences/{occurrence_id}/duplicate-draft/:
     get:
       operationId: duplicateOccurrenceDraft
@@ -595,7 +649,6 @@ paths:
       summary: Read unsaved independent duplicate draft
       description: Copy effective saved properties and compatible reminder; recurrence off, implicit pending,
         no persisted row.
-      x-auth-required: true
       responses:
         '200':
           description: Successful result
@@ -603,10 +656,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DuplicateDraft'
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
         '400':
           $ref: '#/components/responses/Error400'
-        '401':
-          $ref: '#/components/responses/Error401'
         '403':
           $ref: '#/components/responses/Error403'
         '404':
@@ -623,6 +679,7 @@ paths:
       - $ref: '#/components/parameters/OccurrenceId'
       - $ref: '#/components/parameters/Timezone'
       - $ref: '#/components/parameters/OccurrenceRef'
+      security: *id002
   /occurrences/{occurrence_id}/complete/:
     post:
       operationId: completeOccurrence
@@ -630,7 +687,6 @@ paths:
       - Recurrence
       summary: Complete selected occurrence only
       description: Complete selected occurrence only
-      x-auth-required: true
       responses:
         '200':
           description: Successful result
@@ -638,10 +694,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/OccurrenceActivity'
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
         '400':
           $ref: '#/components/responses/Error400'
-        '401':
-          $ref: '#/components/responses/Error401'
         '403':
           $ref: '#/components/responses/Error403'
         '404':
@@ -659,6 +718,7 @@ paths:
       - $ref: '#/components/parameters/Timezone'
       - $ref: '#/components/parameters/OccurrenceRef'
       - $ref: '#/components/parameters/ExpectedVersion'
+      security: *id001
   /occurrences/{occurrence_id}/reopen/:
     post:
       operationId: reopenOccurrence
@@ -666,7 +726,6 @@ paths:
       - Recurrence
       summary: Reopen selected occurrence only
       description: Reopen selected occurrence only
-      x-auth-required: true
       responses:
         '200':
           description: Successful result
@@ -674,10 +733,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/OccurrenceActivity'
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
         '400':
           $ref: '#/components/responses/Error400'
-        '401':
-          $ref: '#/components/responses/Error401'
         '403':
           $ref: '#/components/responses/Error403'
         '404':
@@ -695,6 +757,7 @@ paths:
       - $ref: '#/components/parameters/Timezone'
       - $ref: '#/components/parameters/OccurrenceRef'
       - $ref: '#/components/parameters/ExpectedVersion'
+      security: *id001
   /occurrences/{occurrence_id}/edit-options/:
     post:
       operationId: getOccurrenceEditOptions
@@ -705,7 +768,6 @@ paths:
         only explicitly changed fields and may translate a schedule edit into a scope-specific pattern
         patch. Move to Inbox and Stop repeating use special plans directly; no scope dialog. Final plan
         revalidates.
-      x-auth-required: true
       responses:
         '200':
           description: Successful result
@@ -713,10 +775,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/EditOptions'
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
         '400':
           $ref: '#/components/responses/Error400'
-        '401':
-          $ref: '#/components/responses/Error401'
         '403':
           $ref: '#/components/responses/Error403'
         '404':
@@ -740,6 +805,7 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/EditOptionsRequest'
+      security: *id001
   /occurrences/{occurrence_id}/plan/:
     post:
       operationId: planOccurrenceMutation
@@ -749,7 +815,6 @@ paths:
       description: No domain writes. Validate change/scope intersection, effective context and ambiguity;
         token binds proposed operation, owner, occurrence, normalized request, root version and context.
         Warnings not authorization.
-      x-auth-required: true
       responses:
         '200':
           description: Successful result
@@ -757,10 +822,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/OccurrencePlan'
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
         '400':
           $ref: '#/components/responses/Error400'
-        '401':
-          $ref: '#/components/responses/Error401'
         '403':
           $ref: '#/components/responses/Error403'
         '404':
@@ -784,6 +852,7 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/OccurrencePlanRequest'
+      security: *id001
   /occurrences/{occurrence_id}/edit/:
     post:
       operationId: commitEdit
@@ -794,7 +863,6 @@ paths:
         in transaction; if impact changed materially, require new plan. Return selected activity when
         retained, detached task on detach, otherwise null; refresh affected views. Deletion all returns
         null root version.
-      x-auth-required: true
       responses:
         '200':
           description: Successful result
@@ -802,10 +870,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/MutationResult'
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
         '400':
           $ref: '#/components/responses/Error400'
-        '401':
-          $ref: '#/components/responses/Error401'
         '403':
           $ref: '#/components/responses/Error403'
         '404':
@@ -830,6 +901,7 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/ConfirmPlan'
+      security: *id001
   /occurrences/{occurrence_id}/delete/:
     post:
       operationId: commitDelete
@@ -840,7 +912,6 @@ paths:
         in transaction; if impact changed materially, require new plan. Return selected activity when
         retained, detached task on detach, otherwise null; refresh affected views. Deletion all returns
         null root version.
-      x-auth-required: true
       responses:
         '200':
           description: Successful result
@@ -848,10 +919,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/MutationResult'
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
         '400':
           $ref: '#/components/responses/Error400'
-        '401':
-          $ref: '#/components/responses/Error401'
         '403':
           $ref: '#/components/responses/Error403'
         '404':
@@ -876,6 +950,7 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/ConfirmPlan'
+      security: *id001
   /occurrences/{occurrence_id}/detach/:
     post:
       operationId: commitDetach
@@ -886,7 +961,6 @@ paths:
         in transaction; if impact changed materially, require new plan. Return selected activity when
         retained, detached task on detach, otherwise null; refresh affected views. Deletion all returns
         null root version.
-      x-auth-required: true
       responses:
         '200':
           description: Successful result
@@ -894,10 +968,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/MutationResult'
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
         '400':
           $ref: '#/components/responses/Error400'
-        '401':
-          $ref: '#/components/responses/Error401'
         '403':
           $ref: '#/components/responses/Error403'
         '404':
@@ -922,6 +999,7 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/ConfirmPlan'
+      security: *id001
   /occurrences/{occurrence_id}/stop-repeating/:
     post:
       operationId: commitStopRepeating
@@ -932,7 +1010,6 @@ paths:
         in transaction; if impact changed materially, require new plan. Return selected activity when
         retained, detached task on detach, otherwise null; refresh affected views. Deletion all returns
         null root version.
-      x-auth-required: true
       responses:
         '200':
           description: Successful result
@@ -940,10 +1017,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/MutationResult'
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
         '400':
           $ref: '#/components/responses/Error400'
-        '401':
-          $ref: '#/components/responses/Error401'
         '403':
           $ref: '#/components/responses/Error403'
         '404':
@@ -968,6 +1048,7 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/ConfirmPlan'
+      security: *id001
   /timeline/:
     get:
       operationId: getTimeline
@@ -975,7 +1056,6 @@ paths:
       - Views
       summary: Resolve one Day or Week calendar range
       description: Resolve one Day or Week calendar range
-      x-auth-required: true
       responses:
         '200':
           description: Successful result
@@ -983,10 +1063,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ActivityCollection'
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
         '400':
           $ref: '#/components/responses/Error400'
-        '401':
-          $ref: '#/components/responses/Error401'
         '403':
           $ref: '#/components/responses/Error403'
         '404':
@@ -1002,15 +1085,16 @@ paths:
       - name: start_date
         in: query
         required: true
-        schema: &id001
+        schema: &id003
           type: string
           format: date
         description: Inclusive display-local date.
       - name: end_date
         in: query
         required: true
-        schema: *id001
+        schema: *id003
         description: Exclusive display-local date, difference 1 or 7 days; weekly Monday start.
+      security: *id002
   /inbox/:
     get:
       operationId: getInbox
@@ -1018,7 +1102,6 @@ paths:
       - Views
       summary: List independent unscheduled tasks
       description: List independent unscheduled tasks
-      x-auth-required: true
       responses:
         '200':
           description: Successful result
@@ -1026,10 +1109,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ActivityCollection'
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
         '400':
           $ref: '#/components/responses/Error400'
-        '401':
-          $ref: '#/components/responses/Error401'
         '403':
           $ref: '#/components/responses/Error403'
         '404':
@@ -1042,6 +1128,7 @@ paths:
           $ref: '#/components/responses/Error503'
       parameters:
       - $ref: '#/components/parameters/Timezone'
+      security: *id002
   /overdue/:
     get:
       operationId: getOverdue
@@ -1050,7 +1137,6 @@ paths:
       summary: List all eligible overdue activities
       description: No arbitrary historical cutoff. Future paging optimization must preserve complete results;
         not specified in initial contract.
-      x-auth-required: true
       responses:
         '200':
           description: Successful result
@@ -1058,10 +1144,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ActivityCollection'
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
         '400':
           $ref: '#/components/responses/Error400'
-        '401':
-          $ref: '#/components/responses/Error401'
         '403':
           $ref: '#/components/responses/Error403'
         '404':
@@ -1074,6 +1163,7 @@ paths:
           $ref: '#/components/responses/Error503'
       parameters:
       - $ref: '#/components/parameters/Timezone'
+      security: *id002
   /activities/:
     get:
       operationId: getActivities
@@ -1084,7 +1174,6 @@ paths:
         recurring activities. Continuations only return completed recurring slices with global positions.
         Cursor binds filters/order/as_of/coherent result revision; 409 if snapshot can no longer be guaranteed.
         Sort/group/filter before pagination.
-      x-auth-required: true
       responses:
         '200':
           description: Successful result
@@ -1092,10 +1181,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ActivitiesPage'
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
         '400':
           $ref: '#/components/responses/Error400'
-        '401':
-          $ref: '#/components/responses/Error401'
         '403':
           $ref: '#/components/responses/Error403'
         '404':
@@ -1154,12 +1246,12 @@ paths:
       - name: start_date
         in: query
         required: false
-        schema: *id001
+        schema: *id003
         description: Inclusive display-local date filter; require end_date too.
       - name: end_date
         in: query
         required: false
-        schema: *id001
+        schema: *id003
         description: Exclusive display-local date; require start_date too.
       - name: sort
         in: query
@@ -1182,7 +1274,7 @@ paths:
       - name: cursor
         in: query
         required: false
-        schema: &id017
+        schema: &id020
           type: string
           minLength: 1
           description: Opaque server-issued value, not authentication.
@@ -1196,6 +1288,7 @@ paths:
           maximum: 100
           default: 50
         description: Completed recurring page size only, proposed bounds.
+      security: *id002
   /overview/:
     get:
       operationId: getOverview
@@ -1203,7 +1296,6 @@ paths:
       - Views
       summary: Return exact workspace-wide counters
       description: Return exact workspace-wide counters
-      x-auth-required: true
       responses:
         '200':
           description: Successful result
@@ -1211,10 +1303,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Counters'
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
         '400':
           $ref: '#/components/responses/Error400'
-        '401':
-          $ref: '#/components/responses/Error401'
         '403':
           $ref: '#/components/responses/Error403'
         '404':
@@ -1227,6 +1322,419 @@ paths:
           $ref: '#/components/responses/Error503'
       parameters:
       - $ref: '#/components/parameters/Timezone'
+      security: *id002
+  /auth/csrf/:
+    get:
+      operationId: getCsrf
+      tags:
+      - Authentication
+      summary: Bootstrap masked CSRF token
+      description: Public GET, no user data. Set/refresh CSRF cookie, return masked token; no-store. Required
+        before unsafe requests; fetch after login if needed.
+      security: []
+      responses:
+        '200':
+          description: Successful result
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+            Set-Cookie:
+              description: One or more cookie headers. Session/CSRF values never returned as JSON except
+                masked CSRF token. See security config; headers must not be combined by proxy.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CsrfBootstrap'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+  /auth/register/:
+    post:
+      operationId: register
+      tags:
+      - Authentication
+      summary: Register and authenticate new account
+      description: Email/password/confirmation only; auto-login on success; generic rejection for existing
+        account or other server registration rejection. Rotate session and CSRF, return new account and
+        masked token.
+      security: &id004
+      - CsrfCookie: []
+        CsrfHeader: []
+      responses:
+        '201':
+          description: Successful result
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+            Set-Cookie:
+              description: One or more cookie headers. Session/CSRF values never returned as JSON except
+                masked CSRF token. See security config; headers must not be combined by proxy.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthSession'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+  /auth/login/:
+    post:
+      operationId: login
+      tags:
+      - Authentication
+      summary: Authenticate with email/password
+      description: Generic 403 INVALID_CREDENTIALS for wrong credentials/inactive/missing account. Rotate
+        session identifier and CSRF. Replace previous browser session safely if present.
+      security: *id004
+      responses:
+        '200':
+          description: Successful result
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+            Set-Cookie:
+              description: One or more cookie headers. Session/CSRF values never returned as JSON except
+                masked CSRF token. See security config; headers must not be combined by proxy.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthSession'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+  /auth/logout/:
+    post:
+      operationId: logout
+      tags:
+      - Authentication
+      summary: Invalidate current session
+      description: Revoke session mapping and Django session, expire session cookie. If already unauthenticated,
+        403 AUTHENTICATION_REQUIRED; client clears private state.
+      security: *id001
+      responses:
+        '204':
+          description: No response body
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+            Set-Cookie:
+              description: One or more cookie headers. Session/CSRF values never returned as JSON except
+                masked CSRF token. See security config; headers must not be combined by proxy.
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/Error400'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+  /auth/recovery/request/:
+    post:
+      operationId: requestRecovery
+      tags:
+      - Authentication
+      summary: Request or resend a recovery code
+      description: Neutral response with challenge_id for existent/nonexistent accounts. Resend after
+        cooldown creates new challenge and invalidates previous. 202 not delivery confirmation.
+      security: *id004
+      responses:
+        '202':
+          description: Successful result
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecoveryAccepted'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecoveryRequest'
+  /auth/recovery/verify/:
+    post:
+      operationId: verifyRecovery
+      tags:
+      - Authentication
+      summary: Verify six-digit recovery challenge
+      description: Single-use valid real challenge issues reset-only grant. Failed code attempts counted
+        atomically; exhausted/expired requires new request; neutral error.
+      security: *id004
+      responses:
+        '200':
+          description: Successful result
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecoveryGrant'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecoveryVerify'
+  /auth/recovery/reset/:
+    post:
+      operationId: resetPassword
+      tags:
+      - Authentication
+      summary: Set password using reset-only grant
+      description: Consume grant and update password, invalidate all sessions/recovery authorizations
+        atomically. Clear current cookie, return login; no auto-login. Never automatically replay unknown
+        outcome.
+      security:
+      - CsrfCookie: []
+        CsrfHeader: []
+        ResetGrant: []
+      responses:
+        '204':
+          description: No response body
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+            Set-Cookie:
+              description: One or more cookie headers. Session/CSRF values never returned as JSON except
+                masked CSRF token. See security config; headers must not be combined by proxy.
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/Error400'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecoveryReset'
+  /auth/recovery/cancel/:
+    post:
+      operationId: cancelRecovery
+      tags:
+      - Authentication
+      summary: Cancel recovery challenge and associated grant
+      description: Opaque challenge handle from recovery request can only revoke that challenge and its
+        issued grant; no user enumeration, no credentials issued. 204 even if already expired or absent.
+      security: *id004
+      responses:
+        '204':
+          description: No response body
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+        '400':
+          $ref: '#/components/responses/Error400'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecoveryCancel'
+  /account/:
+    get:
+      operationId: getAccount
+      tags:
+      - Account
+      summary: Read current account identity
+      description: Read current account identity
+      security: *id002
+      responses:
+        '200':
+          description: Successful result
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Account'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+  /account/change-password/:
+    post:
+      operationId: changePassword
+      tags:
+      - Account
+      summary: Replace password and revoke all sessions
+      description: 'Require correct current password and different new password with matching confirmation.
+        Replace and revoke all auth/recovery state atomically; sign out. Unknown outcome: clear private
+        state, no automatic replay.'
+      security: *id001
+      responses:
+        '204':
+          description: No response body
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+            Set-Cookie:
+              description: One or more cookie headers. Session/CSRF values never returned as JSON except
+                masked CSRF token. See security config; headers must not be combined by proxy.
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/Error400'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangePasswordRequest'
+  /account/delete/:
+    post:
+      operationId: deleteAccount
+      tags:
+      - Account
+      summary: Irreversibly delete own account
+      description: Explicit confirmation and current password. Transactional hard deletion of owned data,
+        session/recovery revocation; no automatic retry after unknown outcome. POST action deliberately
+        chosen instead of DELETE request body.
+      security: *id001
+      responses:
+        '204':
+          description: No response body
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+            Set-Cookie:
+              description: One or more cookie headers. Session/CSRF values never returned as JSON except
+                masked CSRF token. See security config; headers must not be combined by proxy.
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/Error400'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeleteAccountRequest'
 components:
   schemas:
     Error:
@@ -1248,14 +1756,14 @@ components:
       type: object
       additionalProperties: false
       properties:
-        id: &id005
+        id: &id008
           type: string
           format: uuid
         name:
           type: string
           minLength: 1
           maxLength: 50
-        version: &id011
+        version: &id014
           type: string
           pattern: ^[1-9][0-9]*$
           maxLength: 19
@@ -1288,7 +1796,7 @@ components:
       properties:
         kind:
           const: all_day
-        date: *id001
+        date: *id003
       required:
       - kind
       - date
@@ -1298,10 +1806,10 @@ components:
       properties:
         kind:
           const: timed
-        start_at: &id002
+        start_at: &id005
           type: string
           format: date-time
-        due_at: *id002
+        due_at: *id005
       required:
       - kind
       - start_at
@@ -1312,12 +1820,12 @@ components:
       properties:
         kind:
           const: timed
-        start_at: &id003
+        start_at: &id006
           type: string
           format: date-time
           pattern: Z$
           description: Canonical UTC instant ending in Z.
-        due_at: *id003
+        due_at: *id006
       required:
       - kind
       - start_at
@@ -1346,8 +1854,8 @@ components:
       properties:
         kind:
           const: timed
-        anchor_date: *id001
-        local_start_time: &id004
+        anchor_date: *id003
+        local_start_time: &id007
           type: string
           pattern: ^(?:[01][0-9]|2[0-3]):[0-5][0-9]$
           description: Local wall clock HH:mm, minute precision.
@@ -1355,7 +1863,7 @@ components:
           type: integer
           minimum: 1
           maximum: 1439
-        origin_timezone: &id018
+        origin_timezone: &id021
           type: string
           minLength: 1
           maxLength: 100
@@ -1372,7 +1880,7 @@ components:
       properties:
         kind:
           const: all_day
-        anchor_date: *id001
+        anchor_date: *id003
       required:
       - kind
       - anchor_date
@@ -1394,7 +1902,7 @@ components:
       properties:
         kind:
           const: date
-        date: *id001
+        date: *id003
       required:
       - kind
       - date
@@ -1482,7 +1990,7 @@ components:
       properties:
         kind:
           const: all_day
-        local_time: *id004
+        local_time: *id007
       required:
       - kind
       - local_time
@@ -1547,20 +2055,20 @@ components:
       type: object
       additionalProperties: false
       properties:
-        title: &id006
+        title: &id009
           type: string
           minLength: 1
           maxLength: 200
-        description: &id007
+        description: &id010
           oneOf:
           - type: string
             maxLength: 2000
           - type: 'null'
-        category_id: &id008
+        category_id: &id011
           oneOf:
-          - *id005
+          - *id008
           - type: 'null'
-        priority: &id009
+        priority: &id012
           oneOf:
           - type: string
             enum:
@@ -1568,7 +2076,7 @@ components:
             - medium
             - high
           - type: 'null'
-        effort: &id010
+        effort: &id013
           oneOf:
           - type: string
             enum:
@@ -1588,11 +2096,11 @@ components:
       type: object
       additionalProperties: false
       properties:
-        title: *id006
-        description: *id007
-        category_id: *id008
-        priority: *id009
-        effort: *id010
+        title: *id009
+        description: *id010
+        category_id: *id011
+        priority: *id012
+        effort: *id013
         schedule:
           $ref: '#/components/schemas/ScheduleWrite'
         reminder:
@@ -1603,11 +2111,11 @@ components:
       type: object
       additionalProperties: false
       properties:
-        title: *id006
-        description: *id007
-        category_id: *id008
-        priority: *id009
-        effort: *id010
+        title: *id009
+        description: *id010
+        category_id: *id011
+        priority: *id012
+        effort: *id013
         pattern:
           $ref: '#/components/schemas/Pattern'
         rule:
@@ -1631,11 +2139,11 @@ components:
           type: object
           additionalProperties: false
           properties:
-            title: *id006
-            description: *id007
-            category_id: *id008
-            priority: *id009
-            effort: *id010
+            title: *id009
+            description: *id010
+            category_id: *id011
+            priority: *id012
+            effort: *id013
             reminder:
               $ref: '#/components/schemas/TaskReminderWrite'
           required: []
@@ -1657,7 +2165,7 @@ components:
       type: object
       additionalProperties: false
       properties:
-        nominal_date: *id001
+        nominal_date: *id003
         effective_schedule:
           $ref: '#/components/schemas/ScheduledRead'
         clamped:
@@ -1673,7 +2181,7 @@ components:
       type: object
       additionalProperties: false
       properties:
-        actual_first_date: *id001
+        actual_first_date: *id003
         results:
           type: array
           items:
@@ -1701,29 +2209,29 @@ components:
       type: object
       additionalProperties: false
       properties:
-        id: *id005
-        title: *id006
-        description: *id007
-        category: &id012
+        id: *id008
+        title: *id009
+        description: *id010
+        category: &id015
           oneOf:
           - $ref: '#/components/schemas/Category'
           - type: 'null'
-        priority: *id009
-        effort: *id010
-        status: &id013
+        priority: *id012
+        effort: *id013
+        status: &id016
           type: string
           enum:
           - pending
           - completed
-        completed_at: &id014
+        completed_at: &id017
           oneOf:
-          - *id003
+          - *id006
           - type: 'null'
-        is_overdue: &id015
+        is_overdue: &id018
           type: boolean
-        reminder: &id016
+        reminder: &id019
           $ref: '#/components/schemas/EffectiveReminder'
-        version: *id011
+        version: *id014
         type:
           const: task
         schedule:
@@ -1746,21 +2254,21 @@ components:
       type: object
       additionalProperties: false
       properties:
-        id: *id005
-        title: *id006
-        description: *id007
-        category: *id012
-        priority: *id009
-        effort: *id010
-        status: *id013
-        completed_at: *id014
-        is_overdue: *id015
-        reminder: *id016
-        version: *id011
+        id: *id008
+        title: *id009
+        description: *id010
+        category: *id015
+        priority: *id012
+        effort: *id013
+        status: *id016
+        completed_at: *id017
+        is_overdue: *id018
+        reminder: *id019
+        version: *id014
         type:
           const: recurring_occurrence
-        series_id: *id005
-        occurrence_ref: *id017
+        series_id: *id008
+        occurrence_ref: *id020
         recurrence:
           $ref: '#/components/schemas/RecurrenceEditor'
         schedule:
@@ -1790,8 +2298,8 @@ components:
       type: object
       additionalProperties: false
       properties:
-        as_of: *id003
-        display_timezone: *id018
+        as_of: *id006
+        display_timezone: *id021
         results:
           type: array
           items:
@@ -1816,16 +2324,16 @@ components:
       type: object
       additionalProperties: false
       properties:
-        as_of: *id003
-        display_timezone: *id018
-        snapshot: *id017
+        as_of: *id006
+        display_timezone: *id021
+        snapshot: *id020
         results:
           type: array
           items:
             $ref: '#/components/schemas/OrderedActivity'
         next_cursor:
           oneOf:
-          - *id017
+          - *id020
           - type: 'null'
       required:
       - as_of
@@ -1837,8 +2345,8 @@ components:
       type: object
       additionalProperties: false
       properties:
-        as_of: *id003
-        display_timezone: *id018
+        as_of: *id006
+        display_timezone: *id021
         pending:
           type: integer
           minimum: 0
@@ -1868,8 +2376,8 @@ components:
       type: object
       additionalProperties: false
       properties:
-        id: *id005
-        version: *id011
+        id: *id008
+        version: *id014
       required:
       - id
       - version
@@ -1882,13 +2390,13 @@ components:
           enum:
           - timed
           - all_day
-        anchor_date: *id001
-        local_start_time: *id004
+        anchor_date: *id003
+        local_start_time: *id007
         duration_minutes:
           type: integer
           minimum: 1
           maximum: 1439
-        origin_timezone: *id018
+        origin_timezone: *id021
       required: []
       minProperties: 1
     RulePatch:
@@ -1925,11 +2433,11 @@ components:
       type: object
       additionalProperties: false
       properties:
-        title: *id006
-        description: *id007
-        category_id: *id008
-        priority: *id009
-        effort: *id010
+        title: *id009
+        description: *id010
+        category_id: *id011
+        priority: *id012
+        effort: *id013
         schedule:
           $ref: '#/components/schemas/ScheduledWrite'
         pattern_patch:
@@ -2018,11 +2526,11 @@ components:
           type: object
           additionalProperties: false
           properties:
-            title: *id006
-            description: *id007
-            category_id: *id008
-            priority: *id009
-            effort: *id010
+            title: *id009
+            description: *id010
+            category_id: *id011
+            priority: *id012
+            effort: *id013
             schedule:
               $ref: '#/components/schemas/ScheduledWrite'
             reminder:
@@ -2040,11 +2548,11 @@ components:
           type: object
           additionalProperties: false
           properties:
-            title: *id006
-            description: *id007
-            category_id: *id008
-            priority: *id009
-            effort: *id010
+            title: *id009
+            description: *id010
+            category_id: *id011
+            priority: *id012
+            effort: *id013
           required: []
       required:
       - operation
@@ -2094,8 +2602,8 @@ components:
       type: object
       additionalProperties: false
       properties:
-        confirmation_token: *id017
-        expected_version: *id011
+        confirmation_token: *id020
+        expected_version: *id014
         operation:
           type: string
           enum:
@@ -2140,7 +2648,7 @@ components:
       type: object
       additionalProperties: false
       properties:
-        confirmation_token: *id017
+        confirmation_token: *id020
         confirmed:
           const: true
       required:
@@ -2150,10 +2658,10 @@ components:
       type: object
       additionalProperties: false
       properties:
-        series_id: *id005
+        series_id: *id008
         version:
           oneOf:
-          - *id011
+          - *id014
           - type: 'null'
         activity:
           oneOf:
@@ -2174,32 +2682,182 @@ components:
           $ref: '#/components/schemas/TaskCreate'
       required:
       - task
+    Account:
+      type: object
+      additionalProperties: false
+      properties:
+        id: &id026
+          type: string
+          format: uuid
+        email: &id023
+          type: string
+          format: email
+          maxLength: 254
+      required:
+      - id
+      - email
+    CsrfBootstrap:
+      type: object
+      additionalProperties: false
+      properties:
+        csrf_token: &id022
+          type: string
+          minLength: 1
+          description: Masked CSRF token returned by bootstrap or after login; keep in memory.
+      required:
+      - csrf_token
+    AuthSession:
+      type: object
+      additionalProperties: false
+      properties:
+        account:
+          $ref: '#/components/schemas/Account'
+        csrf_token: *id022
+      required:
+      - account
+      - csrf_token
+    RegisterRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        email: *id023
+        password: &id024
+          type: string
+          minLength: 15
+          maxLength: 128
+          format: password
+          writeOnly: true
+        password_confirmation: *id024
+      required:
+      - email
+      - password
+      - password_confirmation
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        email: *id023
+        password: &id025
+          type: string
+          minLength: 1
+          maxLength: 128
+          format: password
+          writeOnly: true
+      required:
+      - email
+      - password
+    ChangePasswordRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        current_password: *id025
+        new_password: *id024
+        password_confirmation: *id024
+      required:
+      - current_password
+      - new_password
+      - password_confirmation
+    DeleteAccountRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        current_password: *id025
+        confirm_irreversible:
+          const: true
+      required:
+      - current_password
+      - confirm_irreversible
+    RecoveryRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        email: *id023
+      required:
+      - email
+    RecoveryAccepted:
+      type: object
+      additionalProperties: false
+      properties:
+        challenge_id: *id026
+        expires_in_seconds:
+          const: 600
+        resend_after_seconds:
+          const: 60
+        message:
+          type: string
+          description: Neutral acceptance for existent/nonexistent email; does not promise delivery.
+      required:
+      - challenge_id
+      - expires_in_seconds
+      - resend_after_seconds
+      - message
+    RecoveryVerify:
+      type: object
+      additionalProperties: false
+      properties:
+        challenge_id: *id026
+        code:
+          type: string
+          pattern: ^[0-9]{6}$
+          writeOnly: true
+      required:
+      - challenge_id
+      - code
+    RecoveryGrant:
+      type: object
+      additionalProperties: false
+      properties:
+        reset_grant:
+          type: string
+          minLength: 1
+          description: Opaque random reset-only credential; memory only, not a login session.
+        expires_in_seconds:
+          const: 600
+      required:
+      - reset_grant
+      - expires_in_seconds
+    RecoveryReset:
+      type: object
+      additionalProperties: false
+      properties:
+        new_password: *id024
+        password_confirmation: *id024
+      required:
+      - new_password
+      - password_confirmation
+    RecoveryCancel:
+      type: object
+      additionalProperties: false
+      properties:
+        challenge_id: *id026
+      required:
+      - challenge_id
   parameters:
     TaskId:
       name: task_id
       in: path
       required: true
-      schema: *id005
+      schema: *id008
     OccurrenceId:
       name: occurrence_id
       in: path
       required: true
-      schema: *id005
+      schema: *id008
     SeriesId:
       name: series_id
       in: path
       required: true
-      schema: *id005
+      schema: *id008
     CategoryId:
       name: category_id
       in: path
       required: true
-      schema: *id005
+      schema: *id008
     ExpectedVersion:
       name: X-Expected-Version
       in: header
       required: true
-      schema: *id011
+      schema: *id014
       description: Current aggregate version. Occurrence operations use owning series lineage version.
     IdempotencyKey:
       name: Idempotency-Key
@@ -2215,14 +2873,14 @@ components:
       name: X-Occurrence-Ref
       in: header
       required: true
-      schema: *id017
+      schema: *id020
       description: Opaque locator returned with occurrence; authenticated owner, UUID and current membership
         validated. Not a credential.
     Timezone:
       name: timezone
       in: query
       required: true
-      schema: *id018
+      schema: *id021
   responses:
     Error400:
       description: Validation failure or required precondition missing
@@ -2230,52 +2888,112 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
-    Error401:
-      description: Authentication required (mechanism Phase 05.6)
-      content:
-        application/json:
+      headers:
+        Cache-Control:
           schema:
-            $ref: '#/components/schemas/Error'
+            type: string
+            const: no-store
     Error403:
-      description: Authenticated but operation forbidden
+      description: Authentication required/expired, CSRF failure, invalid credentials or authenticated
+        forbidden operation; distinguish structured code.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
+      headers:
+        Cache-Control:
+          schema:
+            type: string
+            const: no-store
     Error404:
       description: Resource not found or not visible to caller
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
+      headers:
+        Cache-Control:
+          schema:
+            type: string
+            const: no-store
     Error409:
       description: Conflict, stale version/locator/plan/cursor or ambiguous recurrence mapping
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
+      headers:
+        Cache-Control:
+          schema:
+            type: string
+            const: no-store
     Error429:
       description: Rate limit exceeded
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
+      headers:
+        Retry-After:
+          description: Integer seconds until eligible to retry when known; no automatic replay of sensitive
+            mutations.
+          schema:
+            type: integer
+            minimum: 0
+        Cache-Control:
+          schema:
+            type: string
+            const: no-store
     Error500:
       description: Unexpected server error; no internal details
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
+      headers:
+        Cache-Control:
+          schema:
+            type: string
+            const: no-store
     Error503:
       description: Authoritative data currently unavailable
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
+      headers:
+        Cache-Control:
+          schema:
+            type: string
+            const: no-store
+  securitySchemes:
+    SessionCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-paced_session
+      description: Opaque Django DB-backed session key; Secure, HttpOnly, SameSite=Lax, Path=/, no Domain.
+        Production HTTPS name.
+    CsrfCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-paced_csrf
+      description: Host-only CSRF cookie (Secure, SameSite=Lax, HttpOnly per proposed configuration).
+        Browser sends automatically.
+    CsrfHeader:
+      type: apiKey
+      in: header
+      name: X-CSRFToken
+      description: Masked CSRF token from GET /auth/csrf/ (refresh after login/registration).
+    ResetGrant:
+      type: apiKey
+      in: header
+      name: X-Reset-Grant
+      description: Short-lived recovery reset-only credential; cannot authorize any private domain request.
 x-design-status: candidate
 x-deferred:
-- Authentication/account security schemes and lifecycle endpoints (05.6)
 - Reminder delivery eligibility/claims (05.9)
 - Recurrence identity mapping G1–G3
 - Completed standalone to recurring conversion edge case
 - Cursor/fingerprint implementation and idempotency retention
+- Hosting proxy/cookie forwarding, security configuration verification and email provider (05.10)
+- Reminder delivery and claims (05.9); no closed-app delivery

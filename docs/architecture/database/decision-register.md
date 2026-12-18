@@ -8,14 +8,14 @@
 | DB02 | Resolve recurrence on demand and persist only necessary state; never materialize an infinite future series. | Conceptual and logical models, [data dictionary](data-dictionary.md) |
 | DB03 | Use one occurrence-state/override concept for explicit field changes and exclusions. | Logical/physical models, dictionary, [constraints](database-constraints.md) |
 | DB04 | Represent reminder configuration separately, with at most one effective configuration per supported owner; occurrences inherit or override series configuration. | Conceptual/logical/physical models, dictionary, constraints |
-| DB05 | Keep sessions, password recovery, idempotency, and delivery claims outside the core conceptual domain ERD. | [Conceptual model](conceptual-model.md); technical mechanisms remain later architecture work |
+| DB05 | Keep sessions, password recovery, idempotency, and delivery claims outside the core conceptual domain ERD. | [Conceptual model](conceptual-model.md); proposed authentication tables are separately documented in the [security technical data model](../security/security-data-model.md), not added to the domain ERD |
 | DB06 | Use UUID primary keys for domain records. Occurrence identity must be stable and canonical, not randomly generated per resolution. | Logical/physical models, dictionary, constraints |
 | DB07 | Keep standalone `tasks` separate from the recurring domain. The conceptual `RecurringSeries` remains the user-facing recurring definition; physically, `recurring_series` is its permanent lineage root and `recurrence_segments` hold immutable rule/default slices. | Conceptual and logical/physical models, dictionary, [recurrence architecture](recurrence-architecture.md) |
 | DB08 | Represent occurrence overrides with typed values and an explicit field mask so inheritance is distinguishable from explicit clearing. | Logical/physical models, dictionary, constraints |
 | DB09 | Represent weekly weekdays as a PostgreSQL `SMALLINT[]`, with distinct ISO weekday values 1–7. | Logical/physical models, dictionary, constraints |
 | DB10 | Use a dedicated `reminders` relation with exclusive owner references and at most one configuration per owner. The technical owner may be a task, live recurrence segment, or occurrence override; this refines inheritance across split segments, not the product's one-effective-reminder behavior. | Conceptual and logical/physical models, dictionary, constraints |
 | DB11 | Use hard deletion for domain records. Individual slot suppression uses sparse occurrence state; scoped permanent deletion uses source-coordinate exclusion ranges, subject to G2 verification. | Dictionary and constraints |
-| DB12 | Use optimistic version checking for concurrent mutation. RE08 adds lineage locking and atomic transactions. Exact API token/conflict contract remains Phase 05.5. | Logical/physical models, dictionary, constraints |
+| DB12 | Use optimistic version checking for concurrent mutation. RE08 adds lineage locking and atomic transactions. The provisional API token/conflict contract is documented in Phase 05.5; service-level concurrency verification remains Phase 05.7. | Logical/physical models, dictionary, constraints |
 
 ## Phase 05.4 implementation gate
 

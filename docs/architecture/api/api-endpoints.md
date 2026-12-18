@@ -1,8 +1,8 @@
 # Paced V1 — Endpoint inventory
 
-Phase 05.5 design candidate; all paths below are relative to `/api/v1`. The OpenAPI file is the machine-readable counterpart.
+Phase 05.6 design candidate; all paths below are relative to `/api/v1`. The OpenAPI file is the machine-readable counterpart.
 
-Headers: V = X-Expected-Version; I = Idempotency-Key; O = X-Occurrence-Ref. All encoded domain routes require authenticated owner; the actual security scheme is deferred to 05.6. Query timezone required when shown in the spec.
+Headers: V = X-Expected-Version; I = Idempotency-Key; O = X-Occurrence-Ref. Domain routes require authenticated owner and CSRF on unsafe methods; authentication/account routes are listed below. Query timezone required when shown in the spec.
 
 | Method | Path | Operation ID | Success | Request | Response | Headers | Purpose |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -37,15 +37,20 @@ Headers: V = X-Expected-Version; I = Idempotency-Key; O = X-Occurrence-Ref. All 
 | GET | /activities/ | getActivities | 200 | — | ActivitiesPage | — | Resolve bounded Tasks view |
 | GET | /overview/ | getOverview | 200 | — | Counters | — | Return exact workspace-wide counters |
 
-## Deferred, proposed route families (NOT machine contract yet)
+## Authentication and account endpoints
 
-| Phase | Candidate route | Purpose / open dependency |
-| --- | --- | --- |
-| 05.6 | POST /auth/register/ | Email/password/confirmation, neutral errors; exact session outcome. |
-| 05.6 | POST /auth/login/; POST /auth/logout/ | Session creation/revocation. |
-| 05.6 | POST /auth/recovery/request/; /verify/; /reset/ | Neutral code-based recovery; reset-only authorization, exact transport. |
-| 05.6 | GET /account/ | Current account identity. |
-| 05.6 | POST /account/change-password/; DELETE /account/ | Current password, confirmation, revocation and uncertain-outcome safeguards. |
-| 05.9 | Reminder eligibility/claim/delivery outcome routes (names TBD) | Open-session observation, fresh eligibility, 60s grace, cross-tab claim and delivery semantics. |
+| Method | Path | Operation ID | Success | Request | Response | Purpose |
+| --- | --- | --- | --- | --- | --- | --- |
+| GET | /auth/csrf/ | getCsrf | 200 | — | CsrfBootstrap | Bootstrap masked CSRF token |
+| POST | /auth/register/ | register | 201 | RegisterRequest | AuthSession | Register and authenticate new account |
+| POST | /auth/login/ | login | 200 | LoginRequest | AuthSession | Authenticate with email/password |
+| POST | /auth/logout/ | logout | 204 | — | — | Invalidate current session |
+| POST | /auth/recovery/request/ | requestRecovery | 202 | RecoveryRequest | RecoveryAccepted | Request or resend a recovery code |
+| POST | /auth/recovery/verify/ | verifyRecovery | 200 | RecoveryVerify | RecoveryGrant | Verify six-digit recovery challenge |
+| POST | /auth/recovery/reset/ | resetPassword | 204 | RecoveryReset | — | Set password using reset-only grant |
+| POST | /auth/recovery/cancel/ | cancelRecovery | 204 | RecoveryCancel | — | Cancel recovery challenge and associated grant |
+| GET | /account/ | getAccount | 200 | — | Account | Read current account identity |
+| POST | /account/change-password/ | changePassword | 204 | ChangePasswordRequest | — | Replace password and revoke all sessions |
+| POST | /account/delete/ | deleteAccount | 204 | DeleteAccountRequest | — | Irreversibly delete own account |
 
-No raw occurrence state, segment, source or exclusion-range CRUD. No standalone reminder configuration mutation endpoint: configuration saves atomically with task/series/occurrence editor. Browser permission and local theme settings are not server resources. No history, snooze, closed-app delivery or deferred calendar views.
+SessionCookie is required for current account read, logout/change-password/delete; all unsafe calls require CsrfCookie + CsrfHeader, including pre-authentication. Recovery reset additionally requires ResetGrant (no authenticated session required). Bootstrap GET is public. No reminder delivery claim endpoint in this contract yet (Phase 05.9); all reminder configuration remains in editor payloads. No raw technical entity CRUD, history/snooze, cloud theme or closed-app delivery.

@@ -10,7 +10,7 @@ Paced is a full-stack personal task planner with scheduling, categories, recurre
 - Phase 04.1–04.6 — Visually approved.
 - Phase 04.7 — Interactive Figma prototype intentionally skipped; interactions are tested in the working application.
 - Phase 04 — Product decisions reconciled and handoff merged; the original Paced vector-logo export remains a separate asset follow-up. Phase 06 edge-case and accessibility validation is documented as implementation acceptance criteria.
-- Phase 05 — API01–API08 domain contract documented as a provisional Phase 05.5 candidate. Authentication and reminder delivery remain separate stages; G1–G3 recurrence verification gates remain open.
+- Phase 05 — API01–API08 and AUTH01–AUTH08 are approved and documented as provisional Phase 05.5–05.6 contracts. Authentication is not implemented or production-security-verified; reminder delivery remains a later stage, and G1–G3 recurrence verification gates remain open.
 
 ## Documentation
 
@@ -40,7 +40,12 @@ Paced is a full-stack personal task planner with scheduling, categories, recurre
 - [API request/response fixtures](docs/architecture/api/api-example-fixtures.json)
 - [API documentation validator](docs/architecture/api/validate-examples.py)
 - [API decision register](docs/architecture/api/api-decision-register.md)
+- [Authentication and authorization architecture](docs/architecture/security/security-architecture.md)
+- [Authentication decision register](docs/architecture/security/security-decision-register.md)
+- [Authentication technical data model](docs/architecture/security/security-data-model.md)
+- [Security configuration baseline](docs/architecture/security/security-configuration.md)
+- [Security acceptance and regression scenarios](docs/architecture/security/security-test-scenarios.md)
 - [UX flows](docs/ux/puml/)
 - [Figma design](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/Paced)
 
-Next: Phase 05.6 security and authentication design. The Phase 05.5 API contract remains provisional; detailed protocol proposals require review, authentication and reminder delivery are separate stages, and G1–G3 remain recurrence review/verification gates. Do not generate production API code or implement the recurrence schema from these documents. Phase 06 acceptance criteria remain open until verified.
+Next: Phase 05.7 backend service and concurrency design. The 41-operation API and authentication contracts are design artifacts, not implementation specifications; session/revocation ordering, recovery delivery, proxy behavior, and security controls still require implementation and deployment verification. Authentication tables are a technical candidate outside the nine-table domain ERD. Do not generate production API code, models, or migrations from these documents. G1–G3 and Phase 06 acceptance criteria remain open; this documentation does not establish production security readiness.
