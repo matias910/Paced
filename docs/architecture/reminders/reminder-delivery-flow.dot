@@ -1,0 +1,22 @@
+digraph Reminder {
+ graph [rankdir=TB,bgcolor=white,pad=.25,nodesep=.35,ranksep=.4,fontname="DejaVu Sans",labelloc=t,label="Paced V1 — Reminder admission and delivery"];
+ node [shape=box,style="rounded,filled",fillcolor="#F2F8F5",color="#547B68",fontname="DejaVu Sans",margin=".12,.08"];
+ edge [fontname="DejaVu Sans",fontsize=10,color="#526071"];
+ start [label="Verified open document\nDiscover bounded future triggers"];
+ obs [label="Observe before trigger\nRenew contiguous evidence"];
+ timer [label="Local timer + live session check"];
+ valid [shape=diamond,label="Continuity and\nusable channel?",fillcolor="#FFF8E6"];
+ claim [label="Django revalidate under locks\nAccount-wide unique claim"];
+ granted [shape=diamond,label="Admission\ncommitted?",fillcolor="#FFF8E6"];
+ display [shape=diamond,label="Current document,\nchannel and deadline?",fillcolor="#FFF8E6"];
+ actual [label="One in-app OR desktop display attempt\nActual display not guaranteed"];
+ skip [label="Skip · no replay\nRefresh future eligibility",fillcolor="#FCEFEF",color="#A65D5D"];
+ start -> obs -> timer -> valid;
+ valid -> claim [label="yes"];
+ valid -> skip [label="no"];
+ claim -> granted;
+ granted -> display [label="yes, response received"];
+ granted -> skip [label="denied / unknown"];
+ display -> actual [label="yes"];
+ display -> skip [label="no"];
+}
