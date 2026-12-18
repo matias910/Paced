@@ -1,12 +1,14 @@
 # Paced V1 — API request and response examples
 
-All identifiers, tokens, versions and values below are illustrative, not real records. The public API prefix is /api/v1. All routes require authentication; actual mechanism is intentionally omitted until Phase 05.6. Schemas in openapi.yaml are authoritative for shapes; semantic validation is implemented later.
+All identifiers, codes, cookies, grants, passwords and tokens are **nonfunctional illustrative placeholders**, not real credentials. Examples are separate hypothetical calls, not a single runnable flow. API prefix /api/v1. Browser sends Cookie automatically; do not set Cookie in JavaScript. All unsafe requests require actual masked CSRF token from bootstrap/auth rotation. Password recovery grant is memory-only and reset-only. See security architecture.
 
 ## 1. Save independent timed task
 
 ```http
 POST /api/v1/tasks/?timezone=America%2FBogota
 Idempotency-Key: demo-create-1
+X-CSRFToken: example-only-masked-csrf
+Cookie: __Host-paced_session=example-only-session-cookie; __Host-paced_csrf=example-only-csrf-cookie
 Content-Type: application/json
 
 {
@@ -30,7 +32,7 @@ Content-Type: application/json
 }
 ```
 
-Response: HTTP 201.
+Response: HTTP 201. Cache-Control: no-store.
 
 ```json
 {
@@ -65,6 +67,8 @@ Response: HTTP 201.
 ```http
 POST /api/v1/series/?timezone=America%2FBogota
 Idempotency-Key: demo-series-1
+X-CSRFToken: example-only-masked-csrf
+Cookie: __Host-paced_session=example-only-session-cookie; __Host-paced_csrf=example-only-csrf-cookie
 Content-Type: application/json
 
 {
@@ -100,7 +104,7 @@ Content-Type: application/json
 }
 ```
 
-Response: HTTP 201.
+Response: HTTP 201. Cache-Control: no-store.
 
 ```json
 {
@@ -158,6 +162,8 @@ Illustrative returned identity/locator; real server computes both, not copied fr
 
 ```http
 POST /api/v1/series/preview/
+X-CSRFToken: example-only-masked-csrf
+Cookie: __Host-paced_session=example-only-session-cookie; __Host-paced_csrf=example-only-csrf-cookie
 Content-Type: application/json
 
 {
@@ -181,7 +187,7 @@ Content-Type: application/json
 }
 ```
 
-Response: HTTP 200.
+Response: HTTP 200. Cache-Control: no-store.
 
 ```json
 {
@@ -248,9 +254,10 @@ Actual preview returns first up to five slots, with no saved entity.
 ```http
 GET /api/v1/occurrences/823bfa91-4128-5ae2-9d13-04c86a728f15/duplicate-draft/?timezone=America%2FBogota
 X-Occurrence-Ref: opaque-example-locator
+Cookie: __Host-paced_session=example-only-session-cookie
 ```
 
-Response: HTTP 200.
+Response: HTTP 200. Cache-Control: no-store.
 
 ```json
 {
@@ -284,6 +291,8 @@ No database write. Edit draft then POST /tasks/ with new idempotency key.
 POST /api/v1/occurrences/823bfa91-4128-5ae2-9d13-04c86a728f15/edit-options/?timezone=America%2FBogota
 X-Expected-Version: 7
 X-Occurrence-Ref: opaque-example-locator
+X-CSRFToken: example-only-masked-csrf
+Cookie: __Host-paced_session=example-only-session-cookie; __Host-paced_csrf=example-only-csrf-cookie
 Content-Type: application/json
 
 {
@@ -299,7 +308,7 @@ Content-Type: application/json
 }
 ```
 
-Response: HTTP 200.
+Response: HTTP 200. Cache-Control: no-store.
 
 ```json
 {
@@ -319,6 +328,8 @@ Response: HTTP 200.
 POST /api/v1/occurrences/823bfa91-4128-5ae2-9d13-04c86a728f15/plan/?timezone=America%2FBogota
 X-Expected-Version: 7
 X-Occurrence-Ref: opaque-example-locator
+X-CSRFToken: example-only-masked-csrf
+Cookie: __Host-paced_session=example-only-session-cookie; __Host-paced_csrf=example-only-csrf-cookie
 Content-Type: application/json
 
 {
@@ -336,7 +347,7 @@ Content-Type: application/json
 }
 ```
 
-Response: HTTP 200.
+Response: HTTP 200. Cache-Control: no-store.
 
 ```json
 {
@@ -372,6 +383,8 @@ POST /api/v1/occurrences/823bfa91-4128-5ae2-9d13-04c86a728f15/edit/?timezone=Ame
 X-Expected-Version: 7
 X-Occurrence-Ref: opaque-example-locator
 Idempotency-Key: demo-edit-1
+X-CSRFToken: example-only-masked-csrf
+Cookie: __Host-paced_session=example-only-session-cookie; __Host-paced_csrf=example-only-csrf-cookie
 Content-Type: application/json
 
 {
@@ -380,7 +393,7 @@ Content-Type: application/json
 }
 ```
 
-Response: HTTP 200.
+Response: HTTP 200. Cache-Control: no-store.
 
 ```json
 {
@@ -442,9 +455,10 @@ Response: HTTP 200.
 
 ```http
 GET /api/v1/timeline/?timezone=America%2FBogota&start_date=2026-12-18&end_date=2026-12-19
+Cookie: __Host-paced_session=example-only-session-cookie
 ```
 
-Response: HTTP 200.
+Response: HTTP 200. Cache-Control: no-store.
 
 ```json
 {
@@ -531,9 +545,10 @@ Response: HTTP 200.
 
 ```http
 GET /api/v1/activities/?timezone=America%2FBogota&status=pending&sort=title&direction=asc
+Cookie: __Host-paced_session=example-only-session-cookie
 ```
 
-Response: HTTP 200.
+Response: HTTP 200. Cache-Control: no-store.
 
 ```json
 {
@@ -630,9 +645,10 @@ First page includes all eligible nonpaginated results. Positions are snapshot-wi
 
 ```http
 GET /api/v1/overview/?timezone=America%2FBogota
+Cookie: __Host-paced_session=example-only-session-cookie
 ```
 
-Response: HTTP 200.
+Response: HTTP 200. Cache-Control: no-store.
 
 ```json
 {
@@ -649,6 +665,8 @@ Response: HTTP 200.
 ```http
 PATCH /api/v1/tasks/51cd1b2b-a2f9-428d-aaba-831dac541960/?timezone=America%2FBogota
 X-Expected-Version: 1
+X-CSRFToken: example-only-masked-csrf
+Cookie: __Host-paced_session=example-only-session-cookie; __Host-paced_csrf=example-only-csrf-cookie
 Content-Type: application/json
 
 {
@@ -656,7 +674,7 @@ Content-Type: application/json
 }
 ```
 
-Response: HTTP 409.
+Response: HTTP 409. Cache-Control: no-store.
 
 ```json
 {
@@ -670,6 +688,8 @@ Response: HTTP 409.
 ```http
 POST /api/v1/tasks/?timezone=America%2FBogota
 Idempotency-Key: demo-invalid-1
+X-CSRFToken: example-only-masked-csrf
+Cookie: __Host-paced_session=example-only-session-cookie; __Host-paced_csrf=example-only-csrf-cookie
 Content-Type: application/json
 
 {
@@ -693,7 +713,7 @@ Content-Type: application/json
 }
 ```
 
-Response: HTTP 400.
+Response: HTTP 400. Cache-Control: no-store.
 
 ```json
 {
@@ -715,9 +735,11 @@ Cross-field temporal relation is runtime semantic validation, not JSON Schema sh
 DELETE /api/v1/tasks/51cd1b2b-a2f9-428d-aaba-831dac541960/
 X-Expected-Version: 1
 Idempotency-Key: demo-delete-1
+X-CSRFToken: example-only-masked-csrf
+Cookie: __Host-paced_session=example-only-session-cookie; __Host-paced_csrf=example-only-csrf-cookie
 ```
 
-Response: HTTP 204.
+Response: HTTP 204. Cache-Control: no-store.
 
 Only after UI confirmation; no response body.
 
@@ -725,9 +747,10 @@ Only after UI confirmation; no response body.
 
 ```http
 GET /api/v1/activities/?timezone=America%2FBogota&cursor=expired-example-cursor
+Cookie: __Host-paced_session=example-only-session-cookie
 ```
 
-Response: HTTP 409.
+Response: HTTP 409. Cache-Control: no-store.
 
 ```json
 {
@@ -735,3 +758,314 @@ Response: HTTP 409.
   "message": "Refresh the task list to continue."
 }
 ```
+
+## 15. Bootstrap CSRF
+
+```http
+GET /api/v1/auth/csrf/
+```
+
+Response: HTTP 200. Cache-Control: no-store.
+
+```json
+{
+  "csrf_token": "example-only-masked-csrf"
+}
+```
+
+Server sets Secure host-only CSRF cookie; real masked token is returned by Django, not this placeholder.
+
+## 16. Register and authenticate
+
+```http
+POST /api/v1/auth/register/
+X-CSRFToken: example-only-masked-csrf
+Cookie: __Host-paced_csrf=example-only-csrf-cookie
+Content-Type: application/json
+
+{
+  "email": "planner@example.invalid",
+  "password": "illustrative-only password 1",
+  "password_confirmation": "illustrative-only password 1"
+}
+```
+
+Response: HTTP 201. Cache-Control: no-store.
+
+```json
+{
+  "account": {
+    "id": "ec832e03-423c-4881-8f5a-0873c7cce838",
+    "email": "planner@example.invalid"
+  },
+  "csrf_token": "example-only-rotated-mask"
+}
+```
+
+Server rotates session/CSRF and sets protected cookies; existing email rejection generic.
+
+## 17. Login
+
+```http
+POST /api/v1/auth/login/
+X-CSRFToken: example-only-masked-csrf
+Cookie: __Host-paced_csrf=example-only-csrf-cookie
+Content-Type: application/json
+
+{
+  "email": "planner@example.invalid",
+  "password": "illustrative-only password 1"
+}
+```
+
+Response: HTTP 200. Cache-Control: no-store.
+
+```json
+{
+  "account": {
+    "id": "ec832e03-423c-4881-8f5a-0873c7cce838",
+    "email": "planner@example.invalid"
+  },
+  "csrf_token": "example-only-rotated-mask"
+}
+```
+
+Example values only; use new mask/cookies for subsequent mutations.
+
+## 18. Read account
+
+```http
+GET /api/v1/account/
+Cookie: __Host-paced_session=example-only-session-cookie
+```
+
+Response: HTTP 200. Cache-Control: no-store.
+
+```json
+{
+  "id": "ec832e03-423c-4881-8f5a-0873c7cce838",
+  "email": "planner@example.invalid"
+}
+```
+
+## 19. Logout
+
+```http
+POST /api/v1/auth/logout/
+X-CSRFToken: example-only-masked-csrf
+Cookie: __Host-paced_session=example-only-session-cookie; __Host-paced_csrf=example-only-csrf-cookie
+```
+
+Response: HTTP 204. Cache-Control: no-store.
+
+Server deletes current session and expires cookie; no body.
+
+## 20. Request recovery
+
+```http
+POST /api/v1/auth/recovery/request/
+X-CSRFToken: example-only-masked-csrf
+Cookie: __Host-paced_csrf=example-only-csrf-cookie
+Content-Type: application/json
+
+{
+  "email": "planner@example.invalid"
+}
+```
+
+Response: HTTP 202. Cache-Control: no-store.
+
+```json
+{
+  "challenge_id": "03abc024-fe6e-4bbf-987d-a4983f8e6aa1",
+  "expires_in_seconds": 600,
+  "resend_after_seconds": 60,
+  "message": "If the account is eligible, a recovery code will be sent."
+}
+```
+
+Neutral for real and nonexistent; 202 does not prove email delivery.
+
+## 21. Verify code
+
+```http
+POST /api/v1/auth/recovery/verify/
+X-CSRFToken: example-only-masked-csrf
+Cookie: __Host-paced_csrf=example-only-csrf-cookie
+Content-Type: application/json
+
+{
+  "challenge_id": "03abc024-fe6e-4bbf-987d-a4983f8e6aa1",
+  "code": "012345"
+}
+```
+
+Response: HTTP 200. Cache-Control: no-store.
+
+```json
+{
+  "reset_grant": "example-only-reset-grant",
+  "expires_in_seconds": 600
+}
+```
+
+Illustrative code; raw grant stored only in temporary client memory.
+
+## 22. Reset password
+
+```http
+POST /api/v1/auth/recovery/reset/
+X-CSRFToken: example-only-masked-csrf
+X-Reset-Grant: example-only-reset-grant
+Cookie: __Host-paced_csrf=example-only-csrf-cookie
+Content-Type: application/json
+
+{
+  "new_password": "illustrative-only password 2",
+  "password_confirmation": "illustrative-only password 2"
+}
+```
+
+Response: HTTP 204. Cache-Control: no-store.
+
+No auto-login; invalidates all sessions and recovery authorization.
+
+## 23. Cancel recovery
+
+```http
+POST /api/v1/auth/recovery/cancel/
+X-CSRFToken: example-only-masked-csrf
+Cookie: __Host-paced_csrf=example-only-csrf-cookie
+Content-Type: application/json
+
+{
+  "challenge_id": "03abc024-fe6e-4bbf-987d-a4983f8e6aa1"
+}
+```
+
+Response: HTTP 204. Cache-Control: no-store.
+
+Separate hypothetical flow; cancel revokes any associated grant, returns neutral 204.
+
+## 24. Change password
+
+```http
+POST /api/v1/account/change-password/
+X-CSRFToken: example-only-masked-csrf
+Cookie: __Host-paced_session=example-only-session-cookie; __Host-paced_csrf=example-only-csrf-cookie
+Content-Type: application/json
+
+{
+  "current_password": "illustrative-only password 1",
+  "new_password": "illustrative-only password 2",
+  "password_confirmation": "illustrative-only password 2"
+}
+```
+
+Response: HTTP 204. Cache-Control: no-store.
+
+Separate hypothetical signed-in user; revokes all sessions and returns to Auth.
+
+## 25. Delete account
+
+```http
+POST /api/v1/account/delete/
+X-CSRFToken: example-only-masked-csrf
+Cookie: __Host-paced_session=example-only-session-cookie; __Host-paced_csrf=example-only-csrf-cookie
+Content-Type: application/json
+
+{
+  "current_password": "illustrative-only password 1",
+  "confirm_irreversible": true
+}
+```
+
+Response: HTTP 204. Cache-Control: no-store.
+
+Separate hypothetical action; no auto-replay after uncertain response.
+
+## 26. Expired session
+
+```http
+GET /api/v1/account/
+```
+
+Response: HTTP 403. Cache-Control: no-store.
+
+```json
+{
+  "code": "AUTHENTICATION_REQUIRED",
+  "message": "Please sign in to continue."
+}
+```
+
+## 27. CSRF failure
+
+```http
+POST /api/v1/auth/login/
+Cookie: __Host-paced_csrf=example-only-csrf-cookie
+Content-Type: application/json
+
+{
+  "email": "planner@example.invalid",
+  "password": "illustrative-only password 1"
+}
+```
+
+Response: HTTP 403. Cache-Control: no-store.
+
+```json
+{
+  "code": "CSRF_FAILED",
+  "message": "Refresh authentication and try again."
+}
+```
+
+Missing header intentionally models rejection.
+
+## 28. Invalid credentials
+
+```http
+POST /api/v1/auth/login/
+X-CSRFToken: example-only-masked-csrf
+Cookie: __Host-paced_csrf=example-only-csrf-cookie
+Content-Type: application/json
+
+{
+  "email": "planner@example.invalid",
+  "password": "illustrative-only password 1"
+}
+```
+
+Response: HTTP 403. Cache-Control: no-store.
+
+```json
+{
+  "code": "INVALID_CREDENTIALS",
+  "message": "Unable to sign in with those credentials."
+}
+```
+
+## 29. Recovery throttled
+
+```http
+POST /api/v1/auth/recovery/request/
+X-CSRFToken: example-only-masked-csrf
+Cookie: __Host-paced_csrf=example-only-csrf-cookie
+Content-Type: application/json
+
+{
+  "email": "planner@example.invalid"
+}
+```
+
+Response: HTTP 429. Cache-Control: no-store.
+
+```json
+{
+  "code": "RATE_LIMIT_EXCEEDED",
+  "message": "Please wait before trying again."
+}
+```
+
+Retry-After when known, no account existence information.

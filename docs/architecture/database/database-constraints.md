@@ -230,6 +230,6 @@ Search matches title and description of effective bounded representative collect
 
 05.4: RE01–RE08 are approved and the nine-table recurrence candidate is documented. G1–G3 remain: ambiguous identity/default mapping policy; exact ancestry clipping and range-exclusion composition; and symbolic proof of one-to-one identity/order mapping plus queryability/depth verification. Do not declare the physical database schema implementation-ready or close issue #4 until these gates are reviewed and verified.
 
-05.5–05.9: API contract, authentication/recovery/session tables and account deletion safeguards, idempotency, optimistic-conflict protocol, storage/TTL of reminder claims and coordination.
+05.5–05.9: API and authentication contracts are documented as candidates; verify technical session/recovery tables and account-deletion safeguards during implementation, idempotency and optimistic-conflict behavior in service design, and reminder claim storage/TTL and coordination in Phase 05.9.
 
 05.10–05.11: select supported PostgreSQL major version with hosting, verify array and constraint implementation; confirm performance, backup policy and test plan. No paid service provisioning or application scaffolding.

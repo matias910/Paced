@@ -8,7 +8,8 @@
       "timezone": "America/Bogota"
     },
     "headers": {
-      "Idempotency-Key": "demo-create-1"
+      "Idempotency-Key": "demo-create-1",
+      "X-CSRFToken": "example-only-masked-csrf"
     },
     "request": {
       "title": "Study programming",
@@ -55,7 +56,11 @@
         "due_at": "2026-12-18T14:00:00Z"
       }
     },
-    "note": ""
+    "note": "",
+    "cookies": {
+      "__Host-paced_session": "example-only-session-cookie",
+      "__Host-paced_csrf": "example-only-csrf-cookie"
+    }
   },
   {
     "title": "Create series",
@@ -66,7 +71,8 @@
       "timezone": "America/Bogota"
     },
     "headers": {
-      "Idempotency-Key": "demo-series-1"
+      "Idempotency-Key": "demo-series-1",
+      "X-CSRFToken": "example-only-masked-csrf"
     },
     "request": {
       "title": "Study programming",
@@ -147,7 +153,11 @@
         "is_first_original_slot": true
       }
     },
-    "note": "Illustrative returned identity/locator; real server computes both, not copied from this example."
+    "note": "Illustrative returned identity/locator; real server computes both, not copied from this example.",
+    "cookies": {
+      "__Host-paced_session": "example-only-session-cookie",
+      "__Host-paced_csrf": "example-only-csrf-cookie"
+    }
   },
   {
     "title": "Preview unsaved recurrence",
@@ -155,7 +165,9 @@
     "method": "POST",
     "path": "/series/preview/",
     "query": {},
-    "headers": {},
+    "headers": {
+      "X-CSRFToken": "example-only-masked-csrf"
+    },
     "request": {
       "pattern": {
         "kind": "timed",
@@ -231,7 +243,11 @@
         }
       ]
     },
-    "note": "Actual preview returns first up to five slots, with no saved entity."
+    "note": "Actual preview returns first up to five slots, with no saved entity.",
+    "cookies": {
+      "__Host-paced_session": "example-only-session-cookie",
+      "__Host-paced_csrf": "example-only-csrf-cookie"
+    }
   },
   {
     "title": "Read independent duplicate draft",
@@ -267,7 +283,10 @@
         }
       }
     },
-    "note": "No database write. Edit draft then POST /tasks/ with new idempotency key."
+    "note": "No database write. Edit draft then POST /tasks/ with new idempotency key.",
+    "cookies": {
+      "__Host-paced_session": "example-only-session-cookie"
+    }
   },
   {
     "title": "Determine scope eligibility",
@@ -279,7 +298,8 @@
     },
     "headers": {
       "X-Expected-Version": "7",
-      "X-Occurrence-Ref": "opaque-example-locator"
+      "X-Occurrence-Ref": "opaque-example-locator",
+      "X-CSRFToken": "example-only-masked-csrf"
     },
     "request": {
       "changes": {
@@ -302,7 +322,11 @@
         "this": "Recurrence rule changes require a series scope."
       }
     },
-    "note": ""
+    "note": "",
+    "cookies": {
+      "__Host-paced_session": "example-only-session-cookie",
+      "__Host-paced_csrf": "example-only-csrf-cookie"
+    }
   },
   {
     "title": "Preview structural edit",
@@ -314,7 +338,8 @@
     },
     "headers": {
       "X-Expected-Version": "7",
-      "X-Occurrence-Ref": "opaque-example-locator"
+      "X-Occurrence-Ref": "opaque-example-locator",
+      "X-CSRFToken": "example-only-masked-csrf"
     },
     "request": {
       "operation": "edit",
@@ -352,7 +377,11 @@
         "count": 0
       }
     },
-    "note": "Illustrative unbounded series impact; never expand infinity. Plan does not write."
+    "note": "Illustrative unbounded series impact; never expand infinity. Plan does not write.",
+    "cookies": {
+      "__Host-paced_session": "example-only-session-cookie",
+      "__Host-paced_csrf": "example-only-csrf-cookie"
+    }
   },
   {
     "title": "Commit confirmed edit",
@@ -365,7 +394,8 @@
     "headers": {
       "X-Expected-Version": "7",
       "X-Occurrence-Ref": "opaque-example-locator",
-      "Idempotency-Key": "demo-edit-1"
+      "Idempotency-Key": "demo-edit-1",
+      "X-CSRFToken": "example-only-masked-csrf"
     },
     "request": {
       "confirmation_token": "opaque-example-plan",
@@ -425,7 +455,11 @@
       },
       "refresh_required": true
     },
-    "note": ""
+    "note": "",
+    "cookies": {
+      "__Host-paced_session": "example-only-session-cookie",
+      "__Host-paced_csrf": "example-only-csrf-cookie"
+    }
   },
   {
     "title": "Read one calendar day",
@@ -518,7 +552,10 @@
         }
       ]
     },
-    "note": ""
+    "note": "",
+    "cookies": {
+      "__Host-paced_session": "example-only-session-cookie"
+    }
   },
   {
     "title": "Read first Tasks page",
@@ -620,7 +657,10 @@
       ],
       "next_cursor": null
     },
-    "note": "First page includes all eligible nonpaginated results. Positions are snapshot-wide."
+    "note": "First page includes all eligible nonpaginated results. Positions are snapshot-wide.",
+    "cookies": {
+      "__Host-paced_session": "example-only-session-cookie"
+    }
   },
   {
     "title": "Read workspace counters",
@@ -640,7 +680,10 @@
       "overdue": 0,
       "completed": 0
     },
-    "note": ""
+    "note": "",
+    "cookies": {
+      "__Host-paced_session": "example-only-session-cookie"
+    }
   },
   {
     "title": "Version conflict",
@@ -651,7 +694,8 @@
       "timezone": "America/Bogota"
     },
     "headers": {
-      "X-Expected-Version": "1"
+      "X-Expected-Version": "1",
+      "X-CSRFToken": "example-only-masked-csrf"
     },
     "request": {
       "title": "Changed elsewhere"
@@ -661,7 +705,11 @@
       "code": "VERSION_CONFLICT",
       "message": "This task has changed. Refresh and review your edit."
     },
-    "note": ""
+    "note": "",
+    "cookies": {
+      "__Host-paced_session": "example-only-session-cookie",
+      "__Host-paced_csrf": "example-only-csrf-cookie"
+    }
   },
   {
     "title": "Invalid timed schedule",
@@ -672,7 +720,8 @@
       "timezone": "America/Bogota"
     },
     "headers": {
-      "Idempotency-Key": "demo-invalid-1"
+      "Idempotency-Key": "demo-invalid-1",
+      "X-CSRFToken": "example-only-masked-csrf"
     },
     "request": {
       "title": "Study programming",
@@ -703,7 +752,11 @@
         ]
       }
     },
-    "note": "Cross-field temporal relation is runtime semantic validation, not JSON Schema shape."
+    "note": "Cross-field temporal relation is runtime semantic validation, not JSON Schema shape.",
+    "cookies": {
+      "__Host-paced_session": "example-only-session-cookie",
+      "__Host-paced_csrf": "example-only-csrf-cookie"
+    }
   },
   {
     "title": "Delete task",
@@ -713,12 +766,17 @@
     "query": {},
     "headers": {
       "X-Expected-Version": "1",
-      "Idempotency-Key": "demo-delete-1"
+      "Idempotency-Key": "demo-delete-1",
+      "X-CSRFToken": "example-only-masked-csrf"
     },
     "request": null,
     "status": 204,
     "response": null,
-    "note": "Only after UI confirmation; no response body."
+    "note": "Only after UI confirmation; no response body.",
+    "cookies": {
+      "__Host-paced_session": "example-only-session-cookie",
+      "__Host-paced_csrf": "example-only-csrf-cookie"
+    }
   },
   {
     "title": "Stale cursor",
@@ -736,6 +794,325 @@
       "code": "CURSOR_STALE",
       "message": "Refresh the task list to continue."
     },
+    "note": "",
+    "cookies": {
+      "__Host-paced_session": "example-only-session-cookie"
+    }
+  },
+  {
+    "title": "Bootstrap CSRF",
+    "operation_id": "getCsrf",
+    "method": "GET",
+    "path": "/auth/csrf/",
+    "query": {},
+    "headers": {},
+    "cookies": {},
+    "request": null,
+    "status": 200,
+    "response": {
+      "csrf_token": "example-only-masked-csrf"
+    },
+    "note": "Server sets Secure host-only CSRF cookie; real masked token is returned by Django, not this placeholder."
+  },
+  {
+    "title": "Register and authenticate",
+    "operation_id": "register",
+    "method": "POST",
+    "path": "/auth/register/",
+    "query": {},
+    "headers": {
+      "X-CSRFToken": "example-only-masked-csrf"
+    },
+    "cookies": {
+      "__Host-paced_csrf": "example-only-csrf-cookie"
+    },
+    "request": {
+      "email": "planner@example.invalid",
+      "password": "illustrative-only password 1",
+      "password_confirmation": "illustrative-only password 1"
+    },
+    "status": 201,
+    "response": {
+      "account": {
+        "id": "ec832e03-423c-4881-8f5a-0873c7cce838",
+        "email": "planner@example.invalid"
+      },
+      "csrf_token": "example-only-rotated-mask"
+    },
+    "note": "Server rotates session/CSRF and sets protected cookies; existing email rejection generic."
+  },
+  {
+    "title": "Login",
+    "operation_id": "login",
+    "method": "POST",
+    "path": "/auth/login/",
+    "query": {},
+    "headers": {
+      "X-CSRFToken": "example-only-masked-csrf"
+    },
+    "cookies": {
+      "__Host-paced_csrf": "example-only-csrf-cookie"
+    },
+    "request": {
+      "email": "planner@example.invalid",
+      "password": "illustrative-only password 1"
+    },
+    "status": 200,
+    "response": {
+      "account": {
+        "id": "ec832e03-423c-4881-8f5a-0873c7cce838",
+        "email": "planner@example.invalid"
+      },
+      "csrf_token": "example-only-rotated-mask"
+    },
+    "note": "Example values only; use new mask/cookies for subsequent mutations."
+  },
+  {
+    "title": "Read account",
+    "operation_id": "getAccount",
+    "method": "GET",
+    "path": "/account/",
+    "query": {},
+    "headers": {},
+    "cookies": {
+      "__Host-paced_session": "example-only-session-cookie"
+    },
+    "request": null,
+    "status": 200,
+    "response": {
+      "id": "ec832e03-423c-4881-8f5a-0873c7cce838",
+      "email": "planner@example.invalid"
+    },
     "note": ""
+  },
+  {
+    "title": "Logout",
+    "operation_id": "logout",
+    "method": "POST",
+    "path": "/auth/logout/",
+    "query": {},
+    "headers": {
+      "X-CSRFToken": "example-only-masked-csrf"
+    },
+    "cookies": {
+      "__Host-paced_session": "example-only-session-cookie",
+      "__Host-paced_csrf": "example-only-csrf-cookie"
+    },
+    "request": null,
+    "status": 204,
+    "response": null,
+    "note": "Server deletes current session and expires cookie; no body."
+  },
+  {
+    "title": "Request recovery",
+    "operation_id": "requestRecovery",
+    "method": "POST",
+    "path": "/auth/recovery/request/",
+    "query": {},
+    "headers": {
+      "X-CSRFToken": "example-only-masked-csrf"
+    },
+    "cookies": {
+      "__Host-paced_csrf": "example-only-csrf-cookie"
+    },
+    "request": {
+      "email": "planner@example.invalid"
+    },
+    "status": 202,
+    "response": {
+      "challenge_id": "03abc024-fe6e-4bbf-987d-a4983f8e6aa1",
+      "expires_in_seconds": 600,
+      "resend_after_seconds": 60,
+      "message": "If the account is eligible, a recovery code will be sent."
+    },
+    "note": "Neutral for real and nonexistent; 202 does not prove email delivery."
+  },
+  {
+    "title": "Verify code",
+    "operation_id": "verifyRecovery",
+    "method": "POST",
+    "path": "/auth/recovery/verify/",
+    "query": {},
+    "headers": {
+      "X-CSRFToken": "example-only-masked-csrf"
+    },
+    "cookies": {
+      "__Host-paced_csrf": "example-only-csrf-cookie"
+    },
+    "request": {
+      "challenge_id": "03abc024-fe6e-4bbf-987d-a4983f8e6aa1",
+      "code": "012345"
+    },
+    "status": 200,
+    "response": {
+      "reset_grant": "example-only-reset-grant",
+      "expires_in_seconds": 600
+    },
+    "note": "Illustrative code; raw grant stored only in temporary client memory."
+  },
+  {
+    "title": "Reset password",
+    "operation_id": "resetPassword",
+    "method": "POST",
+    "path": "/auth/recovery/reset/",
+    "query": {},
+    "headers": {
+      "X-CSRFToken": "example-only-masked-csrf",
+      "X-Reset-Grant": "example-only-reset-grant"
+    },
+    "cookies": {
+      "__Host-paced_csrf": "example-only-csrf-cookie"
+    },
+    "request": {
+      "new_password": "illustrative-only password 2",
+      "password_confirmation": "illustrative-only password 2"
+    },
+    "status": 204,
+    "response": null,
+    "note": "No auto-login; invalidates all sessions and recovery authorization."
+  },
+  {
+    "title": "Cancel recovery",
+    "operation_id": "cancelRecovery",
+    "method": "POST",
+    "path": "/auth/recovery/cancel/",
+    "query": {},
+    "headers": {
+      "X-CSRFToken": "example-only-masked-csrf"
+    },
+    "cookies": {
+      "__Host-paced_csrf": "example-only-csrf-cookie"
+    },
+    "request": {
+      "challenge_id": "03abc024-fe6e-4bbf-987d-a4983f8e6aa1"
+    },
+    "status": 204,
+    "response": null,
+    "note": "Separate hypothetical flow; cancel revokes any associated grant, returns neutral 204."
+  },
+  {
+    "title": "Change password",
+    "operation_id": "changePassword",
+    "method": "POST",
+    "path": "/account/change-password/",
+    "query": {},
+    "headers": {
+      "X-CSRFToken": "example-only-masked-csrf"
+    },
+    "cookies": {
+      "__Host-paced_session": "example-only-session-cookie",
+      "__Host-paced_csrf": "example-only-csrf-cookie"
+    },
+    "request": {
+      "current_password": "illustrative-only password 1",
+      "new_password": "illustrative-only password 2",
+      "password_confirmation": "illustrative-only password 2"
+    },
+    "status": 204,
+    "response": null,
+    "note": "Separate hypothetical signed-in user; revokes all sessions and returns to Auth."
+  },
+  {
+    "title": "Delete account",
+    "operation_id": "deleteAccount",
+    "method": "POST",
+    "path": "/account/delete/",
+    "query": {},
+    "headers": {
+      "X-CSRFToken": "example-only-masked-csrf"
+    },
+    "cookies": {
+      "__Host-paced_session": "example-only-session-cookie",
+      "__Host-paced_csrf": "example-only-csrf-cookie"
+    },
+    "request": {
+      "current_password": "illustrative-only password 1",
+      "confirm_irreversible": true
+    },
+    "status": 204,
+    "response": null,
+    "note": "Separate hypothetical action; no auto-replay after uncertain response."
+  },
+  {
+    "title": "Expired session",
+    "operation_id": "getAccount",
+    "method": "GET",
+    "path": "/account/",
+    "query": {},
+    "headers": {},
+    "cookies": {},
+    "request": null,
+    "status": 403,
+    "response": {
+      "code": "AUTHENTICATION_REQUIRED",
+      "message": "Please sign in to continue."
+    },
+    "note": ""
+  },
+  {
+    "title": "CSRF failure",
+    "operation_id": "login",
+    "method": "POST",
+    "path": "/auth/login/",
+    "query": {},
+    "headers": {},
+    "cookies": {
+      "__Host-paced_csrf": "example-only-csrf-cookie"
+    },
+    "request": {
+      "email": "planner@example.invalid",
+      "password": "illustrative-only password 1"
+    },
+    "status": 403,
+    "response": {
+      "code": "CSRF_FAILED",
+      "message": "Refresh authentication and try again."
+    },
+    "note": "Missing header intentionally models rejection."
+  },
+  {
+    "title": "Invalid credentials",
+    "operation_id": "login",
+    "method": "POST",
+    "path": "/auth/login/",
+    "query": {},
+    "headers": {
+      "X-CSRFToken": "example-only-masked-csrf"
+    },
+    "cookies": {
+      "__Host-paced_csrf": "example-only-csrf-cookie"
+    },
+    "request": {
+      "email": "planner@example.invalid",
+      "password": "illustrative-only password 1"
+    },
+    "status": 403,
+    "response": {
+      "code": "INVALID_CREDENTIALS",
+      "message": "Unable to sign in with those credentials."
+    },
+    "note": ""
+  },
+  {
+    "title": "Recovery throttled",
+    "operation_id": "requestRecovery",
+    "method": "POST",
+    "path": "/auth/recovery/request/",
+    "query": {},
+    "headers": {
+      "X-CSRFToken": "example-only-masked-csrf"
+    },
+    "cookies": {
+      "__Host-paced_csrf": "example-only-csrf-cookie"
+    },
+    "request": {
+      "email": "planner@example.invalid"
+    },
+    "status": 429,
+    "response": {
+      "code": "RATE_LIMIT_EXCEEDED",
+      "message": "Please wait before trying again."
+    },
+    "note": "Retry-After when known, no account existence information."
   }
 ]
