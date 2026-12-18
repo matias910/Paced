@@ -1,0 +1,34 @@
+digraph PacedFrontend {
+ graph [rankdir=TB, bgcolor="white", pad=0.3, nodesep=0.35, ranksep=0.5, fontname="DejaVu Sans", labelloc=t, label="Paced V1 — Frontend architecture (Phase 05.8)"];
+ node [shape=box, style="rounded,filled", fontname="DejaVu Sans", fillcolor="#F2F8F5", color="#547B68", margin="0.13,0.08"];
+ edge [color="#526071", fontname="DejaVu Sans", fontsize=10];
+ subgraph cluster_react {
+  label="React + Vite · JavaScript"; color="#B5C9BD"; style="rounded";
+  bootstrap [label="Pre-paint theme / auth bootstrap\nReact Router + layouts"];
+  public [label="Public landing\nIllustrative demo only"];
+  auth [label="Public Auth flows\nLogin · register · recovery"];
+  workspace [label="Protected workspace\nTimeline · Tasks · Settings · Account"];
+  shared [label="Shared UI primitives\nCSS Modules + semantic tokens"];
+  forms [label="Feature components and forms\nReact Hook Form · Luxon utilities"];
+  context [label="Local UI + Context\nTheme · auth generation · navigation"];
+  queries [label="Query and mutation hooks\nTanStack Query (owner-scoped memory)"];
+  services [label="Domain API services\n41-operation candidate"];
+  transport [label="Central Fetch client\nCSRF · request context · abort · errors"];
+  bootstrap -> public;
+  bootstrap -> workspace;
+  bootstrap -> auth;
+  auth -> forms;
+  public -> shared;
+  workspace -> forms;
+  workspace -> context [style=dashed];
+  forms -> shared;
+  forms -> context [style=dashed];
+  forms -> queries;
+  queries -> services;
+  services -> transport;
+ }
+ proxy [label="Same-origin /api/v1 proxy", fillcolor="#EFF4FA", color="#526071"];
+ django [label="Django / DRF\nAuthoritative domain services", fillcolor="#EFF4FA", color="#526071"];
+ db [shape=cylinder, label="PostgreSQL", fillcolor="#EFF4FA", color="#526071"];
+ transport -> proxy -> django -> db;
+}
