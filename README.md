@@ -10,7 +10,7 @@ Paced is a full-stack personal task planner with scheduling, categories, recurre
 - Phase 04.1–04.6 — Visually approved.
 - Phase 04.7 — Interactive Figma prototype intentionally skipped; interactions are tested in the working application.
 - Phase 04 — Product decisions reconciled and handoff merged; the original Paced vector-logo export remains a separate asset follow-up. Phase 06 edge-case and accessibility validation is documented as implementation acceptance criteria.
-- Phase 05 — API01–API08, AUTH01–AUTH08, BE01–BE07, and FE01–FE08 Option B are approved. Phase 05.5–05.8 architecture is documented, not runtime-verified; Phase 05.9 reminder delivery is next. G1–G4 remain verification gates, and no production-security readiness is claimed.
+- Phase 05 — API01–API08, AUTH01–AUTH08, BE01–BE07, FE01–FE08, and RD01–RD08 Option B are approved. Phase 05.5–05.9 architecture is documented, not runtime-verified; Phase 05.10 operations/security deployment design is next. G1–G4 remain verification gates, and no production-security readiness is claimed.
 
 ## Documentation
 
@@ -61,7 +61,15 @@ Paced is a full-stack personal task planner with scheduling, categories, recurre
 - [41-operation frontend catalog](docs/architecture/frontend/frontend-operation-catalog.md)
 - [Frontend acceptance scenarios (FT01–FT40)](docs/architecture/frontend/frontend-test-scenarios.md)
 - [Frontend dependency diagram source](docs/architecture/frontend/frontend-dependency-diagram.dot) and [export](docs/architecture/frontend/frontend-dependency-diagram.png)
+- [Reminder delivery architecture](docs/architecture/reminders/reminder-architecture.md)
+- [Reminder decision register (RD01–RD08)](docs/architecture/reminders/reminder-decision-register.md)
+- [Reminder delivery protocol](docs/architecture/reminders/reminder-delivery-protocol.md)
+- [Reminder lifecycle reconciliation](docs/architecture/reminders/reminder-reconciliation.md)
+- [Reminder technical-model candidates](docs/architecture/reminders/reminder-technical-model.md)
+- [Reminder API proposals](docs/architecture/reminders/reminder-api-proposal.md)
+- [Reminder design scenarios (RT01–RT44)](docs/architecture/reminders/reminder-test-scenarios.md)
+- [Reminder delivery-flow source](docs/architecture/reminders/reminder-delivery-flow.dot) and [export](docs/architecture/reminders/reminder-delivery-flow.png)
 - [UX flows](docs/ux/puml/)
 - [Figma design](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/Paced)
 
-Next: Phase 05.9 reminder delivery design. The frontend package is an approved architecture baseline, not an implementation: route/history placement, query lifetimes/retries/cancellation, cross-tab coordination, CSRF lifecycle, and date/DST editor behavior remain derived proposals. The 41-operation API and authentication contracts are not implementation specifications; G1–G4, security and Phase 06 acceptance criteria remain open. FT01–FT40 are design scenarios, not executed tests. Do not generate production code, models, or migrations from these documents, and do not infer production security readiness.
+Next: Phase 05.10 operations/security deployment design. RD01–RD08 and the Phase 05.9 reminder package are approved design choices, not verified delivery behavior. The two temporary technical relations and three reminder routes remain derived candidates; the nine-table domain ERD and 41-operation OpenAPI contract are unchanged. Preserve #27–28 acceptance criteria and keep #29–33 deferred; RT01–RT44 are design scenarios, not executed tests. G1–G4, browser delivery, concurrency, claim storage, retention, and other derived protocols remain unverified. Do not generate production code, models, or migrations from these documents, and do not infer production security readiness.
