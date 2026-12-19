@@ -36,7 +36,7 @@ Design-level scenarios only, not executed tests. Real PostgreSQL/pytest-django w
 | RT31 | Future trigger rescheduled, A->B->A | Approved semantic generation/dedupe verified, no silent rearm. |
 | RT32 | Detach/stop/convert/restored slot | Canonical identity/state, no duplicate or phantom eligibility. |
 | RT33 | Recurring this/following/all scope edits | Respect inheritance and effective state, bounded reconciliation. |
-| RT34 | Cross-zone devices, DST gap/fold, travel | Approved account-wide entitlement and zone policy, no duplicate. |
+| RT34 | Cross-zone devices, DST gap/fold, travel | FR04 account-wide activity/date/local-time entitlement; backend resolves eligible device zone, first valid atomic claim wins; verify DST and retention bounds, no duplicate. |
 | RT35 | Account switch/logout/reset/delete races | Valid fences, old observation invalid, no stale display. |
 | RT36 | Cross-owner ref or session ref reuse / missing CSRF | Reject without data leak or mutation. |
 | RT37 | Observe after evidence gap or away-and-back mutation | No obsolete continuity accepted. |

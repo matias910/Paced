@@ -3,7 +3,7 @@ All errors use JSON object code (stable), message (human-readable safe text), op
 
 | HTTP | Code | Condition / client action |
 | --- | --- | --- |
-| 400 | VALIDATION_ERROR | Invalid payload, query, dates, shape or semantic rule; preserve draft, show field messages. |
+| 400 | VALIDATION_ERROR | Invalid payload, query, dates, shape or semantic rule, including direct conversion of a completed standalone task before explicit reopen; preserve draft and show field messages. Exact wire mapping remains subject to OpenAPI/implementation reconciliation. |
 | 400 | EXPECTED_VERSION_REQUIRED | Required version header missing/invalid; reload trusted resource. |
 | 400 | IDEMPOTENCY_KEY_REQUIRED | Required key absent/invalid; create a key only for a new intended operation. |
 | 400 | OCCURRENCE_REF_REQUIRED | Missing/malformed locator; refresh view; no unbounded UUID lookup. |
@@ -20,7 +20,7 @@ All errors use JSON object code (stable), message (human-readable safe text), op
 | 404 | RESOURCE_NOT_FOUND | Missing or cross-owner resource; never confirm existence of another user's data. |
 | 409 | VERSION_CONFLICT | Expected aggregate version stale; refresh, review, do not automatically resubmit edit. |
 | 409 | OCCURRENCE_REF_STALE | Cached locator no longer valid under current rule; refresh view. |
-| 409 | RECURRENCE_MAPPING_AMBIGUOUS | G1 fail-closed candidate; preview/commit no mutation. |
+| 409 | RECURRENCE_MAPPING_AMBIGUOUS | FR01-approved fail-closed behavior: preserve draft and persisted state, return a safe conflict, and perform no mutation. G1 ambiguity detection, preview/commit parity and atomic no-write behavior remain unverified. |
 | 409 | PLAN_STALE | Plan expired, mismatches operation or material impact changed; new plan and review. |
 | 409 | IDEMPOTENCY_KEY_REUSED | Same key with different request/context; stop retry, investigate. |
 | 409 | IDEMPOTENCY_IN_PROGRESS | Identical request running; verify or retry exact request with same key. |
