@@ -1,6 +1,6 @@
 # Paced — Technology Decisions
 
-**Status:** Approved direction for Phase 05
+**Status:** Phase 05 architecture decision work complete; approved direction remains subject to verification gates
 **Scope:** Approved technology and architecture direction; no application implementation, infrastructure provisioning, or schema implementation is included.
 
 ## Approved application stack
@@ -54,7 +54,7 @@ FE01–FE08 Option B are approved in the [frontend decision register](frontend/f
 
 RD01–RD08 Option B are approved in the [reminder decision register](reminders/reminder-decision-register.md). The [reminder architecture](reminders/reminder-architecture.md), [delivery protocol](reminders/reminder-delivery-protocol.md), [lifecycle reconciliation](reminders/reminder-reconciliation.md), [technical-model candidates](reminders/reminder-technical-model.md), [API proposals](reminders/reminder-api-proposal.md), [RT01–RT44 scenarios](reminders/reminder-test-scenarios.md), and [delivery-flow diagram](reminders/reminder-delivery-flow.png) document design, not verified delivery behavior. The Reminders module uses the canonical Tasks recurrence resolver; issue #27–28 behavior remains authoritative, while #29–33 remain deferred.
 
-The approved nine-table domain ERD and 41-operation OpenAPI contract are unchanged. Two temporary PostgreSQL relations and three reminder-delivery routes are derived technical candidates, not an approved schema or additions to the machine API contract. Browser continuity, display, permission and cross-tab coordination; trigger identity and cross-zone policy; bounded-query completeness; transaction/lock ordering; claim retention and cleanup; and API wire/error details remain unverified. G1–G4 remain open, and RT01–RT44 are design scenarios, not executed tests. No browser, concurrency, database, or runtime delivery tests were run; this package does not claim exactly-once display or production readiness.
+The approved nine-table domain ERD and 41-operation OpenAPI contract are unchanged. Two temporary PostgreSQL relations and three reminder-delivery routes are derived technical candidates, not an approved schema or additions to the machine API contract. FR04 approves the account-wide all-day entitlement policy; its eligible-zone/DST evaluation, trigger identity, browser continuity, display, permission and cross-tab coordination, bounded-query completeness, transaction/lock ordering, claim retention and cleanup, and API wire/error details remain unverified. G1–G4 remain open, and RT01–RT44 are design scenarios, not executed tests. No browser, concurrency, database, or runtime delivery tests were run; this package does not claim exactly-once display or production readiness.
 
 ## Deployment and operations architecture status
 
@@ -64,7 +64,13 @@ The selected hosted direction is DigitalOcean App Platform with DigitalOcean Man
 
 Exact regions/runtime versions and sizing, proxy adapter and ingress trust, secret names and rotation operations, worker leases/retry/overlap, cleanup cadence, deployment gates, monitoring provider/thresholds, actual plan limits/prices, backup restoration, and post-restore deletion/revocation reconciliation remain unverified. G1–G4 and OP01–OP40 remain review/verification work; OP01–OP40 are design scenarios, not executed tests. In particular, backup restoration, deployment security, operational protocols, and recovery targets have not been tested or established.
 
-## Decisions remaining for Phase 05
+## Final architecture review and development authorization
+
+FR01–FR05 are approved in the [final decision register](review/final-decision-register.md), and Phase 05 architecture decision work is complete after integration of the final review baseline. G1's fail-closed product policy is approved; ambiguity detection, preview/commit parity, and unchanged-state rejection still require technical proof. G2–G4 remain open verification gates. See the [gate evidence requirements](review/verification-gates.md).
+
+**GO** for Phase 06.0 local/CI development foundations and Phase 06.1 isolated disposable verification prototypes after this documentation baseline is integrated. **NO-GO** for production schema freeze, application models/migrations, production feature/API/auth generation, provider provisioning, or deployment until relevant gates are verified and explicitly cleared. The [development sequence](review/development-sequence.md) preserves D06 and the approved phase boundaries.
+
+## Verification gates and remaining implementation details
 
 - Exact provider regions, runtime versions, web/worker/database sizing, HA plan, networking, and deployment configuration
 - Proxy adapter, ingress authentication/trust mechanism, effective origin handling, and actual cookie/CSRF behavior
@@ -73,4 +79,4 @@ Exact regions/runtime versions and sizing, proxy adapter and ingress trust, secr
 - Observability provider, redaction/retention policy, alert thresholds, quota limits, and cost alarms
 - Current provider pricing, plan limits, taxes/usage charges, and validated cost/performance evidence
 
-These decisions establish direction but do not authorize infrastructure provisioning, schema implementation, deployment, or production release before G1–G4 and relevant runtime/security/restore gates are reviewed and verified. Session/revocation sequencing, lock safety, rate-limit enforcement, idempotency persistence, cursor consistency, frontend integration, reminder delivery, and operational protocols remain unverified. The API, security, frontend, reminder, and operations documents are not production-ready or approved for code generation. Dependency installation, workflow configuration, migrations, scaffolding, authentication code, and application functionality remain separate implementation work.
+These decisions establish direction but do not authorize infrastructure provisioning, production schema implementation, deployment, or release before G1–G4 and relevant runtime/security/restore gates are reviewed and verified. Session/revocation sequencing, lock safety, rate-limit enforcement, idempotency persistence, cursor consistency, frontend integration, reminder delivery, and operational protocols remain unverified. The API, security, frontend, reminder, and operations documents are not production-ready or approved for code generation. The limited 06.0/06.1 authorization does not authorize product features, production migrations, provider setup, deployment workflows, or charges.

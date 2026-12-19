@@ -20,7 +20,7 @@ RD06 approved. Backend canonical recurrence resolver and atomic existing task/se
 | Stop repeating/detach | Follow approved protected-state and reminder compatibility rules | Old occurrence no longer eligible where suppressed; independent result re-resolved; no accidental replay due to identity migration. |
 | Move occurrence/task to Inbox | Unscheduled, reminder off | Clear timer/observation; no claim. |
 | Duplicate draft | Compatible reminder copied to unsaved independent draft | No eligibility before save; new activity and future observation on committed save. |
-| Convert task to series | Existing conversion contract, completed conversion unresolved | Canonical identity transition/dedup requires review, no double delivery. |
+| Convert task to series | FR02 requires explicit reopen before converting a completed standalone task; schedule is preserved on reopen | Canonical identity transition/dedup requires review, no double delivery; reconcile the approved guard with API implementation. |
 | Theme/permission change | Saved reminder unaffected | Permission only changes channel availability; no rearm. |
 | Logout/revocation | Saved config unaffected | Stop coordinator, invalidate observations for session; account claims retained. |
 | Account destruction | Hard-delete all owned configuration/domain and technical data | Exclusive fence, observations and claims removed atomically; no stale response replay. |

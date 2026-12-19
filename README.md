@@ -10,7 +10,7 @@ Paced is a full-stack personal task planner with scheduling, categories, recurre
 - Phase 04.1–04.6 — Visually approved.
 - Phase 04.7 — Interactive Figma prototype intentionally skipped; interactions are tested in the working application.
 - Phase 04 — Product decisions reconciled and handoff merged; the original Paced vector-logo export remains a separate asset follow-up. Phase 06 edge-case and accessibility validation is documented as implementation acceptance criteria.
-- Phase 05 — API01–API08, AUTH01–AUTH08, BE01–BE07, FE01–FE08, RD01–RD08, and OPS01–OPS10 Option B are approved. Phase 05.5–05.10 architecture is documented, not runtime-verified; Phase 05.11 final architecture review is next. G1–G4 remain verification gates, and no production-security readiness is claimed.
+- Phase 05 — Architecture decision work is complete. API01–API08, AUTH01–AUTH08, BE01–BE07, FE01–FE08, RD01–RD08, OPS01–OPS10, and FR01–FR05 are approved. G1–G4 remain technical verification gates; G1 product policy is approved, but its detection and proof are not verified.
 
 ## Documentation
 
@@ -78,7 +78,11 @@ Paced is a full-stack personal task planner with scheduling, categories, recurre
 - [Recovery worker and maintenance jobs](docs/architecture/operations/operations-jobs.md)
 - [Operations design scenarios (OP01–OP40)](docs/architecture/operations/operations-test-scenarios.md)
 - [Deployment topology source](docs/architecture/operations/deployment-topology.dot) and [export](docs/architecture/operations/deployment-topology.png)
+- [Phase 05.11 final architecture review](docs/architecture/review/final-architecture-review.md)
+- [Final architecture decision register (FR01–FR05)](docs/architecture/review/final-decision-register.md)
+- [Verification gates (G1–G4)](docs/architecture/review/verification-gates.md)
+- [Phase 06 development sequence](docs/architecture/review/development-sequence.md)
 - [UX flows](docs/ux/puml/)
 - [Figma design](https://www.figma.com/design/cbY6Mfa3B6JTuSBWZ1rULW/Paced)
 
-Next: Phase 05.11 final architecture review. OPS01–OPS10 and the Phase 05.10 package record approved direction, not configured or verified services. DigitalOcean Managed PostgreSQL and Resend (password recovery only) are selected; exact hosting configuration remains open. Hosted beta and Vercel cost arithmetic was checked, but the figures are planning examples, not current-price verification or quotes. No provider accounts, workflows, deployment files, infrastructure, or costs were created. Preserve D06, the nine-table domain ERD, 41-operation OpenAPI contract, and existing implementation acceptance criteria. Keep issues #4 and #5 open; preserve #27–28 and keep #29–33 deferred. G1–G4, deployment security, backup restoration, operational protocols, and runtime behavior remain unverified. OP01–OP40 are design scenarios, not executed tests. Do not infer production readiness.
+Phase 05 architecture decision work is complete. **GO** for the authorized Phase 06.0 local/CI foundations and Phase 06.1 isolated verification prototypes after this documentation baseline is integrated. G1's fail-closed product policy is approved; ambiguity detection, preview/commit parity and no-partial-write evidence remain unverified. G2–G4 also remain open. **NO-GO** for schema freeze, production models/migrations, production feature/API/auth generation, provider provisioning or deployment until the applicable gates are verified and explicitly cleared. Preserve D06, the nine-table domain ERD, the 41-operation OpenAPI contract and all implementation acceptance criteria. Issues #4 and #5 and all implementation issues remain open; #29–33 remain deferred. No application code, dependencies, models, migrations, workflows or infrastructure were added in this documentation update.

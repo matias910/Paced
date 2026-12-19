@@ -16,9 +16,9 @@ All eight product-owner decisions approved (Option C). DB01–DB12 remain approv
 ## Derived implementation proposals (not separate product approvals)
 - Root lineage owns version; segment owns shared defaults and reminder config. Immutable generator slices, technical source-edge and exclusion-range relations, UUIDv5 birth coordinate, explicit anchor mapping, sparse last-coordinate assignment.
 - Retain old generator descriptors and source edges for identity resolution; no general history/audit feature. Source DAG validation and identity mapping are service invariants.
-- Fail closed on ambiguous cross-segment structural matching rather than lose state; exact UX behavior, dormant ancestry/range deletion mechanics, symbolic validation require review/verification as G1–G3 in [architecture](recurrence-architecture.md).
+- FR01 Option C approves fail-closed handling of ambiguous cross-segment structural matching rather than losing state; G1 detection, preview/commit parity, and atomic no-write behavior remain technical verification. Dormant ancestry/range-deletion mechanics and symbolic validation remain G2–G3 gates in [architecture](recurrence-architecture.md).
 - Proposed API conflict 409, key format and durable outcome storage later. No implementation benchmark or migration run.
 
 Related [data dictionary](data-dictionary.md), [constraints](database-constraints.md), [resolution flow](recurrence-resolution-flow.puml), [architecture tests](recurrence-test-scenarios.md).
 
-Status: decisions approved; revised technical candidate ready for review, not migration-ready; issue #4 remains open.
+Status: RE01–RE08 and FR01 policy approved; technical candidate remains unverified and is not migration-ready; issue #4 remains open.

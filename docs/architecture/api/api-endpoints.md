@@ -13,7 +13,7 @@ Headers: V = X-Expected-Version; I = Idempotency-Key; O = X-Occurrence-Ref. Doma
 | POST | /tasks/{task_id}/complete/ | completeTask | 200 | — | TaskActivity | V | Complete independent task |
 | POST | /tasks/{task_id}/reopen/ | reopenTask | 200 | — | TaskActivity | V | Reopen independent task |
 | GET | /tasks/{task_id}/duplicate-draft/ | duplicateTaskDraft | 200 | — | DuplicateDraft | — | Read unsaved independent duplicate draft |
-| POST | /tasks/{task_id}/convert-to-series/ | convertTaskToSeries | 200 | ConvertToSeries | OccurrenceActivity | V I | Convert independent task to recurrence |
+| POST | /tasks/{task_id}/convert-to-series/ | convertTaskToSeries | 200 | ConvertToSeries | OccurrenceActivity | V I | Convert independent task to recurrence; completed task must first be explicitly reopened |
 | GET | /categories/ | listCategories | 200 | — | CategoryCollection | — | List owned categories |
 | POST | /categories/ | createCategory | 201 | CategoryWrite | Category | I | Create category |
 | PATCH | /categories/{category_id}/ | editCategory | 200 | CategoryWrite | Category | V | Rename category |
@@ -36,6 +36,14 @@ Headers: V = X-Expected-Version; I = Idempotency-Key; O = X-Occurrence-Ref. Doma
 | GET | /overdue/ | getOverdue | 200 | — | ActivityCollection | — | List all eligible overdue activities |
 | GET | /activities/ | getActivities | 200 | — | ActivitiesPage | — | Resolve bounded Tasks view |
 | GET | /overview/ | getOverview | 200 | — | Counters | — | Return exact workspace-wide counters |
+
+## Approved behavior to reconcile before implementation
+
+FR02 approves the completed-task conversion guard: conversion of a completed standalone task is rejected until the user explicitly reopens it. Reopening preserves its schedule; conversion must not implicitly reopen or otherwise alter completion state. The endpoint remains the existing operation; reconcile the exact request and error mapping with the provisional OpenAPI contract before implementation.
+
+FR03 approves Tasks collection semantics: case-insensitive title/description substring search as the user types (debounced); category, priority, effort, persisted status and paired date filters combine with AND. An active date filter uses effective-schedule overlap and excludes unscheduled tasks. Sort by task name, due date, priority or effort; default name ascending; missing values last in both directions; low/medium/high priority and effort ascending; timed due dates use deadline instants, all-day dates use the next display-local midnight boundary. Category groups sort alphabetically, Uncategorized last, with the selected ordering within each group; ties use stable UUID. Restore the originating filter/sort state. Exact collation and debounce duration remain engineering details.
+
+These are approved semantic behaviors, not additions to the wire contract. Keep `openapi.yaml` unchanged in this review; production implementation and schema/contract review must reconcile these behaviors before code generation or release.
 
 ## Authentication and account endpoints
 
