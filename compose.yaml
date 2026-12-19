@@ -1,0 +1,18 @@
+# Disposable local foundation database only. Stopping/removing the container
+# destroys its data; never mount or connect a real application database here.
+services:
+  postgres:
+    image: postgres:18.3
+    environment:
+      POSTGRES_USER: paced_local
+      POSTGRES_PASSWORD: paced-local-only
+      POSTGRES_DB: paced_dev
+    ports:
+      - "127.0.0.1:55432:5432"
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U paced_local -d paced_dev"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
