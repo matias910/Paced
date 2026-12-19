@@ -1,0 +1,9 @@
+-r requirements.txt
+pytest==8.4.2
+pytest-django==4.11.1
+ruff==0.17.7
+iniconfig==2.1.0
+packaging==26.4
+pluggy==1.7.0
+Pygments==2.21.0
+colorama==0.4.6; sys_platform == "win32"

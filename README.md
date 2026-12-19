@@ -12,6 +12,10 @@ Paced is a full-stack personal task planner with scheduling, categories, recurre
 - Phase 04 — Product decisions reconciled and handoff merged; the original Paced vector-logo export remains a separate asset follow-up. Phase 06 edge-case and accessibility validation is documented as implementation acceptance criteria.
 - Phase 05 — Architecture decision work is complete. API01–API08, AUTH01–AUTH08, BE01–BE07, FE01–FE08, RD01–RD08, OPS01–OPS10, and FR01–FR05 are approved. G1–G4 remain technical verification gates; G1 product policy is approved, but its detection and proof are not verified.
 
+## Local development
+
+- [Backend foundation setup and checks](backend/README.md) — Phase 06.0 only; no application schema or product endpoints yet.
+
 ## Documentation
 
 - [Developer handoff](docs/design/handoff.md)
