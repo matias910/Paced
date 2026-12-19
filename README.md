@@ -15,6 +15,7 @@ Paced is a full-stack personal task planner with scheduling, categories, recurre
 ## Local development
 
 - [Backend foundation setup and checks](backend/README.md) — Phase 06.0 only; no application schema or product endpoints yet.
+- [Frontend foundation setup and checks](frontend/README.md) — minimal React shell and test tooling; no product screens yet.
 
 ## Documentation
 

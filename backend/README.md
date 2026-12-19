@@ -59,6 +59,6 @@ from the repository root (all its data is ephemeral).
 CI runs the same checks against an independent disposable PostgreSQL service.
 No external credentials, cloud providers, or deployment steps are involved.
 
-This is the backend-only foundation PR. React/Vite, Vitest/RTL, Playwright and
-the frontend CI lane follow in another bounded Phase 06.0 PR. This PR does not
-close any existing feature issue or verification gate.
+For React/Vite, Vitest/RTL, Playwright and the frontend CI lane, see
+[frontend/README.md](../frontend/README.md). These foundations do not close any
+existing feature issue or verification gate.
