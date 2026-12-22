@@ -1,4 +1,5 @@
 from datetime import date, timedelta
+from itertools import pairwise
 
 import pytest
 
@@ -87,6 +88,7 @@ def test_valid_interval_and_count_boundaries(
     assert len(result) == max_occurrences
     assert result[0] == JAN_1
     assert result[-1] == JAN_1 + timedelta(days=interval * (max_occurrences - 1))
+    assert all(b - a == timedelta(days=interval) for a, b in pairwise(result))
 
 
 @pytest.mark.parametrize(
