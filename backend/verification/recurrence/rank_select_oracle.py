@@ -1,4 +1,5 @@
 from bisect import bisect_left
+from calendar import monthrange
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -8,6 +9,7 @@ MAX_INTERVAL = 99
 MIN_OCCURRENCES = 1
 MAX_OCCURRENCES = 999
 MAX_DATE_ORDINAL = date.max.toordinal()
+MAX_MONTH_INDEX = (date.max.year - 1) * 12 + (date.max.month - 1)
 
 
 @dataclass(frozen=True, slots=True)
@@ -17,6 +19,15 @@ class _ResolvedWeeklyRule:
     first_ord: int
     anchor_monday_ord: int
     first_week_pos: int
+    last_index: int
+
+
+@dataclass(frozen=True, slots=True)
+class _ResolvedMonthlyRule:
+    start_date: date
+    start_month_index: int
+    anchor_day: int
+    interval: int
     last_index: int
 
 
@@ -205,6 +216,80 @@ def _resolve_weekly_rule(
         first_ord=first_ord,
         anchor_monday_ord=anchor_monday_ord,
         first_week_pos=first_week_pos,
+        last_index=last_index,
+    )
+
+
+def _month_index(value: date) -> int:
+    return (value.year - 1) * 12 + (value.month - 1)
+
+
+def _monthly_unbounded_bound(
+    target_date: date,
+    *,
+    start_date: date,
+    start_month_index: int,
+    anchor_day: int,
+    interval: int,
+    strict: bool,
+) -> int:
+    if target_date < start_date or (not strict and target_date == start_date):
+        return 0
+
+    month_delta = _month_index(target_date) - start_month_index
+    quotient, remainder = divmod(month_delta, interval)
+    if remainder != 0:
+        return quotient + 1
+
+    occ_day = min(anchor_day, monthrange(target_date.year, target_date.month)[1])
+    if (target_date.day < occ_day) if strict else (target_date.day <= occ_day):
+        return quotient
+    return quotient + 1
+
+
+def _resolve_monthly_rule(
+    start_date: date,
+    interval: int,
+    *,
+    end_date: date | None = None,
+    max_occurrences: int | None = None,
+) -> _ResolvedMonthlyRule:
+    start, step, resolved_end, resolved_count = _validate_common_rule_params(
+        start_date,
+        interval,
+        end_date=end_date,
+        max_occurrences=max_occurrences,
+    )
+
+    if resolved_end is not None and resolved_end < start:
+        raise ValueError("end_date cannot be before start_date.")
+
+    start_month_index = _month_index(start)
+    anchor_day = start.day
+
+    if resolved_end is not None:
+        last_index = (
+            _monthly_unbounded_bound(
+                resolved_end,
+                start_date=start,
+                start_month_index=start_month_index,
+                anchor_day=anchor_day,
+                interval=step,
+                strict=True,
+            )
+            - 1
+        )
+    else:
+        last_index = (MAX_MONTH_INDEX - start_month_index) // step
+
+    if resolved_count is not None:
+        last_index = min(last_index, resolved_count - 1)
+
+    return _ResolvedMonthlyRule(
+        start_date=start,
+        start_month_index=start_month_index,
+        anchor_day=anchor_day,
+        interval=step,
         last_index=last_index,
     )
 
@@ -449,6 +534,125 @@ def weekly_upper_bound(
         interval=rule.interval,
         weekdays=rule.weekdays,
         first_week_pos=rule.first_week_pos,
+    )
+    if index > rule.last_index:
+        return None
+
+    return index
+
+
+def monthly_nominal_date_at(
+    start_date: date,
+    interval: int,
+    index: int,
+    *,
+    end_date: date | None = None,
+    max_occurrences: int | None = None,
+) -> date | None:
+    rule = _resolve_monthly_rule(
+        start_date,
+        interval,
+        end_date=end_date,
+        max_occurrences=max_occurrences,
+    )
+    resolved_index = _validate_index(index)
+
+    if resolved_index > rule.last_index:
+        return None
+
+    year_zero, month_zero = divmod(
+        rule.start_month_index + resolved_index * rule.interval, 12
+    )
+    target_year = year_zero + 1
+    target_month = month_zero + 1
+    target_day = min(rule.anchor_day, monthrange(target_year, target_month)[1])
+    return date(target_year, target_month, target_day)
+
+
+def monthly_index_for_exact_date(
+    start_date: date,
+    interval: int,
+    target_date: date,
+    *,
+    end_date: date | None = None,
+    max_occurrences: int | None = None,
+) -> int | None:
+    rule = _resolve_monthly_rule(
+        start_date,
+        interval,
+        end_date=end_date,
+        max_occurrences=max_occurrences,
+    )
+    target = _validate_calendar_date(target_date, "target_date")
+
+    if target < rule.start_date:
+        return None
+
+    month_delta = _month_index(target) - rule.start_month_index
+    index, remainder = divmod(month_delta, rule.interval)
+    if remainder != 0 or index > rule.last_index:
+        return None
+
+    expected_day = min(rule.anchor_day, monthrange(target.year, target.month)[1])
+    if target.day != expected_day:
+        return None
+
+    return index
+
+
+def monthly_lower_bound(
+    start_date: date,
+    interval: int,
+    target_date: date,
+    *,
+    end_date: date | None = None,
+    max_occurrences: int | None = None,
+) -> int | None:
+    rule = _resolve_monthly_rule(
+        start_date,
+        interval,
+        end_date=end_date,
+        max_occurrences=max_occurrences,
+    )
+    target = _validate_calendar_date(target_date, "target_date")
+
+    index = _monthly_unbounded_bound(
+        target,
+        start_date=rule.start_date,
+        start_month_index=rule.start_month_index,
+        anchor_day=rule.anchor_day,
+        interval=rule.interval,
+        strict=False,
+    )
+    if index > rule.last_index:
+        return None
+
+    return index
+
+
+def monthly_upper_bound(
+    start_date: date,
+    interval: int,
+    target_date: date,
+    *,
+    end_date: date | None = None,
+    max_occurrences: int | None = None,
+) -> int | None:
+    rule = _resolve_monthly_rule(
+        start_date,
+        interval,
+        end_date=end_date,
+        max_occurrences=max_occurrences,
+    )
+    target = _validate_calendar_date(target_date, "target_date")
+
+    index = _monthly_unbounded_bound(
+        target,
+        start_date=rule.start_date,
+        start_month_index=rule.start_month_index,
+        anchor_day=rule.anchor_day,
+        interval=rule.interval,
+        strict=True,
     )
     if index > rule.last_index:
         return None
