@@ -204,12 +204,11 @@ JAN_31 = date(2027, 1, 31)
             JAN_1,
             1,
             JAN_31,
-            {"weekdays": [0, 2, 4], "max_occurrences": 4},
+            {"weekdays": [0, 2, 4], "max_occurrences": 3},
             [
                 date(2027, 1, 1),
                 date(2027, 1, 4),
                 date(2027, 1, 6),
-                date(2027, 1, 8),
             ],
         ),
         (
@@ -438,6 +437,25 @@ def test_weekly_invalid_inputs_raise_value_error(
                 date(2028, 8, 30),
             ],
         ),
+        (
+            date(2027, 2, 28),
+            1,
+            HORIZON,
+            {"max_occurrences": 4},
+            [
+                date(2027, 2, 28),
+                date(2027, 3, 28),
+                date(2027, 4, 28),
+                date(2027, 5, 28),
+            ],
+        ),
+        (
+            date.min,
+            1,
+            date.max,
+            {"max_occurrences": 2},
+            [date(1, 1, 1), date(1, 2, 1)],
+        ),
         # Termination and boundary cases
         (
             date(2027, 1, 31),
@@ -503,6 +521,8 @@ def test_weekly_invalid_inputs_raise_value_error(
         "monthly_jan_31_leap_year_clamping",
         "monthly_jan_31_interval_2",
         "monthly_nov_30_interval_3_crosses_leap_year",
+        "monthly_feb_28_anchor_not_month_end",
+        "monthly_date_min",
         "end_date_matches_occurrence",
         "end_date_between_occurrences",
         "horizon_before_max_occurrences",
@@ -565,6 +585,16 @@ def test_monthly_valid_interval_and_count_boundaries(
     assert all(d <= horizon for d in result)
 
 
+def test_monthly_requested_count_exceeds_representable_calendar() -> None:
+    result = generate_monthly_recurrence(
+        date(2027, 1, 31), 99, date.max, max_occurrences=999
+    )
+
+    assert len(result) == 967
+    assert result[0] == date(2027, 1, 31)
+    assert result[-1] == date(9996, 7, 31)
+
+
 @pytest.mark.parametrize(
     ("start_date", "interval", "horizon", "kwargs"),
     [
@@ -614,12 +644,13 @@ def test_monthly_invalid_inputs_raise_value_error(
             date(2028, 2, 29),
             1,
             date(2035, 12, 31),
-            {"max_occurrences": 4},
+            {"max_occurrences": 5},
             [
                 date(2028, 2, 29),
                 date(2029, 2, 28),
                 date(2030, 2, 28),
                 date(2031, 2, 28),
+                date(2032, 2, 29),
             ],
         ),
         (
@@ -656,6 +687,17 @@ def test_monthly_invalid_inputs_raise_value_error(
                 date(2400, 2, 29),
                 date(2404, 2, 29),
                 date(2408, 2, 29),
+            ],
+        ),
+        (
+            date(2027, 2, 28),
+            1,
+            date(2035, 12, 31),
+            {"max_occurrences": 3},
+            [
+                date(2027, 2, 28),
+                date(2028, 2, 28),
+                date(2029, 2, 28),
             ],
         ),
         # Termination and boundary cases
@@ -719,10 +761,11 @@ def test_monthly_invalid_inputs_raise_value_error(
     ],
     ids=[
         "yearly_jul_15_interval_1",
-        "yearly_feb_29_interval_1_clamping",
+        "yearly_feb_29_interval_1_clamping_and_restoration",
         "yearly_feb_29_interval_2_restores_leap_day",
         "yearly_feb_29_interval_4_skips_century_non_leap_2100",
         "yearly_feb_29_interval_4_keeps_century_leap_2400",
+        "yearly_feb_28_anchor_not_leap_day",
         "end_date_matches_occurrence",
         "end_date_between_occurrences",
         "horizon_before_max_occurrences",
