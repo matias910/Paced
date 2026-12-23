@@ -3,7 +3,10 @@ from itertools import pairwise
 
 import pytest
 
-from verification.recurrence.calendar_oracle import generate_daily_recurrence
+from verification.recurrence.calendar_oracle import (
+    generate_daily_recurrence,
+    generate_weekly_recurrence,
+)
 
 JAN_1 = date(2027, 1, 1)
 JAN_2 = date(2027, 1, 2)
@@ -118,3 +121,251 @@ def test_invalid_inputs_raise_value_error(
 ) -> None:
     with pytest.raises(ValueError):
         generate_daily_recurrence(start_date, interval, horizon, **kwargs)
+
+
+JAN_31 = date(2027, 1, 31)
+
+
+@pytest.mark.parametrize(
+    ("start_date", "interval", "horizon", "kwargs", "expected"),
+    [
+        # Functional test cases (January 2027, horizon Jan 31)
+        (
+            JAN_1,
+            1,
+            JAN_31,
+            {},
+            [
+                date(2027, 1, 1),
+                date(2027, 1, 8),
+                date(2027, 1, 15),
+                date(2027, 1, 22),
+                date(2027, 1, 29),
+            ],
+        ),
+        (
+            JAN_1,
+            1,
+            JAN_31,
+            {"weekdays": [0, 2]},
+            [
+                date(2027, 1, 4),
+                date(2027, 1, 6),
+                date(2027, 1, 11),
+                date(2027, 1, 13),
+                date(2027, 1, 18),
+                date(2027, 1, 20),
+                date(2027, 1, 25),
+                date(2027, 1, 27),
+            ],
+        ),
+        (
+            JAN_1,
+            2,
+            JAN_31,
+            {"weekdays": [0, 2]},
+            [
+                date(2027, 1, 4),
+                date(2027, 1, 6),
+                date(2027, 1, 18),
+                date(2027, 1, 20),
+            ],
+        ),
+        (
+            JAN_5,
+            2,
+            JAN_31,
+            {"weekdays": [0, 2, 4]},
+            [
+                date(2027, 1, 6),
+                date(2027, 1, 8),
+                date(2027, 1, 18),
+                date(2027, 1, 20),
+                date(2027, 1, 22),
+            ],
+        ),
+        (
+            JAN_1,
+            2,
+            JAN_31,
+            {"weekdays": [2, 0, 2]},
+            [
+                date(2027, 1, 4),
+                date(2027, 1, 6),
+                date(2027, 1, 18),
+                date(2027, 1, 20),
+            ],
+        ),
+        # Termination and boundary cases
+        (
+            JAN_1,
+            1,
+            JAN_31,
+            {"weekdays": [0, 2, 4], "max_occurrences": 4},
+            [
+                date(2027, 1, 1),
+                date(2027, 1, 4),
+                date(2027, 1, 6),
+                date(2027, 1, 8),
+            ],
+        ),
+        (
+            JAN_1,
+            1,
+            JAN_31,
+            {"weekdays": [0, 2], "end_date": date(2027, 1, 11)},
+            [
+                date(2027, 1, 4),
+                date(2027, 1, 6),
+                date(2027, 1, 11),
+            ],
+        ),
+        (
+            JAN_1,
+            1,
+            JAN_31,
+            {"weekdays": [0, 2], "end_date": date(2027, 1, 12)},
+            [
+                date(2027, 1, 4),
+                date(2027, 1, 6),
+                date(2027, 1, 11),
+            ],
+        ),
+        (
+            JAN_1,
+            1,
+            date(2027, 1, 10),
+            {"weekdays": [0, 2], "max_occurrences": 10},
+            [
+                date(2027, 1, 4),
+                date(2027, 1, 6),
+            ],
+        ),
+        (
+            JAN_1,
+            1,
+            JAN_3,
+            {"weekdays": [0, 2]},
+            [],
+        ),
+        # Calendar overflow boundaries
+        (
+            date.max,
+            1,
+            date.max,
+            {"weekdays": [4]},
+            [date.max],
+        ),
+        (
+            date.max,
+            1,
+            date.max,
+            {"weekdays": [0]},
+            [],
+        ),
+    ],
+    ids=[
+        "default_weekday_every_week",
+        "mon_wed_every_week_reanchored",
+        "mon_wed_every_2_weeks_reanchored",
+        "partial_first_week_mon_wed_fri_every_2_weeks",
+        "unsorted_and_duplicated_weekdays",
+        "max_occurrences_midweek",
+        "end_date_matches_occurrence",
+        "end_date_between_occurrences",
+        "horizon_before_max_occurrences",
+        "horizon_before_first_occurrence",
+        "date_max_valid_occurrence",
+        "first_occurrence_beyond_date_max_no_end_date",
+    ],
+)
+def test_generate_weekly_recurrence_cases(
+    start_date: date,
+    interval: int,
+    horizon: date,
+    kwargs: dict,
+    expected: list[date],
+) -> None:
+    assert (
+        generate_weekly_recurrence(start_date, interval, horizon, **kwargs) == expected
+    )
+
+
+@pytest.mark.parametrize(
+    ("interval", "max_occurrences"),
+    [
+        (1, 1),
+        (99, 1),
+        (1, 999),
+        (99, 999),
+    ],
+    ids=[
+        "min_interval_min_count",
+        "max_interval_min_count",
+        "min_interval_max_count",
+        "max_interval_max_count",
+    ],
+)
+def test_weekly_valid_interval_and_count_boundaries(
+    interval: int,
+    max_occurrences: int,
+) -> None:
+    selected_weekdays = {0, 2}
+    result = generate_weekly_recurrence(
+        JAN_1,
+        interval,
+        date.max,
+        weekdays=selected_weekdays,
+        max_occurrences=max_occurrences,
+    )
+
+    assert len(result) == max_occurrences
+    assert result[0] == JAN_4
+    assert all(a < b for a, b in pairwise(result))
+    assert all(d.weekday() in selected_weekdays for d in result)
+
+    anchor_monday = result[0] - timedelta(days=result[0].weekday())
+    assert all(((d - anchor_monday).days // 7) % interval == 0 for d in result)
+
+
+@pytest.mark.parametrize(
+    ("start_date", "interval", "horizon", "kwargs"),
+    [
+        (JAN_1, 0, HORIZON, {}),
+        (JAN_1, 100, HORIZON, {}),
+        (JAN_1, 1, HORIZON, {"max_occurrences": 0}),
+        (JAN_1, 1, HORIZON, {"max_occurrences": 1000}),
+        (JAN_1, 1, HORIZON, {"weekdays": []}),
+        (JAN_1, 1, HORIZON, {"weekdays": [-1]}),
+        (JAN_1, 1, HORIZON, {"weekdays": [7]}),
+        (JAN_1, 1, HORIZON, {"weekdays": [True]}),
+        (JAN_1, 1, HORIZON, {"weekdays": [1.0]}),
+        (JAN_1, 1, HORIZON, {"weekdays": ["1"]}),
+        (JAN_1, 1, HORIZON, {"weekdays": [0, 2], "end_date": JAN_3}),
+        (JAN_1, 1, HORIZON, {"end_date": JAN_5, "max_occurrences": 3}),
+        (date.max, 1, date.max, {"weekdays": [0], "end_date": date.max}),
+    ],
+    ids=[
+        "interval_zero",
+        "interval_over_max",
+        "count_zero",
+        "count_over_max",
+        "weekdays_empty",
+        "weekdays_negative",
+        "weekdays_seven",
+        "weekdays_bool",
+        "weekdays_float",
+        "weekdays_string",
+        "end_date_before_first_occurrence",
+        "end_date_and_count_together",
+        "first_occurrence_beyond_date_max_with_end_date",
+    ],
+)
+def test_weekly_invalid_inputs_raise_value_error(
+    start_date: date,
+    interval: int,
+    horizon: date,
+    kwargs: dict,
+) -> None:
+    with pytest.raises(ValueError):
+        generate_weekly_recurrence(start_date, interval, horizon, **kwargs)
