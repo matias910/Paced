@@ -1,3 +1,4 @@
+from calendar import monthrange
 from datetime import date, timedelta
 from itertools import pairwise
 
@@ -5,6 +6,7 @@ import pytest
 
 from verification.recurrence.calendar_oracle import (
     generate_daily_recurrence,
+    generate_monthly_recurrence,
     generate_weekly_recurrence,
 )
 
@@ -369,3 +371,223 @@ def test_weekly_invalid_inputs_raise_value_error(
 ) -> None:
     with pytest.raises(ValueError):
         generate_weekly_recurrence(start_date, interval, horizon, **kwargs)
+
+
+@pytest.mark.parametrize(
+    ("start_date", "interval", "horizon", "kwargs", "expected"),
+    [
+        # Minimum acceptance examples
+        (
+            date(2027, 1, 15),
+            1,
+            HORIZON,
+            {"max_occurrences": 4},
+            [
+                date(2027, 1, 15),
+                date(2027, 2, 15),
+                date(2027, 3, 15),
+                date(2027, 4, 15),
+            ],
+        ),
+        (
+            date(2027, 1, 31),
+            1,
+            HORIZON,
+            {"max_occurrences": 4},
+            [
+                date(2027, 1, 31),
+                date(2027, 2, 28),
+                date(2027, 3, 31),
+                date(2027, 4, 30),
+            ],
+        ),
+        (
+            date(2028, 1, 31),
+            1,
+            date(2028, 12, 31),
+            {"max_occurrences": 4},
+            [
+                date(2028, 1, 31),
+                date(2028, 2, 29),
+                date(2028, 3, 31),
+                date(2028, 4, 30),
+            ],
+        ),
+        (
+            date(2027, 1, 31),
+            2,
+            HORIZON,
+            {"max_occurrences": 4},
+            [
+                date(2027, 1, 31),
+                date(2027, 3, 31),
+                date(2027, 5, 31),
+                date(2027, 7, 31),
+            ],
+        ),
+        (
+            date(2027, 11, 30),
+            3,
+            date(2028, 12, 31),
+            {"max_occurrences": 4},
+            [
+                date(2027, 11, 30),
+                date(2028, 2, 29),
+                date(2028, 5, 30),
+                date(2028, 8, 30),
+            ],
+        ),
+        # Termination and boundary cases
+        (
+            date(2027, 1, 31),
+            1,
+            HORIZON,
+            {"end_date": date(2027, 3, 31)},
+            [date(2027, 1, 31), date(2027, 2, 28), date(2027, 3, 31)],
+        ),
+        (
+            date(2027, 1, 31),
+            1,
+            HORIZON,
+            {"end_date": date(2027, 3, 15)},
+            [date(2027, 1, 31), date(2027, 2, 28)],
+        ),
+        (
+            date(2027, 1, 31),
+            1,
+            date(2027, 3, 15),
+            {"max_occurrences": 10},
+            [date(2027, 1, 31), date(2027, 2, 28)],
+        ),
+        (
+            date(2027, 1, 31),
+            1,
+            date(2027, 3, 15),
+            {"end_date": date(2027, 6, 30)},
+            [date(2027, 1, 31), date(2027, 2, 28)],
+        ),
+        (
+            date(2027, 3, 15),
+            1,
+            date(2027, 1, 15),
+            {},
+            [],
+        ),
+        (
+            date(2027, 1, 31),
+            1,
+            date(2027, 1, 31),
+            {},
+            [date(2027, 1, 31)],
+        ),
+        # Calendar overflow boundaries near date.max
+        (
+            date(9999, 12, 31),
+            1,
+            date.max,
+            {},
+            [date(9999, 12, 31)],
+        ),
+        (
+            date(9999, 11, 30),
+            2,
+            date.max,
+            {},
+            [date(9999, 11, 30)],
+        ),
+    ],
+    ids=[
+        "monthly_mid_month_interval_1",
+        "monthly_jan_31_non_leap_clamping",
+        "monthly_jan_31_leap_year_clamping",
+        "monthly_jan_31_interval_2",
+        "monthly_nov_30_interval_3_crosses_leap_year",
+        "end_date_matches_occurrence",
+        "end_date_between_occurrences",
+        "horizon_before_max_occurrences",
+        "horizon_before_end_date",
+        "horizon_before_start_date",
+        "start_date_equals_horizon",
+        "overflow_at_date_max_interval_1",
+        "overflow_near_date_max_interval_2",
+    ],
+)
+def test_generate_monthly_recurrence_cases(
+    start_date: date,
+    interval: int,
+    horizon: date,
+    kwargs: dict,
+    expected: list[date],
+) -> None:
+    assert (
+        generate_monthly_recurrence(start_date, interval, horizon, **kwargs) == expected
+    )
+
+
+@pytest.mark.parametrize(
+    ("interval", "max_occurrences"),
+    [
+        (1, 1),
+        (99, 1),
+        (1, 999),
+        (99, 999),
+    ],
+    ids=[
+        "min_interval_min_count",
+        "max_interval_min_count",
+        "min_interval_max_count",
+        "max_interval_max_count",
+    ],
+)
+def test_monthly_valid_interval_and_count_boundaries(
+    interval: int,
+    max_occurrences: int,
+) -> None:
+    # 998 * 99 months = 8,233.5 years, so start early enough to stay below date.max
+    start = date(1000, 1, 31)
+    horizon = date.max
+    result = generate_monthly_recurrence(
+        start,
+        interval,
+        horizon,
+        max_occurrences=max_occurrences,
+    )
+
+    assert len(result) == max_occurrences
+    assert result[0] == start
+    assert all(a < b for a, b in pairwise(result))
+    assert all(
+        (b.year - a.year) * 12 + (b.month - a.month) == interval
+        for a, b in pairwise(result)
+    )
+    assert all(d.day == min(start.day, monthrange(d.year, d.month)[1]) for d in result)
+    assert all(d <= horizon for d in result)
+
+
+@pytest.mark.parametrize(
+    ("start_date", "interval", "horizon", "kwargs"),
+    [
+        (JAN_1, 0, HORIZON, {}),
+        (JAN_1, 100, HORIZON, {}),
+        (JAN_1, 1, HORIZON, {"max_occurrences": 0}),
+        (JAN_1, 1, HORIZON, {"max_occurrences": 1000}),
+        (JAN_3, 1, HORIZON, {"end_date": JAN_1}),
+        (JAN_1, 1, HORIZON, {"end_date": JAN_5, "max_occurrences": 3}),
+    ],
+    ids=[
+        "interval_zero",
+        "interval_over_max",
+        "count_zero",
+        "count_over_max",
+        "end_date_before_start_date",
+        "end_date_and_count_together",
+    ],
+)
+def test_monthly_invalid_inputs_raise_value_error(
+    start_date: date,
+    interval: int,
+    horizon: date,
+    kwargs: dict,
+) -> None:
+    with pytest.raises(ValueError):
+        generate_monthly_recurrence(start_date, interval, horizon, **kwargs)
