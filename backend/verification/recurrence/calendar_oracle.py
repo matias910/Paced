@@ -152,3 +152,48 @@ def generate_monthly_recurrence(
         step += 1
 
     return dates
+
+
+def generate_yearly_recurrence(
+    start_date: date,
+    interval: int,
+    horizon: date,
+    *,
+    end_date: date | None = None,
+    max_occurrences: int | None = None,
+) -> list[date]:
+    if not (1 <= interval <= 99):
+        raise ValueError("interval must be between 1 and 99.")
+    if end_date is not None and max_occurrences is not None:
+        raise ValueError("Specify either end_date or max_occurrences, not both.")
+    if end_date is not None and end_date < start_date:
+        raise ValueError("end_date cannot be before start_date.")
+    if max_occurrences is not None and not (1 <= max_occurrences <= 999):
+        raise ValueError("max_occurrences must be between 1 and 999.")
+
+    stop_date = min(horizon, end_date) if end_date is not None else horizon
+    if start_date > stop_date:
+        return []
+
+    anchor_month = start_date.month
+    anchor_day = start_date.day
+    dates: list[date] = []
+    step = 0
+
+    while True:
+        target_year = start_date.year + step * interval
+        if target_year > date.max.year:
+            break
+
+        last_day = monthrange(target_year, anchor_month)[1]
+        candidate = date(target_year, anchor_month, min(anchor_day, last_day))
+
+        if candidate > stop_date:
+            break
+
+        dates.append(candidate)
+        if max_occurrences is not None and len(dates) == max_occurrences:
+            break
+        step += 1
+
+    return dates
