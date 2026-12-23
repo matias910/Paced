@@ -31,6 +31,15 @@ class _ResolvedMonthlyRule:
     last_index: int
 
 
+@dataclass(frozen=True, slots=True)
+class _ResolvedYearlyRule:
+    start_date: date
+    anchor_month: int
+    anchor_day: int
+    interval: int
+    last_index: int
+
+
 def _validate_calendar_date(value: object, name: str) -> date:
     if isinstance(value, datetime) or not isinstance(value, date):
         raise ValueError(f"{name} must be a calendar date.")
@@ -650,6 +659,196 @@ def monthly_upper_bound(
         target,
         start_date=rule.start_date,
         start_month_index=rule.start_month_index,
+        anchor_day=rule.anchor_day,
+        interval=rule.interval,
+        strict=True,
+    )
+    if index > rule.last_index:
+        return None
+
+    return index
+
+
+def _yearly_unbounded_bound(
+    target_date: date,
+    *,
+    start_date: date,
+    anchor_month: int,
+    anchor_day: int,
+    interval: int,
+    strict: bool,
+) -> int:
+    if target_date < start_date or (not strict and target_date == start_date):
+        return 0
+
+    year_delta = target_date.year - start_date.year
+    quotient, remainder = divmod(year_delta, interval)
+    if remainder != 0:
+        return quotient + 1
+
+    occ_day = min(anchor_day, monthrange(target_date.year, anchor_month)[1])
+    target_md = (target_date.month, target_date.day)
+    occ_md = (anchor_month, occ_day)
+    if (target_md < occ_md) if strict else (target_md <= occ_md):
+        return quotient
+    return quotient + 1
+
+
+def _resolve_yearly_rule(
+    start_date: date,
+    interval: int,
+    *,
+    end_date: date | None = None,
+    max_occurrences: int | None = None,
+) -> _ResolvedYearlyRule:
+    start, step, resolved_end, resolved_count = _validate_common_rule_params(
+        start_date,
+        interval,
+        end_date=end_date,
+        max_occurrences=max_occurrences,
+    )
+
+    if resolved_end is not None and resolved_end < start:
+        raise ValueError("end_date cannot be before start_date.")
+
+    anchor_month = start.month
+    anchor_day = start.day
+
+    if resolved_end is not None:
+        last_index = (
+            _yearly_unbounded_bound(
+                resolved_end,
+                start_date=start,
+                anchor_month=anchor_month,
+                anchor_day=anchor_day,
+                interval=step,
+                strict=True,
+            )
+            - 1
+        )
+    else:
+        last_index = (date.max.year - start.year) // step
+
+    if resolved_count is not None:
+        last_index = min(last_index, resolved_count - 1)
+
+    return _ResolvedYearlyRule(
+        start_date=start,
+        anchor_month=anchor_month,
+        anchor_day=anchor_day,
+        interval=step,
+        last_index=last_index,
+    )
+
+
+def yearly_nominal_date_at(
+    start_date: date,
+    interval: int,
+    index: int,
+    *,
+    end_date: date | None = None,
+    max_occurrences: int | None = None,
+) -> date | None:
+    rule = _resolve_yearly_rule(
+        start_date,
+        interval,
+        end_date=end_date,
+        max_occurrences=max_occurrences,
+    )
+    resolved_index = _validate_index(index)
+
+    if resolved_index > rule.last_index:
+        return None
+
+    target_year = rule.start_date.year + resolved_index * rule.interval
+    target_day = min(rule.anchor_day, monthrange(target_year, rule.anchor_month)[1])
+    return date(target_year, rule.anchor_month, target_day)
+
+
+def yearly_index_for_exact_date(
+    start_date: date,
+    interval: int,
+    target_date: date,
+    *,
+    end_date: date | None = None,
+    max_occurrences: int | None = None,
+) -> int | None:
+    rule = _resolve_yearly_rule(
+        start_date,
+        interval,
+        end_date=end_date,
+        max_occurrences=max_occurrences,
+    )
+    target = _validate_calendar_date(target_date, "target_date")
+
+    if target < rule.start_date:
+        return None
+
+    year_delta = target.year - rule.start_date.year
+    index, remainder = divmod(year_delta, rule.interval)
+    if remainder != 0 or index > rule.last_index:
+        return None
+
+    if target.month != rule.anchor_month:
+        return None
+
+    expected_day = min(rule.anchor_day, monthrange(target.year, rule.anchor_month)[1])
+    if target.day != expected_day:
+        return None
+
+    return index
+
+
+def yearly_lower_bound(
+    start_date: date,
+    interval: int,
+    target_date: date,
+    *,
+    end_date: date | None = None,
+    max_occurrences: int | None = None,
+) -> int | None:
+    rule = _resolve_yearly_rule(
+        start_date,
+        interval,
+        end_date=end_date,
+        max_occurrences=max_occurrences,
+    )
+    target = _validate_calendar_date(target_date, "target_date")
+
+    index = _yearly_unbounded_bound(
+        target,
+        start_date=rule.start_date,
+        anchor_month=rule.anchor_month,
+        anchor_day=rule.anchor_day,
+        interval=rule.interval,
+        strict=False,
+    )
+    if index > rule.last_index:
+        return None
+
+    return index
+
+
+def yearly_upper_bound(
+    start_date: date,
+    interval: int,
+    target_date: date,
+    *,
+    end_date: date | None = None,
+    max_occurrences: int | None = None,
+) -> int | None:
+    rule = _resolve_yearly_rule(
+        start_date,
+        interval,
+        end_date=end_date,
+        max_occurrences=max_occurrences,
+    )
+    target = _validate_calendar_date(target_date, "target_date")
+
+    index = _yearly_unbounded_bound(
+        target,
+        start_date=rule.start_date,
+        anchor_month=rule.anchor_month,
         anchor_day=rule.anchor_day,
         interval=rule.interval,
         strict=True,
