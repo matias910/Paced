@@ -1,7 +1,10 @@
-from collections.abc import Iterable
+from bisect import bisect_right
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date
 from enum import StrEnum
+from itertools import pairwise
+from types import MappingProxyType
 from uuid import UUID
 
 from verification.recurrence.identity_oracle import derive_occurrence_identity
@@ -329,3 +332,245 @@ def resolve_occurrence_identity(
     origin = map_copied_coordinate(segment, index)
     nominal_date = segment_nominal_date_at(segment, index)
     return derive_occurrence_identity(origin.segment_id, nominal_date)
+
+
+@dataclass(frozen=True, slots=True)
+class RecurrenceLineage:
+    root: RecurrenceSegment
+    active_segments: tuple[RecurrenceSegment, ...]
+    retired_segments: tuple[RecurrenceSegment, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.root, RecurrenceSegment):
+            raise ValueError("root must be a RecurrenceSegment.")
+        if self.root.source is not None:
+            raise ValueError("root must be an original segment without a source edge.")
+
+        if not isinstance(self.active_segments, tuple) or not self.active_segments:
+            raise ValueError(
+                "active_segments must be a non-empty tuple of RecurrenceSegment."
+            )
+        if not isinstance(self.retired_segments, tuple):
+            raise ValueError("retired_segments must be a tuple of RecurrenceSegment.")
+
+        retired_by_id: dict[UUID, RecurrenceSegment] = {}
+        for seg in self.retired_segments:
+            if not isinstance(seg, RecurrenceSegment):
+                raise ValueError(
+                    "retired_segments must contain RecurrenceSegment instances."
+                )
+            if seg.segment_id in retired_by_id:
+                raise ValueError("Duplicate segment UUID in retired_segments.")
+            if seg.rule != self.root.rule:
+                raise ValueError("All lineage segments must preserve the root rule.")
+            retired_by_id[seg.segment_id] = seg
+
+        registry: dict[UUID, RecurrenceSegment] = dict(retired_by_id)
+        for seg in self.active_segments:
+            if not isinstance(seg, RecurrenceSegment):
+                raise ValueError(
+                    "active_segments must contain RecurrenceSegment instances."
+                )
+            if seg.segment_id in registry:
+                raise ValueError(
+                    "Duplicate or reused segment UUID across lineage descriptors."
+                )
+            if seg.rule != self.root.rule:
+                raise ValueError("All lineage segments must preserve the root rule.")
+            registry[seg.segment_id] = seg
+
+        if (
+            self.root.segment_id not in registry
+            or registry[self.root.segment_id] != self.root
+        ):
+            raise ValueError("root descriptor must be registered in the lineage.")
+
+        children_by_parent: dict[UUID, list[RecurrenceSegment]] = {
+            seg_id: [] for seg_id in retired_by_id
+        }
+        for seg in self.active_segments + self.retired_segments:
+            if seg.source is None:
+                if seg != self.root:
+                    raise ValueError(
+                        "Only the lineage root may omit a copy source edge."
+                    )
+                continue
+
+            parent = seg.source.source_segment
+            if (
+                parent.segment_id not in retired_by_id
+                or retired_by_id[parent.segment_id] != parent
+            ):
+                raise ValueError(
+                    "Every copied segment's source must be a retired lineage segment."
+                )
+            children_by_parent[parent.segment_id].append(seg)
+
+        for parent_id, parent in retired_by_id.items():
+            children = children_by_parent[parent_id]
+            if len(children) == 1:
+                if children[0].slice != parent.slice:
+                    raise ValueError(
+                        "Single child of a retired segment must preserve the entire "
+                        "parent slice."
+                    )
+            elif len(children) == 2:
+                first, second = (
+                    (children[0], children[1])
+                    if children[0].slice.start_index <= children[1].slice.start_index
+                    else (children[1], children[0])
+                )
+                if (
+                    first.slice.start_index != parent.slice.start_index
+                    or first.slice.end_index_exclusive != second.slice.start_index
+                    or second.slice.end_index_exclusive
+                    != parent.slice.end_index_exclusive
+                ):
+                    raise ValueError(
+                        "Two children of a retired segment must form an exact, "
+                        "contiguous, non-overlapping partition of the parent slice."
+                    )
+            else:
+                raise ValueError(
+                    "Every retired segment must have either one or two immediate "
+                    "children."
+                )
+
+        if self.active_segments[0].slice.start_index != self.root.slice.start_index:
+            raise ValueError(
+                "Active segments must start at the root slice start_index."
+            )
+        for prev_seg, next_seg in pairwise(self.active_segments):
+            if prev_seg.slice.end_index_exclusive != next_seg.slice.start_index:
+                raise ValueError(
+                    "Active segments must be ordered, contiguous, and non-overlapping."
+                )
+        if (
+            self.active_segments[-1].slice.end_index_exclusive
+            != self.root.slice.end_index_exclusive
+        ):
+            raise ValueError(
+                "Active segments must cover the complete original root slice."
+            )
+
+    @classmethod
+    def from_root(cls, root: RecurrenceSegment) -> "RecurrenceLineage":
+        return cls(root=root, active_segments=(root,), retired_segments=())
+
+    @property
+    def descriptors(self) -> Mapping[UUID, RecurrenceSegment]:
+        mapping: dict[UUID, RecurrenceSegment] = {
+            seg.segment_id: seg for seg in self.retired_segments
+        }
+        for seg in self.active_segments:
+            mapping[seg.segment_id] = seg
+        return MappingProxyType(mapping)
+
+    @property
+    def descriptor_ids(self) -> frozenset[UUID]:
+        return frozenset(
+            seg.segment_id for seg in self.active_segments + self.retired_segments
+        )
+
+    def active_segment_for_index(self, index: int) -> RecurrenceSegment:
+        resolved_index = _validate_non_bool_int(index, "index")
+        if resolved_index not in self.root.slice:
+            raise ValueError("index must lie within the lineage root slice.")
+
+        pos = (
+            bisect_right(
+                self.active_segments,
+                resolved_index,
+                key=lambda seg: seg.slice.start_index,
+            )
+            - 1
+        )
+        return self.active_segments[pos]
+
+    def nominal_date_at(self, index: int) -> date:
+        segment = self.active_segment_for_index(index)
+        return segment_nominal_date_at(segment, index)
+
+    def origin_coordinate_at(self, index: int) -> OccurrenceCoordinate:
+        segment = self.active_segment_for_index(index)
+        return map_copied_coordinate(segment, index)
+
+    def occurrence_identity_at(self, index: int) -> UUID:
+        segment = self.active_segment_for_index(index)
+        return resolve_occurrence_identity(segment, index)
+
+    def split_segment(
+        self,
+        segment_id: UUID,
+        split_index: int,
+        *,
+        earlier_segment_id: UUID | None = None,
+        later_segment_id: UUID,
+    ) -> "RecurrenceLineage":
+        return split_lineage_segment(
+            self,
+            segment_id,
+            split_index,
+            earlier_segment_id=earlier_segment_id,
+            later_segment_id=later_segment_id,
+        )
+
+
+def split_lineage_segment(
+    lineage: RecurrenceLineage,
+    segment_id: UUID,
+    split_index: int,
+    *,
+    earlier_segment_id: UUID | None = None,
+    later_segment_id: UUID,
+) -> RecurrenceLineage:
+    if not isinstance(lineage, RecurrenceLineage):
+        raise ValueError("lineage must be a RecurrenceLineage.")
+
+    target_id = _validate_uuid(segment_id, "segment_id")
+
+    active_pos: int | None = None
+    for idx, seg in enumerate(lineage.active_segments):
+        if seg.segment_id == target_id:
+            active_pos = idx
+            break
+
+    if active_pos is None:
+        if target_id in lineage.descriptor_ids:
+            raise ValueError("Cannot split a retired segment.")
+        raise ValueError("Unknown segment_id; segment is not active in this lineage.")
+
+    used_ids = lineage.descriptor_ids
+    resolved_later_id = _validate_uuid(later_segment_id, "later_segment_id")
+    if resolved_later_id in used_ids:
+        raise ValueError("later_segment_id cannot reuse a UUID already in the lineage.")
+
+    if earlier_segment_id is not None:
+        resolved_earlier_id = _validate_uuid(earlier_segment_id, "earlier_segment_id")
+        if resolved_earlier_id in used_ids:
+            raise ValueError(
+                "earlier_segment_id cannot reuse a UUID already in the lineage."
+            )
+    else:
+        resolved_earlier_id = None
+
+    target = lineage.active_segments[active_pos]
+    split_result = split_segment(
+        target,
+        split_index,
+        earlier_segment_id=resolved_earlier_id,
+        later_segment_id=resolved_later_id,
+    )
+
+    new_active = (
+        lineage.active_segments[:active_pos]
+        + split_result.children
+        + lineage.active_segments[active_pos + 1 :]
+    )
+    new_retired = lineage.retired_segments + (target,)
+
+    return RecurrenceLineage(
+        root=lineage.root,
+        active_segments=new_active,
+        retired_segments=new_retired,
+    )
