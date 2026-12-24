@@ -42,7 +42,12 @@ def _assert_structural_invariants(preview: StructuralMappingPreview) -> None:
     for slot in preview.target_slots:
         assert isinstance(slot.origin_coordinate, OccurrenceCoordinate)
         assert slot.origin_coordinate.segment_id == slot.origin_segment_id
+        assert slot.occurrence_id == derive_occurrence_identity(
+            slot.origin_segment_id, slot.origin_nominal_date
+        )
         if not slot.is_preserved:
+            assert slot.is_explicit_anchor is False
+            assert slot.origin_nominal_date == slot.nominal_date
             assert slot.origin_coordinate == OccurrenceCoordinate(
                 preview.target_segment_id, slot.target_index
             )
@@ -558,3 +563,320 @@ def test_rejects_invalid_inputs_uuids_rules_and_ranges() -> None:
                 target_slice=SegmentSlice(0, 4),
                 source_slice=out_of_bounds,
             )
+
+
+# ---------------------------------------------------------------------------
+# Explicit anchor remapping and conflict detection tests
+# ---------------------------------------------------------------------------
+
+JAN_1 = date(2027, 1, 1)
+
+
+def test_explicit_anchor_scenario_a_valid_move_preserves_birth_date_and_uuid() -> None:
+    # Source every 2 days: A0=Jan 1 (0), A1=Jan 3 (1), A2=Jan 5 (2)
+    source_rule = RecurrenceRule(Frequency.DAILY, JAN_1, 2, max_occurrences=3)
+    source = RecurrenceSegment(SEG_A, source_rule, SegmentSlice(0, 3))
+    original_a0_uuid = resolve_occurrence_identity(source, 0)
+    original_a1_uuid = resolve_occurrence_identity(source, 1)
+    original_a2_uuid = resolve_occurrence_identity(source, 2)
+
+    # Move A0 from Jan 1 -> Jan 2, daily target: Jan 2, Jan 3, Jan 4, Jan 5
+    target_rule = RecurrenceRule(
+        Frequency.DAILY, date(2027, 1, 2), 1, max_occurrences=4
+    )
+    preview = preview_structural_date_mapping(
+        source,
+        target_segment_id=SEG_TARGET,
+        target_rule=target_rule,
+        target_slice=SegmentSlice(0, 4),
+        explicit_anchor_source_index=0,
+    )
+
+    _assert_structural_invariants(preview)
+    assert preview.explicit_anchor_source_index == 0
+    assert preview.removed_source_slots == ()
+
+    # Slot 0: A0 moved to Jan 2, retaining Jan 1 birth date and unchanged UUID
+    slot_0 = preview.target_slots[0]
+    assert slot_0.target_index == 0
+    assert slot_0.is_preserved is True
+    assert slot_0.is_explicit_anchor is True
+    assert slot_0.source_index == 0
+    assert slot_0.origin_segment_id == SEG_A
+    assert slot_0.origin_coordinate == OccurrenceCoordinate(SEG_A, 0)
+    assert slot_0.origin_nominal_date == date(2027, 1, 1)
+    assert slot_0.nominal_date == date(2027, 1, 2)
+    assert slot_0.occurrence_id == original_a0_uuid
+
+    # Slot 1: A1 exact-date survivor on Jan 3
+    slot_1 = preview.target_slots[1]
+    assert slot_1.is_preserved is True
+    assert slot_1.is_explicit_anchor is False
+    assert slot_1.source_index == 1
+    assert slot_1.origin_nominal_date == date(2027, 1, 3)
+    assert slot_1.nominal_date == date(2027, 1, 3)
+    assert slot_1.occurrence_id == original_a1_uuid
+
+    # Slot 2: Jan 4 is genuinely new
+    slot_2 = preview.target_slots[2]
+    assert slot_2.is_preserved is False
+    assert slot_2.source_index is None
+    assert slot_2.origin_segment_id == SEG_TARGET
+    assert slot_2.origin_coordinate == OccurrenceCoordinate(SEG_TARGET, 2)
+    assert slot_2.origin_nominal_date == date(2027, 1, 4)
+    assert slot_2.nominal_date == date(2027, 1, 4)
+    assert slot_2.occurrence_id == derive_occurrence_identity(
+        SEG_TARGET, date(2027, 1, 4)
+    )
+
+    # Slot 3: A2 exact-date survivor on Jan 5
+    slot_3 = preview.target_slots[3]
+    assert slot_3.is_preserved is True
+    assert slot_3.is_explicit_anchor is False
+    assert slot_3.source_index == 2
+    assert slot_3.occurrence_id == original_a2_uuid
+
+
+def test_explicit_anchor_scenario_b_rejects_collision_with_other_source_slot() -> None:
+    # Source every 2 days: A0=Jan 1 (0), A1=Jan 3 (1), A2=Jan 5 (2)
+    source_rule = RecurrenceRule(Frequency.DAILY, JAN_1, 2, max_occurrences=3)
+    source = RecurrenceSegment(SEG_A, source_rule, SegmentSlice(0, 3))
+
+    # Moving A0 to Jan 3 collides with A1 -> must reject
+    colliding_target = RecurrenceRule(
+        Frequency.DAILY, date(2027, 1, 3), 2, max_occurrences=3
+    )
+    with pytest.raises(ValueError, match="collides with another source occurrence"):
+        preview_structural_date_mapping(
+            source,
+            target_segment_id=SEG_TARGET,
+            target_rule=colliding_target,
+            target_slice=SegmentSlice(0, 3),
+            explicit_anchor_source_index=0,
+        )
+
+    # Moving A1 backward to Jan 1 collides with A0 -> must reject
+    backward_collision = RecurrenceRule(Frequency.DAILY, JAN_1, 2, max_occurrences=3)
+    with pytest.raises(ValueError, match="collides with another source occurrence"):
+        preview_structural_date_mapping(
+            source,
+            target_segment_id=SEG_TARGET,
+            target_rule=backward_collision,
+            target_slice=SegmentSlice(0, 3),
+            explicit_anchor_source_index=1,
+        )
+
+    # Moving A0 onto its own date (Jan 1) is NOT a collision with another slot
+    same_date = preview_structural_date_mapping(
+        source,
+        target_segment_id=SEG_TARGET,
+        target_rule=backward_collision,
+        target_slice=SegmentSlice(0, 3),
+        explicit_anchor_source_index=0,
+    )
+    _assert_structural_invariants(same_date)
+    assert same_date.target_slots[0].is_explicit_anchor is True
+    assert same_date.target_slots[0].origin_nominal_date == JAN_1
+    assert same_date.target_slots[0].nominal_date == JAN_1
+
+
+def test_explicit_anchor_prevents_reuse_of_reserved_identity_on_later_slots() -> None:
+    # RA-09: A0=Jan 1 (0), A1=Jan 3 (1), A2=Jan 5 (2).
+    # Move A0 backward to Dec 31, 2026 with daily rule: Dec 31, Jan 1, Jan 2, Jan 3.
+    # Dec 31 consumes A0; Jan 1 (A0's old date) must NOT reuse A0's identity!
+    source_rule = RecurrenceRule(Frequency.DAILY, JAN_1, 2, max_occurrences=3)
+    source = RecurrenceSegment(SEG_A, source_rule, SegmentSlice(0, 3))
+    original_a0_uuid = resolve_occurrence_identity(source, 0)
+
+    target_rule = RecurrenceRule(
+        Frequency.DAILY, date(2026, 12, 31), 1, max_occurrences=4
+    )
+    preview = preview_structural_date_mapping(
+        source,
+        target_segment_id=SEG_TARGET,
+        target_rule=target_rule,
+        target_slice=SegmentSlice(0, 4),
+        explicit_anchor_source_index=0,
+    )
+
+    _assert_structural_invariants(preview)
+
+    # Target 0 (Dec 31) gets reserved A0 identity with original birth date Jan 1
+    assert preview.target_slots[0].is_explicit_anchor is True
+    assert preview.target_slots[0].source_index == 0
+    assert preview.target_slots[0].origin_nominal_date == JAN_1
+    assert preview.target_slots[0].nominal_date == date(2026, 12, 31)
+    assert preview.target_slots[0].occurrence_id == original_a0_uuid
+
+    # Target 1 (Jan 1) gets a NEW identity from SEG_TARGET instead of reusing A0
+    regenerated_old_date = preview.target_slots[1]
+    assert regenerated_old_date.nominal_date == JAN_1
+    assert regenerated_old_date.is_preserved is False
+    assert regenerated_old_date.source_index is None
+    assert regenerated_old_date.origin_segment_id == SEG_TARGET
+    assert regenerated_old_date.origin_coordinate == OccurrenceCoordinate(SEG_TARGET, 1)
+    assert regenerated_old_date.occurrence_id != original_a0_uuid
+    assert regenerated_old_date.occurrence_id == derive_occurrence_identity(
+        SEG_TARGET, JAN_1
+    )
+
+    # Target 3 (Jan 3) preserves A1; A2 (Jan 5) is removed
+    assert preview.target_slots[3].source_index == 1
+    assert preview.target_slots[3].occurrence_id == resolve_occurrence_identity(
+        source, 1
+    )
+    assert [r.source_index for r in preview.removed_source_slots] == [2]
+
+
+def test_explicit_anchor_rejects_survivor_order_conflicts() -> None:
+    # Source every 2 days: A0=Jan 1 (0), A1=Jan 3 (1), A2=Jan 5 (2)
+    source_rule = RecurrenceRule(Frequency.DAILY, JAN_1, 2, max_occurrences=3)
+    source = RecurrenceSegment(SEG_A, source_rule, SegmentSlice(0, 3))
+
+    # Move A1 (index 1, Jan 3) backward to Dec 31 before A0 (index 0, Jan 1):
+    # Target 0 (Dec 31) -> A1 (1), Target 1 (Jan 1) -> A0 (0 <= 1) -> order conflict!
+    reversing_rule = RecurrenceRule(
+        Frequency.DAILY, date(2026, 12, 31), 1, max_occurrences=3
+    )
+    with pytest.raises(ValueError, match="Survivor ordering conflict"):
+        preview_structural_date_mapping(
+            source,
+            target_segment_id=SEG_TARGET,
+            target_rule=reversing_rule,
+            target_slice=SegmentSlice(0, 3),
+            explicit_anchor_source_index=1,
+        )
+
+    # Move A2 (index 2, Jan 5) backward to Jan 2 (between A0 and A1):
+    # Target 0 (Jan 2) -> A2 (2), Target 1 (Jan 3) -> A1 (1 <= 2) -> order conflict!
+    mid_reverse_rule = RecurrenceRule(
+        Frequency.DAILY, date(2027, 1, 2), 1, max_occurrences=2
+    )
+    with pytest.raises(ValueError, match="Survivor ordering conflict"):
+        preview_structural_date_mapping(
+            source,
+            target_segment_id=SEG_TARGET,
+            target_rule=mid_reverse_rule,
+            target_slice=SegmentSlice(0, 2),
+            explicit_anchor_source_index=2,
+        )
+
+    # Valid forward move: A0 (Jan 1) moves to Jan 4 (unused), target Jan 4 & Jan 5:
+    # A0 (0) -> target 0, A2 (2) -> target 1 (0 < 2 order preserved), A1 (1) removed.
+    valid_forward_rule = RecurrenceRule(
+        Frequency.DAILY, date(2027, 1, 4), 1, max_occurrences=2
+    )
+    valid_forward = preview_structural_date_mapping(
+        source,
+        target_segment_id=SEG_TARGET,
+        target_rule=valid_forward_rule,
+        target_slice=SegmentSlice(0, 2),
+        explicit_anchor_source_index=0,
+    )
+    _assert_structural_invariants(valid_forward)
+    assert [
+        (s.source_index, s.target_index) for s in valid_forward.preserved_slots
+    ] == [
+        (0, 0),
+        (2, 1),
+    ]
+    assert [r.source_index for r in valid_forward.removed_source_slots] == [1]
+
+
+def test_explicit_anchor_copied_ancestry_nonzero_target_and_no_mutation() -> None:
+    # Multi-level copy lineage: A [0, 8) -> B [0, 2), C [2, 8) -> D [2, 6), E [6, 8)
+    daily_rule = RecurrenceRule(Frequency.DAILY, MON_JAN_4, 1, max_occurrences=8)
+    root_a = RecurrenceSegment(SEG_A, daily_rule, SegmentSlice(0, 8))
+    lineage = RecurrenceLineage.from_root(root_a)
+    lineage = lineage.split_segment(
+        SEG_A, 2, earlier_segment_id=SEG_B, later_segment_id=SEG_C
+    )
+    lineage = lineage.split_segment(
+        SEG_C, 6, earlier_segment_id=SEG_D, later_segment_id=SEG_E
+    )
+    seg_d = lineage.descriptors[SEG_D]  # [2, 6): Wed Jan 6 .. Sat Jan 9
+
+    before_active = lineage.active_segments
+    before_retired = lineage.retired_segments
+    before_ids = lineage.descriptor_ids
+
+    # Move D's first slot (index 2, Wed Jan 6) backward to Tue Jan 5 (index 1 in A,
+    # outside D's slice [2, 6)), using non-zero target_slice [1, 4) (Jan 5..7)
+    target_rule = RecurrenceRule(Frequency.DAILY, MON_JAN_4, 1, max_occurrences=6)
+    preview = preview_structural_date_mapping(
+        seg_d,
+        target_segment_id=SEG_TARGET,
+        target_rule=target_rule,
+        target_slice=SegmentSlice(1, 4),
+        explicit_anchor_source_index=2,
+    )
+
+    _assert_structural_invariants(preview)
+    # First slot of target_slice (index 1, Tue Jan 5) preserves root SEG_A's (SEG_A, 2)
+    anchor_slot = preview.target_slots[0]
+    assert anchor_slot.target_index == 1
+    assert anchor_slot.is_explicit_anchor is True
+    assert anchor_slot.source_index == 2
+    assert anchor_slot.origin_segment_id == SEG_A
+    assert anchor_slot.origin_coordinate == OccurrenceCoordinate(SEG_A, 2)
+    assert anchor_slot.origin_nominal_date == date(2027, 1, 6)
+    assert anchor_slot.nominal_date == date(2027, 1, 5)
+    assert anchor_slot.occurrence_id == lineage.occurrence_identity_at(2)
+
+    # Target index 2 (Wed Jan 6, old anchor date) gets fresh SEG_TARGET identity
+    assert preview.target_slots[1].is_preserved is False
+    assert preview.target_slots[1].origin_coordinate == OccurrenceCoordinate(
+        SEG_TARGET, 2
+    )
+    # Target index 3 (Thu Jan 7) preserves root SEG_A's (SEG_A, 3)
+    assert preview.target_slots[2].source_index == 3
+    assert preview.target_slots[2].origin_coordinate == OccurrenceCoordinate(SEG_A, 3)
+    assert preview.target_slots[2].occurrence_id == lineage.occurrence_identity_at(3)
+
+    # Failed colliding preview on D (index 2 moved to Thu Jan 7 = index 3 in D)
+    # leaves lineage and seg_d completely unchanged
+    with pytest.raises(ValueError, match="collides with another source occurrence"):
+        preview_structural_date_mapping(
+            seg_d,
+            target_segment_id=SEG_TARGET,
+            target_rule=target_rule,
+            target_slice=SegmentSlice(3, 5),
+            explicit_anchor_source_index=2,
+        )
+
+    assert lineage.active_segments == before_active
+    assert lineage.retired_segments == before_retired
+    assert lineage.descriptor_ids == before_ids
+
+
+@pytest.mark.parametrize(
+    "bad_anchor",
+    [-1, 0, 1, 4, 5, True, False, 2.0, "2"],
+    ids=[
+        "negative",
+        "before_segment_slice",
+        "before_narrowed_source_slice",
+        "at_exclusive_end_of_source_slice",
+        "past_source_slice",
+        "bool_true",
+        "bool_false",
+        "float",
+        "string",
+    ],
+)
+def test_explicit_anchor_rejects_invalid_and_out_of_slice_anchor_index(
+    bad_anchor: object,
+) -> None:
+    daily_rule = RecurrenceRule(Frequency.DAILY, MON_JAN_4, 1, max_occurrences=6)
+    source = RecurrenceSegment(SEG_A, daily_rule, SegmentSlice(1, 6))
+    target_rule = RecurrenceRule(Frequency.DAILY, MON_JAN_4, 2, max_occurrences=3)
+
+    with pytest.raises(ValueError):
+        preview_structural_date_mapping(
+            source,
+            target_segment_id=SEG_TARGET,
+            target_rule=target_rule,
+            target_slice=SegmentSlice(0, 3),
+            source_slice=SegmentSlice(2, 4),
+            explicit_anchor_source_index=bad_anchor,  # type: ignore[arg-type]
+        )
