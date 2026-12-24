@@ -326,6 +326,7 @@ class MultiSourceMappedTargetSlot:
     origin_coordinate: OccurrenceCoordinate
     source_coordinate: OccurrenceCoordinate | None
     source_order: int | None
+    is_explicit_anchor: bool = False
 
     @property
     def is_preserved(self) -> bool:
@@ -349,6 +350,7 @@ class MultiSourceMappingPreview:
     target_slice: SegmentSlice
     target_slots: tuple[MultiSourceMappedTargetSlot, ...]
     removed_source_slots: tuple[MultiSourceRemovedSlot, ...]
+    explicit_anchor_source_coordinate: OccurrenceCoordinate | None = None
 
     @property
     def preserved_slots(self) -> tuple[MultiSourceMappedTargetSlot, ...]:
@@ -365,6 +367,7 @@ def preview_multi_source_date_mapping(
     target_segment_id: UUID,
     target_rule: RecurrenceRule,
     target_slice: SegmentSlice,
+    explicit_anchor_source_coordinate: OccurrenceCoordinate | None = None,
 ) -> MultiSourceMappingPreview:
     if isinstance(sources, (str, bytes)):
         raise ValueError("sources must be a non-empty iterable of SourceSelection.")
@@ -377,15 +380,15 @@ def preview_multi_source_date_mapping(
     if not source_tuple:
         raise ValueError("sources must not be empty.")
 
-    seen_source_descriptor_ids: set[UUID] = set()
+    source_by_id: dict[UUID, tuple[int, SourceSelection]] = {}
     descriptor_registry: dict[UUID, RecurrenceSegment] = {}
-    for selection in source_tuple:
+    for source_order, selection in enumerate(source_tuple):
         if not isinstance(selection, SourceSelection):
             raise ValueError("sources must contain SourceSelection instances.")
         seg_id = selection.segment.segment_id
-        if seg_id in seen_source_descriptor_ids:
+        if seg_id in source_by_id:
             raise ValueError("Duplicate source segment descriptor in sources.")
-        seen_source_descriptor_ids.add(seg_id)
+        source_by_id[seg_id] = (source_order, selection)
 
         current: RecurrenceSegment | None = selection.segment
         while current is not None:
@@ -412,6 +415,32 @@ def preview_multi_source_date_mapping(
     if target_rule.nominal_date_at(target_slice.end_index_exclusive - 1) is None:
         raise ValueError("target_slice exceeds target_rule bounds.")
 
+    reserved_anchor_coord: OccurrenceCoordinate | None = None
+    reserved_anchor_order: int | None = None
+    reserved_anchor_selection: SourceSelection | None = None
+    if explicit_anchor_source_coordinate is not None:
+        if not isinstance(explicit_anchor_source_coordinate, OccurrenceCoordinate):
+            raise ValueError(
+                "explicit_anchor_source_coordinate must be an OccurrenceCoordinate."
+            )
+        anchor_entry = source_by_id.get(explicit_anchor_source_coordinate.segment_id)
+        if anchor_entry is None:
+            raise ValueError(
+                "explicit_anchor_source_coordinate segment is not in selected sources."
+            )
+        anchor_order, anchor_selection = anchor_entry
+        if (
+            explicit_anchor_source_coordinate.index
+            not in anchor_selection.selected_slice
+        ):
+            raise ValueError(
+                "explicit_anchor_source_coordinate index must lie within the "
+                "selected source slice."
+            )
+        reserved_anchor_coord = explicit_anchor_source_coordinate
+        reserved_anchor_order = anchor_order
+        reserved_anchor_selection = anchor_selection
+
     seen_source_occurrence_ids: set[UUID] = set()
     for selection in source_tuple:
         sel_slice = selection.selected_slice
@@ -435,62 +464,117 @@ def preview_multi_source_date_mapping(
         if nominal_date is None:
             raise ValueError("No nominal date exists at target_index.")
 
-        matches: list[tuple[int, SourceSelection, int]] = []
+        matches: list[tuple[int, SourceSelection, int, OccurrenceCoordinate]] = []
         for source_order, selection in enumerate(source_tuple):
             matched_index = _rule_index_for_exact_date(
                 selection.segment.rule, nominal_date
             )
             if matched_index is not None and matched_index in selection.selected_slice:
-                matches.append((source_order, selection, matched_index))
+                matches.append(
+                    (
+                        source_order,
+                        selection,
+                        matched_index,
+                        OccurrenceCoordinate(
+                            selection.segment.segment_id, matched_index
+                        ),
+                    )
+                )
 
-        if len(matches) > 1:
-            raise ValueError(
-                "Ambiguous target date matches multiple source occurrences."
+        if (
+            reserved_anchor_coord is not None
+            and reserved_anchor_order is not None
+            and reserved_anchor_selection is not None
+            and target_index == target_slice.start_index
+        ):
+            competing_matches = [m for m in matches if m[3] != reserved_anchor_coord]
+            if competing_matches:
+                raise ValueError(
+                    "Explicit anchor target date collides with another source "
+                    "occurrence."
+                )
+
+            last_matched_logical_pos = (
+                reserved_anchor_order,
+                reserved_anchor_coord.index,
             )
+            matched_source_coords.add(reserved_anchor_coord)
 
-        if len(matches) == 1:
-            source_order, matched_sel, matched_index = matches[0]
-            source_coord = OccurrenceCoordinate(
-                matched_sel.segment.segment_id, matched_index
+            origin_coord = map_copied_coordinate(
+                reserved_anchor_selection.segment, reserved_anchor_coord.index
             )
-            if source_coord in matched_source_coords:
-                raise ValueError("Duplicate source match violates one-to-one mapping.")
-
-            logical_pos = (source_order, matched_index)
-            if (
-                last_matched_logical_pos is not None
-                and logical_pos <= last_matched_logical_pos
-            ):
-                raise ValueError("Survivor ordering conflict across source segments.")
-
-            last_matched_logical_pos = logical_pos
-            matched_source_coords.add(source_coord)
-
-            origin_coord = map_copied_coordinate(matched_sel.segment, matched_index)
-            occ_id = resolve_occurrence_identity(matched_sel.segment, matched_index)
+            origin_nominal_date = segment_nominal_date_at(
+                reserved_anchor_selection.segment, reserved_anchor_coord.index
+            )
+            occ_id = resolve_occurrence_identity(
+                reserved_anchor_selection.segment, reserved_anchor_coord.index
+            )
             slot = MultiSourceMappedTargetSlot(
                 target_index=target_index,
                 nominal_date=nominal_date,
                 occurrence_id=occ_id,
                 origin_segment_id=origin_coord.segment_id,
-                origin_nominal_date=nominal_date,
+                origin_nominal_date=origin_nominal_date,
                 origin_coordinate=origin_coord,
-                source_coordinate=source_coord,
-                source_order=source_order,
+                source_coordinate=reserved_anchor_coord,
+                source_order=reserved_anchor_order,
+                is_explicit_anchor=True,
             )
         else:
-            occ_id = derive_occurrence_identity(target_segment_id, nominal_date)
-            origin_coord = OccurrenceCoordinate(target_segment_id, target_index)
-            slot = MultiSourceMappedTargetSlot(
-                target_index=target_index,
-                nominal_date=nominal_date,
-                occurrence_id=occ_id,
-                origin_segment_id=target_segment_id,
-                origin_nominal_date=nominal_date,
-                origin_coordinate=origin_coord,
-                source_coordinate=None,
-                source_order=None,
-            )
+            eligible_matches = [m for m in matches if m[3] != reserved_anchor_coord]
+            if len(eligible_matches) > 1:
+                raise ValueError(
+                    "Ambiguous target date matches multiple source occurrences."
+                )
+
+            if len(eligible_matches) == 1:
+                source_order, matched_sel, matched_index, source_coord = (
+                    eligible_matches[0]
+                )
+                if source_coord in matched_source_coords:
+                    raise ValueError(
+                        "Duplicate source match violates one-to-one mapping."
+                    )
+
+                logical_pos = (source_order, matched_index)
+                if (
+                    last_matched_logical_pos is not None
+                    and logical_pos <= last_matched_logical_pos
+                ):
+                    raise ValueError(
+                        "Survivor ordering conflict across source segments."
+                    )
+
+                last_matched_logical_pos = logical_pos
+                matched_source_coords.add(source_coord)
+
+                origin_coord = map_copied_coordinate(matched_sel.segment, matched_index)
+                occ_id = resolve_occurrence_identity(matched_sel.segment, matched_index)
+                slot = MultiSourceMappedTargetSlot(
+                    target_index=target_index,
+                    nominal_date=nominal_date,
+                    occurrence_id=occ_id,
+                    origin_segment_id=origin_coord.segment_id,
+                    origin_nominal_date=nominal_date,
+                    origin_coordinate=origin_coord,
+                    source_coordinate=source_coord,
+                    source_order=source_order,
+                    is_explicit_anchor=False,
+                )
+            else:
+                occ_id = derive_occurrence_identity(target_segment_id, nominal_date)
+                origin_coord = OccurrenceCoordinate(target_segment_id, target_index)
+                slot = MultiSourceMappedTargetSlot(
+                    target_index=target_index,
+                    nominal_date=nominal_date,
+                    occurrence_id=occ_id,
+                    origin_segment_id=target_segment_id,
+                    origin_nominal_date=nominal_date,
+                    origin_coordinate=origin_coord,
+                    source_coordinate=None,
+                    source_order=None,
+                    is_explicit_anchor=False,
+                )
 
         if occ_id in seen_target_occurrence_ids:
             raise ValueError("Duplicate occurrence identity in target mapping.")
@@ -524,4 +608,5 @@ def preview_multi_source_date_mapping(
         target_slice=target_slice,
         target_slots=tuple(target_slots),
         removed_source_slots=tuple(removed_source_slots),
+        explicit_anchor_source_coordinate=reserved_anchor_coord,
     )
