@@ -19,12 +19,12 @@ from verification.postgres.integrated_persistence import (
     list_schema_tables,
     register_account,
     revoke_all_sessions_integrated,
-    seed_series_with_completed_occurrence_and_reminder,
 )
 from verification.postgres.reminder_delivery_persistence import (
     UNIFIED_19_CANDIDATE_TABLES,
     ClaimDeniedError,
     InjectedReminderClaimFailureError,
+    InjectedTaskMutationFailureError,
     LateObservationError,
     ObservationContinuityError,
     TriggerSpec,
@@ -34,10 +34,13 @@ from verification.postgres.reminder_delivery_persistence import (
     compute_logical_trigger_digest,
     count_user_rows_19_tables,
     destroy_account_with_reminders_pg,
+    mutate_task_schedule_pg,
+    mutate_task_title_unrelated_pg,
     observe_reminder_trigger_pg,
     open_reminder_delivery_environment,
     resolve_all_day_trigger_utc,
 )
+from verification.recurrence.identity_oracle import derive_occurrence_identity
 
 
 def _uuid(n: int) -> UUID:
@@ -278,28 +281,69 @@ def test_fr04_two_zone_all_day_race_and_virtual_occurrence_claim(
         assert counts["tasks"] == 0
         assert counts["reminder_delivery_claims"] == 1
 
-        # 3. Virtual recurring occurrence (ZERO row in occurrence_states!)
-        #    can be observed and claimed cleanly with NO nonexistent FK!
-        seed_series_with_completed_occurrence_and_reminder(
-            harness.conn_a,
-            s,
-            user_id=USER_1,
-            series_id=SERIES_1,
-            segment_id=SEG_1,
-            occurrence_id=OCC_DONE,
-            category_id=None,
-            anchor_date=date(2027, 3, 1),
-            completed_at=T_BASE,
-            snapshot_start_at=datetime(2027, 3, 1, 9, 0, tzinfo=timezone.utc),
-            snapshot_due_at=datetime(2027, 3, 1, 10, 0, tzinfo=timezone.utc),
-        )
+        # 3. Canonical bounded virtual-occurrence resolver under root lock:
+        #    Seed an all-day weekly Mon/Wed/Fri series (anchor 2027-03-15 Mon,
+        #    ISO weekdays [1,3,5], count 4) with a segment-level 08:00 reminder
+        #    and an exclusion range covering slot 2 (Fri 2027-03-19).
+        #    Slot 0 = Mon Mar 15, Slot 1 = Wed Mar 17 (eligible virtual!),
+        #    Slot 2 = Fri Mar 19 (excluded by recurrence_exclusion_ranges!).
+        with harness.conn_a.cursor() as cur:
+            cur.execute(
+                sql.SQL(
+                    "INSERT INTO {s}.recurring_series (id, user_id, version) "
+                    "VALUES (%s, %s, 1)"
+                ).format(s=si),
+                (SERIES_1, USER_1),
+            )
+            cur.execute(
+                sql.SQL(
+                    """
+                    INSERT INTO {s}.recurrence_segments (
+                        id, user_id, series_id, active_order, title,
+                        frequency, interval_step, anchor_date,
+                        first_occurrence_date, weekdays, end_type, end_count,
+                        start_index, end_index_exclusive
+                    ) VALUES (
+                        %s, %s, %s, 0, 'MWF All-Day', 'weekly', 1, %s, %s,
+                        ARRAY[1, 3, 5], 'count', 4, 0, 4
+                    )
+                    """
+                ).format(s=si),
+                (SEG_1, USER_1, SERIES_1, date(2027, 3, 15), date(2027, 3, 15)),
+            )
+            cur.execute(
+                sql.SQL(
+                    """
+                    INSERT INTO {s}.reminders (
+                        id, user_id, task_id, segment_id, occurrence_id,
+                        offset_minutes, local_reminder_time
+                    ) VALUES (%s, %s, NULL, %s, NULL, NULL, TIME '08:00')
+                    """
+                ).format(s=si),
+                (uuid4(), USER_1, SEG_1),
+            )
+            cur.execute(
+                sql.SQL(
+                    """
+                    INSERT INTO {s}.recurrence_exclusion_ranges (
+                        id, user_id, series_id, source_segment_id,
+                        start_index, end_index_exclusive
+                    ) VALUES (%s, %s, %s, %s, 2, 3)
+                    """
+                ).format(s=si),
+                (uuid4(), USER_1, SERIES_1, SEG_1),
+            )
+        harness.conn_a.commit()
+
+        # Genuine virtual slot 1 (Wed 2027-03-17, ZERO row in occurrence_states!)
+        slot1_id = derive_occurrence_identity(SEG_1, date(2027, 3, 17))
         spec_virt = TriggerSpec(
             activity_kind="occurrence",
-            activity_id=OCC_VIRTUAL,
-            all_day_date=date(2027, 3, 15),
+            activity_id=slot1_id,
+            all_day_date=date(2027, 3, 17),
             local_reminder_time=time(8, 0),
         )
-        v_trig = resolve_all_day_trigger_utc(date(2027, 3, 15), time(8, 0), "UTC")
+        v_trig = resolve_all_day_trigger_utc(date(2027, 3, 17), time(8, 0), "UTC")
         observe_reminder_trigger_pg(
             harness.conn_b,
             s,
@@ -309,6 +353,7 @@ def test_fr04_two_zone_all_day_race_and_virtual_occurrence_claim(
             device_timezone="UTC",
             now=v_trig - timedelta(seconds=15),
             series_id=SERIES_1,
+            slot_index=1,
         )
         v_grant = claim_reminder_delivery_pg(
             harness.conn_b,
@@ -320,9 +365,108 @@ def test_fr04_two_zone_all_day_race_and_virtual_occurrence_claim(
             channel="in_app",
             now=v_trig + timedelta(seconds=5),
             series_id=SERIES_1,
+            slot_index=1,
         )
         assert v_grant.activity_kind == "occurrence"
-        assert v_grant.activity_id == OCC_VIRTUAL
+        assert v_grant.activity_id == slot1_id
+
+        # Negative virtual-occurrence authority cases under root lock:
+        # (a) Fabricated/random UUID rejected!
+        with pytest.raises(ClaimDeniedError) as fab_exc:
+            observe_reminder_trigger_pg(
+                harness.conn_b,
+                s,
+                session_key=sess_b.session_key,
+                observer_id=OBS_DEV_B,
+                spec=TriggerSpec(
+                    activity_kind="occurrence",
+                    activity_id=OCC_VIRTUAL,  # fabricated!
+                    all_day_date=date(2027, 3, 17),
+                    local_reminder_time=time(8, 0),
+                ),
+                device_timezone="UTC",
+                now=v_trig - timedelta(seconds=15),
+                series_id=SERIES_1,
+                slot_index=1,
+            )
+        assert fab_exc.value.code == "ACTIVITY_NOT_ELIGIBLE"
+
+        # (b) Range-excluded virtual slot 2 (Fri 2027-03-19) rejected!
+        slot2_excluded_id = derive_occurrence_identity(SEG_1, date(2027, 3, 19))
+        with pytest.raises(ClaimDeniedError) as excl_exc:
+            observe_reminder_trigger_pg(
+                harness.conn_b,
+                s,
+                session_key=sess_b.session_key,
+                observer_id=OBS_DEV_B,
+                spec=TriggerSpec(
+                    activity_kind="occurrence",
+                    activity_id=slot2_excluded_id,
+                    all_day_date=date(2027, 3, 19),
+                    local_reminder_time=time(8, 0),
+                ),
+                device_timezone="UTC",
+                now=v_trig - timedelta(seconds=15),
+                series_id=SERIES_1,
+                slot_index=2,
+            )
+        assert excl_exc.value.code == "ACTIVITY_NOT_ELIGIBLE"
+
+        # (c) Out-of-slice / past-end_count slot 99 rejected!
+        with pytest.raises(ClaimDeniedError) as oob_exc:
+            observe_reminder_trigger_pg(
+                harness.conn_b,
+                s,
+                session_key=sess_b.session_key,
+                observer_id=OBS_DEV_B,
+                spec=spec_virt,
+                device_timezone="UTC",
+                now=v_trig - timedelta(seconds=15),
+                series_id=SERIES_1,
+                slot_index=99,
+            )
+        assert oob_exc.value.code == "ACTIVITY_NOT_ELIGIBLE"
+
+        # (d) Stale/mismatched effective reminder time (09:00 vs 08:00) rejected!
+        with pytest.raises(ClaimDeniedError) as stale_rem_exc:
+            observe_reminder_trigger_pg(
+                harness.conn_b,
+                s,
+                session_key=sess_b.session_key,
+                observer_id=OBS_DEV_B,
+                spec=TriggerSpec(
+                    activity_kind="occurrence",
+                    activity_id=slot1_id,
+                    all_day_date=date(2027, 3, 17),
+                    local_reminder_time=time(9, 0),  # stale!
+                ),
+                device_timezone="UTC",
+                now=v_trig - timedelta(seconds=15),
+                series_id=SERIES_1,
+                slot_index=1,
+            )
+        assert stale_rem_exc.value.code == "TRIGGER_CONTEXT_STALE"
+
+        # (e) Missing segment reminder (reminder disabled) rejected!
+        with harness.conn_a.cursor() as cur:
+            cur.execute(
+                sql.SQL("DELETE FROM {s}.reminders WHERE segment_id = %s").format(s=si),
+                (SEG_1,),
+            )
+        harness.conn_a.commit()
+        with pytest.raises(ClaimDeniedError) as no_rem_exc:
+            observe_reminder_trigger_pg(
+                harness.conn_b,
+                s,
+                session_key=sess_b.session_key,
+                observer_id=OBS_DEV_B,
+                spec=spec_virt,
+                device_timezone="UTC",
+                now=v_trig - timedelta(seconds=15),
+                series_id=SERIES_1,
+                slot_index=1,
+            )
+        assert no_rem_exc.value.code == "ACTIVITY_NOT_ELIGIBLE"
 
 
 def test_timed_claim_continuity_semantic_generation_and_rollback(
@@ -363,12 +507,11 @@ def test_timed_claim_continuity_semantic_generation_and_rollback(
             now=T_BASE,
             task_id=TASK_1,
         )
-        spec_g1 = TriggerSpec(
+        spec_a = TriggerSpec(
             activity_kind="task",
             activity_id=TASK_1,
             effective_start_utc=start_utc,
             offset_minutes=15,
-            semantic_generation=1,
         )
 
         # 1. Post-trigger first observation rejected!
@@ -378,90 +521,179 @@ def test_timed_claim_continuity_semantic_generation_and_rollback(
                 s,
                 session_key=sess.session_key,
                 observer_id=OBS_DEV_A,
-                spec=spec_g1,
+                spec=spec_a,
                 device_timezone="UTC",
                 now=trig_utc,
             )
 
-        # 2. Valid pre-trigger observation at T-40s + contiguous renewal at T-20s
+        # 2. Valid pre-trigger observation at T-40s (persisted DB gen=1)
         obs1 = observe_reminder_trigger_pg(
             harness.conn_a,
             s,
             session_key=sess.session_key,
             observer_id=OBS_DEV_A,
-            spec=spec_g1,
+            spec=spec_a,
             device_timezone="UTC",
             now=trig_utc - timedelta(seconds=40),
         )
+        assert obs1.authoritative_generation == 1
+
+        # 3. Mutation rollback control: failed A->B reschedule rolls back DB
+        #    gen (stays 1), so renewal with original obs1 + spec_a STILL SUCCEEDS!
+        start_b = start_utc + timedelta(hours=1)
+        with pytest.raises(InjectedTaskMutationFailureError):
+            mutate_task_schedule_pg(
+                harness.conn_a,
+                s,
+                session_key=sess.session_key,
+                task_id=TASK_1,
+                new_start_at=start_b,
+                new_due_at=start_b + timedelta(hours=1),
+                now=trig_utc - timedelta(seconds=35),
+                fail_before_commit=True,
+            )
         obs2 = observe_reminder_trigger_pg(
             harness.conn_a,
             s,
             session_key=sess.session_key,
             observer_id=OBS_DEV_A,
-            spec=spec_g1,
+            spec=spec_a,
+            device_timezone="UTC",
+            now=trig_utc - timedelta(seconds=30),
+            is_renewal=True,
+        )
+        assert obs2.observation_id == obs1.observation_id
+        assert obs2.authoritative_generation == 1
+
+        # 4. Unrelated edit control: renaming title bumps version (1->2) ONLY,
+        #    keeping persisted reminder_semantic_generation=1 -> renewal passes!
+        ver_u, gen_u = mutate_task_title_unrelated_pg(
+            harness.conn_a,
+            s,
+            session_key=sess.session_key,
+            task_id=TASK_1,
+            new_title="Dentist (Confirmed)",
+            now=trig_utc - timedelta(seconds=25),
+        )
+        assert (ver_u, gen_u) == (2, 1)
+        obs3 = observe_reminder_trigger_pg(
+            harness.conn_a,
+            s,
+            session_key=sess.session_key,
+            observer_id=OBS_DEV_A,
+            spec=spec_a,
             device_timezone="UTC",
             now=trig_utc - timedelta(seconds=20),
             is_renewal=True,
         )
-        assert obs2.observation_id == obs1.observation_id
+        assert obs3.observation_id == obs1.observation_id
 
-        # 3. A->B->A mutation bumps semantic_generation=2 -> stale continuity rejected!
-        spec_g2 = TriggerSpec(
-            activity_kind="task",
-            activity_id=TASK_1,
-            effective_start_utc=start_utc,
-            offset_minutes=15,
-            semantic_generation=2,
+        # 5. REAL committed PostgreSQL A -> B -> A schedule mutations!
+        #    State A (19:00, gen=1) -> State B (20:00, gen=2) -> State A (19:00, gen=3).
+        #    Caller still holds the EXACT SAME `spec_a` and old `obs1`!
+        ver_b, gen_b = mutate_task_schedule_pg(
+            harness.conn_b,
+            s,
+            session_key=sess.session_key,
+            task_id=TASK_1,
+            new_start_at=start_b,
+            new_due_at=start_b + timedelta(hours=1),
+            now=trig_utc - timedelta(seconds=18),
         )
+        assert (ver_b, gen_b) == (3, 2)
+
+        ver_a2, gen_a2 = mutate_task_schedule_pg(
+            harness.conn_b,
+            s,
+            session_key=sess.session_key,
+            task_id=TASK_1,
+            new_start_at=start_utc,
+            new_due_at=start_utc + timedelta(hours=1),
+            now=trig_utc - timedelta(seconds=16),
+        )
+        assert (ver_a2, gen_a2) == (4, 3)
+
+        # BOTH renewal AND claim with the old observation + original spec_a FAIL!
         with pytest.raises(ObservationContinuityError):
             observe_reminder_trigger_pg(
                 harness.conn_a,
                 s,
                 session_key=sess.session_key,
                 observer_id=OBS_DEV_A,
-                spec=spec_g2,
+                spec=spec_a,
                 device_timezone="UTC",
-                now=trig_utc - timedelta(seconds=10),
+                now=trig_utc - timedelta(seconds=12),
                 is_renewal=True,
             )
-
-        # 4. Outside grace window (T+60s exact is excluded: [trigger, trigger+60s))
-        with pytest.raises(ClaimDeniedError) as grace_exc:
-            claim_reminder_delivery_pg(
-                harness.conn_a,
-                s,
-                session_key=sess.session_key,
-                observer_id=OBS_DEV_A,
-                spec=spec_g1,
-                device_timezone="UTC",
-                channel="in_app",
-                now=trig_utc + timedelta(seconds=60),
-            )
-        assert grace_exc.value.code == "OUTSIDE_GRACE_WINDOW"
-
-        # 5. Broken continuity (>30s gap after T-20s -> expires at T+10s;
-        #    attempting claim at T+15s fails continuity!)
         with pytest.raises(ObservationContinuityError):
             claim_reminder_delivery_pg(
                 harness.conn_a,
                 s,
                 session_key=sess.session_key,
                 observer_id=OBS_DEV_A,
-                spec=spec_g1,
+                spec=spec_a,
                 device_timezone="UTC",
                 channel="in_app",
-                now=trig_utc + timedelta(seconds=15),
+                now=trig_utc + timedelta(seconds=2),
+            )
+        assert (
+            count_user_rows_19_tables(harness.conn_b, s, user_id=USER_1)[
+                "reminder_delivery_claims"
+            ]
+            == 0
+        )
+
+        # 6. Positive fresh pre-trigger observation at gen=3 (T-10s) ->
+        #    grace checks, broken-gap check, claim rollback & valid claim!
+        fresh_obs = observe_reminder_trigger_pg(
+            harness.conn_a,
+            s,
+            session_key=sess.session_key,
+            observer_id=OBS_DEV_A,
+            spec=spec_a,
+            device_timezone="UTC",
+            now=trig_utc - timedelta(seconds=10),
+        )
+        assert fresh_obs.authoritative_generation == 3
+        assert fresh_obs.observation_id != obs1.observation_id
+
+        # Outside grace window (T+60s exact is excluded: [trigger, trigger+60s))
+        with pytest.raises(ClaimDeniedError) as grace_exc:
+            claim_reminder_delivery_pg(
+                harness.conn_a,
+                s,
+                session_key=sess.session_key,
+                observer_id=OBS_DEV_A,
+                spec=spec_a,
+                device_timezone="UTC",
+                channel="in_app",
+                now=trig_utc + timedelta(seconds=60),
+            )
+        assert grace_exc.value.code == "OUTSIDE_GRACE_WINDOW"
+
+        # Broken continuity (>30s gap after T-10s -> expires at T+20s;
+        # claiming at T+25s fails continuity!)
+        with pytest.raises(ObservationContinuityError):
+            claim_reminder_delivery_pg(
+                harness.conn_a,
+                s,
+                session_key=sess.session_key,
+                observer_id=OBS_DEV_A,
+                spec=spec_a,
+                device_timezone="UTC",
+                channel="in_app",
+                now=trig_utc + timedelta(seconds=25),
             )
 
-        # 6. Pre-commit failure on valid claim at T+5s rolls back completely
-        #    (ZERO consumed claim left behind!), so retry succeeds cleanly!
+        # Pre-commit failure on valid claim at T+5s rolls back completely
+        # (ZERO consumed claim left behind!), so retry succeeds cleanly!
         with pytest.raises(InjectedReminderClaimFailureError):
             claim_reminder_delivery_pg(
                 harness.conn_a,
                 s,
                 session_key=sess.session_key,
                 observer_id=OBS_DEV_A,
-                spec=spec_g1,
+                spec=spec_a,
                 device_timezone="UTC",
                 channel="in_app",
                 now=trig_utc + timedelta(seconds=5),
@@ -479,7 +711,7 @@ def test_timed_claim_continuity_semantic_generation_and_rollback(
             s,
             session_key=sess.session_key,
             observer_id=OBS_DEV_A,
-            spec=spec_g1,
+            spec=spec_a,
             device_timezone="UTC",
             channel="in_app",
             now=trig_utc + timedelta(seconds=5),
