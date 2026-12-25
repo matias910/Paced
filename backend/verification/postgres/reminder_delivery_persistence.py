@@ -62,6 +62,12 @@ from verification.postgres.integrated_persistence import (
     open_integrated_persistence_environment,
 )
 from verification.recurrence.identity_oracle import derive_occurrence_identity
+from verification.recurrence.rank_select_oracle import (
+    index_for_exact_date,
+    monthly_index_for_exact_date,
+    weekly_index_for_exact_date,
+    yearly_index_for_exact_date,
+)
 from verification.recurrence.segment_oracle import Frequency, RecurrenceRule
 
 # Verification-only HMAC keys (NEVER used in production!)
@@ -473,6 +479,161 @@ def _rule_from_segment_row(row: tuple[Any, ...]) -> RecurrenceRule:
     )
 
 
+def _exact_index_for_date(rule: RecurrenceRule, target_date: date) -> int | None:
+    """Delegate O(1) exact date -> index lookup to verified V01 rank/select oracle."""
+    if rule.frequency == Frequency.DAILY:
+        return index_for_exact_date(
+            rule.start_date,
+            rule.interval,
+            target_date,
+            end_date=rule.end_date,
+            max_occurrences=rule.max_occurrences,
+        )
+    if rule.frequency == Frequency.WEEKLY:
+        return weekly_index_for_exact_date(
+            rule.start_date,
+            rule.interval,
+            target_date,
+            weekdays=rule.weekdays,
+            end_date=rule.end_date,
+            max_occurrences=rule.max_occurrences,
+        )
+    if rule.frequency == Frequency.MONTHLY:
+        return monthly_index_for_exact_date(
+            rule.start_date,
+            rule.interval,
+            target_date,
+            end_date=rule.end_date,
+            max_occurrences=rule.max_occurrences,
+        )
+    return yearly_index_for_exact_date(
+        rule.start_date,
+        rule.interval,
+        target_date,
+        end_date=rule.end_date,
+        max_occurrences=rule.max_occurrences,
+    )
+
+
+def _resolve_canonical_provenance(
+    *,
+    live_seg_id: UUID,
+    slot_index: int,
+    nominal_date: date,
+    segs_by_id: dict[UUID, tuple[Any, ...]],
+    edges_by_target: dict[UUID, list[tuple[Any, ...]]],
+    max_depth: int = MAX_PROVENANCE_DEPTH,
+) -> tuple[UUID, set[tuple[UUID, int]]]:
+    """Resolve canonical UUIDv5 & all visited ancestor coordinates fail-closed.
+
+    - Supports `copy`, `date`, and `explicit_anchor` provenance modes; fails
+      closed on any unsupported mode.
+    - Explores ALL matching parent edges (never stops at first match):
+      convergent paths to the same canonical birth origin deduplicate cleanly,
+      while distinct origins fail closed with `AMBIGUOUS_PROVENANCE`.
+    - Explicitly fails closed with `PROVENANCE_DEPTH_EXCEEDED` if a matching
+      parent exists beyond `max_depth` (never truncates silently).
+    """
+    terminal_origins: set[tuple[UUID, UUID, date]] = set()
+    visited_coords: set[tuple[UUID, int]] = set()
+    rules_cache: dict[UUID, RecurrenceRule] = {}
+
+    def _get_rule(seg_id: UUID) -> RecurrenceRule:
+        rule = rules_cache.get(seg_id)
+        if rule is None:
+            rule = _rule_from_segment_row(segs_by_id[seg_id][:13])
+            rules_cache[seg_id] = rule
+        return rule
+
+    stack: list[tuple[UUID, int, date, int, tuple[tuple[UUID, int], ...]]] = [
+        (live_seg_id, slot_index, nominal_date, 0, ((live_seg_id, slot_index),))
+    ]
+    while stack:
+        cur_seg, cur_idx, cur_date, depth, path = stack.pop()
+        visited_coords.add((cur_seg, cur_idx))
+
+        parents: list[tuple[UUID, int, date]] = []
+        for edge in edges_by_target.get(cur_seg, ()):
+            _t_seg, src_seg, src_s, src_e, tgt_s, tgt_e, mode = edge
+            if cur_idx < int(tgt_s) or (tgt_e is not None and cur_idx >= int(tgt_e)):
+                continue
+            if src_seg not in segs_by_id:
+                raise ClaimDeniedError(
+                    code="AMBIGUOUS_PROVENANCE",
+                    detail="Provenance edge references missing source segment.",
+                )
+            src_rule = _get_rule(src_seg)
+            if mode == "copy":
+                cand_idx = int(src_s) + (cur_idx - int(tgt_s))
+                if cand_idx < int(src_s) or (
+                    src_e is not None and cand_idx >= int(src_e)
+                ):
+                    continue
+                cand_d = src_rule.nominal_date_at(cand_idx)
+                if cand_d is not None:
+                    parents.append((src_seg, cand_idx, cand_d))
+            elif mode == "explicit_anchor":
+                if cur_idx != int(tgt_s):
+                    continue
+                cand_idx = int(src_s)
+                if src_e is not None and cand_idx >= int(src_e):
+                    continue
+                cand_d = src_rule.nominal_date_at(cand_idx)
+                if cand_d is not None:
+                    parents.append((src_seg, cand_idx, cand_d))
+            elif mode == "date":
+                cand_idx = _exact_index_for_date(src_rule, cur_date)
+                if cand_idx is None:
+                    continue
+                if cand_idx < int(src_s) or (
+                    src_e is not None and cand_idx >= int(src_e)
+                ):
+                    continue
+                cand_d = src_rule.nominal_date_at(cand_idx)
+                if cand_d == cur_date:
+                    parents.append((src_seg, cand_idx, cand_d))
+            else:
+                raise ClaimDeniedError(
+                    code="UNSUPPORTED_PROVENANCE",
+                    detail=f"Unsupported provenance match_mode: {mode!r}.",
+                )
+
+        if not parents:
+            occ_id = derive_occurrence_identity(cur_seg, cur_date)
+            terminal_origins.add((occ_id, cur_seg, cur_date))
+            continue
+
+        if depth >= max_depth:
+            raise ClaimDeniedError(
+                code="PROVENANCE_DEPTH_EXCEEDED",
+                detail=f"Provenance chain exceeded max_depth={max_depth}.",
+            )
+
+        for p_seg, p_idx, p_date in parents:
+            if (p_seg, p_idx) in path:
+                raise ClaimDeniedError(
+                    code="AMBIGUOUS_PROVENANCE",
+                    detail="Cycle detected in provenance graph.",
+                )
+            stack.append((p_seg, p_idx, p_date, depth + 1, (*path, (p_seg, p_idx))))
+
+    if not terminal_origins:
+        raise ClaimDeniedError(
+            code="ACTIVITY_NOT_ELIGIBLE",
+            detail="Could not resolve canonical birth origin.",
+        )
+    if len(terminal_origins) > 1:
+        raise ClaimDeniedError(
+            code="AMBIGUOUS_PROVENANCE",
+            detail=(
+                f"Ambiguous provenance: {len(terminal_origins)} distinct "
+                "canonical origins matched live slot."
+            ),
+        )
+    canonical_occ_id, _origin_seg, _origin_date = next(iter(terminal_origins))
+    return canonical_occ_id, visited_coords
+
+
 def _resolve_virtual_occurrence_under_root_lock(
     cur: psycopg.Cursor[Any],
     schema_name: str,
@@ -481,6 +642,7 @@ def _resolve_virtual_occurrence_under_root_lock(
     series_id: UUID,
     slot_index: int,
     spec: TriggerSpec,
+    max_provenance_depth: int = MAX_PROVENANCE_DEPTH,
 ) -> int:
     """Authoritatively resolve a live occurrence under Rank 5 root lock.
 
@@ -488,10 +650,11 @@ def _resolve_virtual_occurrence_under_root_lock(
     1. Owning `recurring_series` exists and locks it `FOR SHARE`.
     2. `slot_index` lies inside a live `recurrence_segments` slice and yields
        an actual nominal date via O(1) `RecurrenceRule.nominal_date_at`.
-    3. Canonical provenance chain (`recurrence_segment_sources`) derives the
-       exact canonical UUIDv5 (`derive_occurrence_identity`) matching
-       `spec.activity_id` (rejecting fabricated or mismatched IDs).
-    4. No coordinate in the provenance chain is excluded by
+    3. Canonical provenance graph (`copy`, `date`, `explicit_anchor`) resolves
+       unambiguously within `max_provenance_depth` to ONE canonical UUIDv5
+       matching `spec.activity_id` (rejecting fabricated, ambiguous, or
+       over-deep provenance fail-closed).
+    4. No coordinate across any resolved ancestry path is excluded by
        `recurrence_exclusion_ranges`.
     5. Optional `occurrence_states` row is not suppressed/completed/reminder-off.
     6. Effective schedule and effective reminder (occurrence custom or live
@@ -563,7 +726,7 @@ def _resolve_virtual_occurrence_under_root_lock(
             detail=f"slot_index={slot_index} exceeds rule termination bounds.",
         )
 
-    # Walk canonical provenance via recurrence_segment_sources (bounded depth)
+    # Walk canonical provenance graph via recurrence_segment_sources
     cur.execute(
         sql.SQL(
             """
@@ -581,54 +744,21 @@ def _resolve_virtual_occurrence_under_root_lock(
     for edge in cur.fetchall():
         edges_by_target.setdefault(edge[0], []).append(edge)
 
-    chain: list[tuple[UUID, int, date]] = [(live_seg_id, slot_index, nominal_d)]
-    cur_seg_id, cur_idx, cur_date = live_seg_id, slot_index, nominal_d
-    for _ in range(MAX_PROVENANCE_DEPTH):
-        matched_parent: tuple[UUID, int, date] | None = None
-        for edge in edges_by_target.get(cur_seg_id, ()):
-            (
-                _t_seg,
-                src_seg,
-                src_s,
-                src_e,
-                tgt_s,
-                tgt_e,
-                mode,
-            ) = edge
-            if cur_idx < int(tgt_s) or (tgt_e is not None and cur_idx >= int(tgt_e)):
-                continue
-            src_row = segs_by_id.get(src_seg)
-            if src_row is None:
-                continue
-            src_rule = _rule_from_segment_row(src_row[:13])
-            if mode == "copy":
-                cand_idx = int(src_s) + (cur_idx - int(tgt_s))
-                if src_e is not None and cand_idx >= int(src_e):
-                    continue
-                cand_d = src_rule.nominal_date_at(cand_idx)
-                if cand_d is not None:
-                    matched_parent = (src_seg, cand_idx, cand_d)
-                    break
-            elif mode == "explicit_anchor":
-                if cur_idx == int(tgt_s):
-                    cand_d = src_rule.nominal_date_at(int(src_s))
-                    if cand_d is not None:
-                        matched_parent = (src_seg, int(src_s), cand_d)
-                        break
-        if matched_parent is None:
-            break
-        chain.append(matched_parent)
-        cur_seg_id, cur_idx, cur_date = matched_parent
-
-    origin_seg_id, _origin_idx, origin_date = chain[-1]
-    canonical_occ_id = derive_occurrence_identity(origin_seg_id, origin_date)
+    canonical_occ_id, visited_coords = _resolve_canonical_provenance(
+        live_seg_id=live_seg_id,
+        slot_index=slot_index,
+        nominal_date=nominal_d,
+        segs_by_id=segs_by_id,
+        edges_by_target=edges_by_target,
+        max_depth=max_provenance_depth,
+    )
     if canonical_occ_id != spec.activity_id:
         raise ClaimDeniedError(
             code="ACTIVITY_NOT_ELIGIBLE",
             detail="Fabricated or mismatched occurrence UUID for live slot.",
         )
 
-    # Check recurrence_exclusion_ranges across EVERY coordinate in provenance chain
+    # Check recurrence_exclusion_ranges across EVERY resolved ancestry coordinate
     cur.execute(
         sql.SQL(
             """
@@ -640,7 +770,7 @@ def _resolve_virtual_occurrence_under_root_lock(
         (owner_id, series_id),
     )
     exclusions = cur.fetchall()
-    for seg_id, idx, _dt in chain:
+    for seg_id, idx in visited_coords:
         for ex_seg, ex_s, ex_e in exclusions:
             if ex_seg == seg_id and idx >= int(ex_s):
                 if ex_e is None or idx < int(ex_e):
@@ -734,6 +864,7 @@ def _lock_and_verify_live_activity_rank5(
     spec: TriggerSpec,
     series_id: UUID | None,
     slot_index: int | None,
+    max_provenance_depth: int = MAX_PROVENANCE_DEPTH,
 ) -> int:
     """Rank 5: Lock owning task or series `FOR SHARE` & return DB generation."""
     s = sql.Identifier(validate_isolated_schema_name(schema_name))
@@ -791,6 +922,7 @@ def _lock_and_verify_live_activity_rank5(
         series_id=series_id,
         slot_index=slot_index,
         spec=spec,
+        max_provenance_depth=max_provenance_depth,
     )
 
 
@@ -893,6 +1025,7 @@ def observe_reminder_trigger_pg(
     is_renewal: bool = False,
     series_id: UUID | None = None,
     slot_index: int | None = None,
+    max_provenance_depth: int = MAX_PROVENANCE_DEPTH,
     after_rank6_lock_hook: Callable[[UUID], None] | None = None,
 ) -> ObservationRecord:
     """Rank 1 -> 2 -> 5 -> 6 pre-trigger observation or contiguous renewal."""
@@ -913,6 +1046,7 @@ def observe_reminder_trigger_pg(
                 spec=spec,
                 series_id=series_id,
                 slot_index=slot_index,
+                max_provenance_depth=max_provenance_depth,
             )
             trig_digest = compute_logical_trigger_digest(owner_id, spec)
             ctx_digest = compute_context_digest(
@@ -1052,6 +1186,7 @@ def claim_reminder_delivery_pg(
     now: datetime,
     series_id: UUID | None = None,
     slot_index: int | None = None,
+    max_provenance_depth: int = MAX_PROVENANCE_DEPTH,
     after_rank1_hook: Callable[[UUID, int], None] | None = None,
     after_claim_insert_hook: Callable[[UUID], None] | None = None,
     fail_before_commit: bool = False,
@@ -1092,6 +1227,7 @@ def claim_reminder_delivery_pg(
                 spec=spec,
                 series_id=series_id,
                 slot_index=slot_index,
+                max_provenance_depth=max_provenance_depth,
             )
 
             # Validate strict grace window [trigger_at, trigger_at + 60s)
