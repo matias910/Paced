@@ -1,9 +1,10 @@
-"""PostgreSQL recurrence provenance and exclusion query verification (V13).
+"""PostgreSQL recurrence provenance and exclusion query verification (V13 / #129).
 
-Translates Paced's recurrence ancestry DAG, nested slice clipping, convergent
-path deduplication, ambiguity detection, and finite/indefinite exclusion range
-evaluation into pure PostgreSQL queries over isolated ephemeral schemas with
-zero permanent occurrence materialization.
+Translates Paced's recurrence ancestry DAG, nested slice clipping, shifted
+explicit-anchor date mapping, convergent path deduplication, ambiguity and
+incompleteness detection, and finite/indefinite exclusion range evaluation into
+pure PostgreSQL queries over isolated ephemeral schemas with zero permanent
+occurrence materialization.
 """
 
 from collections.abc import Iterable, Sequence
@@ -23,8 +24,20 @@ class AmbiguousProvenanceError(ValueError):
     """Raised when a PostgreSQL provenance query detects multiple birth origins."""
 
 
+class IncompleteProvenanceError(ValueError):
+    """Raised when provenance data is missing, truncated, cyclic, or inconsistent."""
+
+
 @dataclass(frozen=True, slots=True)
 class ProvenanceQueryCandidate:
+    segment_id: UUID
+    slot_index: int
+    nominal_date: date
+
+
+@dataclass(frozen=True, slots=True)
+class BatchProvenanceQueryCandidate:
+    series_id: UUID
     segment_id: UUID
     slot_index: int
     nominal_date: date
@@ -44,6 +57,8 @@ class PostgresProvenanceResolution:
     origin_count: int
     matching_exclusion_count: int
     max_depth: int
+    series_id: UUID | None = None
+    excluded_by_unbounded_tail: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,52 +71,22 @@ class ExplainPlanMetrics:
     raw_plan: dict[str, Any]
 
 
-def create_provenance_schema_objects(
+def create_provenance_support_objects(
     conn: psycopg.Connection[Any],
     schema_name: str,
+    *,
+    commit: bool = True,
 ) -> None:
-    """Create disposable V13 provenance/exclusion tables, constraints, indexes,
-    and pure SQL calendar rank helper inside the isolated ephemeral schema.
+    """Create shared provenance edge table and immutable SQL calendar functions.
+
+    Assumes `{schema_name}.recurring_series` and `{schema_name}.recurrence_segments`
+    already exist in the isolated ephemeral schema.
     """
     schema_id = sql.Identifier(schema_name)
     with conn.cursor() as cur:
         cur.execute(
             sql.SQL(
                 """
-                CREATE TABLE {s}.recurring_series (
-                    id UUID PRIMARY KEY,
-                    user_id UUID NOT NULL,
-                    version BIGINT NOT NULL CHECK (version >= 1),
-                    UNIQUE (user_id, id)
-                );
-
-                CREATE TABLE {s}.recurrence_segments (
-                    id UUID PRIMARY KEY,
-                    user_id UUID NOT NULL,
-                    series_id UUID NOT NULL,
-                    active_order INT NULL CHECK (
-                        active_order IS NULL OR active_order >= 0
-                    ),
-                    start_index INT NOT NULL CHECK (start_index >= 0),
-                    end_index_exclusive INT NULL CHECK (
-                        end_index_exclusive IS NULL
-                        OR end_index_exclusive > start_index
-                    ),
-                    frequency TEXT NOT NULL CHECK (
-                        frequency IN ('daily', 'weekly', 'monthly', 'yearly')
-                    ),
-                    interval_step INT NOT NULL CHECK (interval_step BETWEEN 1 AND 99),
-                    anchor_date DATE NOT NULL,
-                    weekdays INT[] NULL,
-                    UNIQUE (user_id, series_id, id),
-                    FOREIGN KEY (user_id, series_id)
-                        REFERENCES {s}.recurring_series (user_id, id)
-                );
-
-                CREATE UNIQUE INDEX segments_live_order_uq
-                    ON {s}.recurrence_segments (series_id, active_order)
-                    WHERE active_order IS NOT NULL;
-
                 CREATE TABLE {s}.recurrence_segment_sources (
                     id UUID PRIMARY KEY,
                     user_id UUID NOT NULL,
@@ -133,25 +118,6 @@ def create_provenance_schema_objects(
                 CREATE INDEX segment_sources_target_idx
                     ON {s}.recurrence_segment_sources (
                         user_id, series_id, target_segment_id, source_order
-                    );
-
-                CREATE TABLE {s}.recurrence_exclusion_ranges (
-                    id UUID PRIMARY KEY,
-                    user_id UUID NOT NULL,
-                    series_id UUID NOT NULL,
-                    source_segment_id UUID NOT NULL,
-                    start_index INT NOT NULL CHECK (start_index >= 0),
-                    end_index_exclusive INT NULL CHECK (
-                        end_index_exclusive IS NULL
-                        OR end_index_exclusive > start_index
-                    ),
-                    FOREIGN KEY (user_id, series_id, source_segment_id)
-                        REFERENCES {s}.recurrence_segments (user_id, series_id, id)
-                );
-
-                CREATE INDEX exclusion_ranges_lookup_idx
-                    ON {s}.recurrence_exclusion_ranges (
-                        user_id, series_id, source_segment_id, start_index
                     );
 
                 CREATE FUNCTION {s}.nominal_index_for_date(
@@ -276,14 +242,188 @@ def create_provenance_schema_objects(
                     RETURN NULL;
                 END;
                 $$;
+
+                CREATE FUNCTION {s}.nominal_date_for_index(
+                    p_freq TEXT,
+                    p_anchor DATE,
+                    p_interval INT,
+                    p_weekdays INT[],
+                    p_index INT
+                ) RETURNS DATE
+                LANGUAGE plpgsql
+                IMMUTABLE
+                AS $$
+                DECLARE
+                    v_start_wd INT;
+                    v_first_offset INT;
+                    v_first_occ DATE;
+                    v_first_week_pos INT;
+                    v_anchor_monday DATE;
+                    v_per_week INT;
+                    v_abs_pos INT;
+                    v_week_group INT;
+                    v_day_pos INT;
+                    v_total_months INT;
+                    v_year INT;
+                    v_month INT;
+                    v_month_start DATE;
+                    v_last_day INT;
+                BEGIN
+                    IF p_index IS NULL OR p_index < 0 THEN
+                        RETURN NULL;
+                    END IF;
+
+                    IF p_freq = 'daily' THEN
+                        RETURN p_anchor + (p_index * p_interval);
+                    END IF;
+
+                    IF p_freq = 'weekly' THEN
+                        IF p_weekdays IS NULL OR cardinality(p_weekdays) = 0 THEN
+                            RETURN NULL;
+                        END IF;
+                        v_start_wd := EXTRACT(ISODOW FROM p_anchor)::INT - 1;
+                        v_per_week := cardinality(p_weekdays);
+                        SELECT MIN((w - v_start_wd + 7) % 7)
+                        INTO v_first_offset
+                        FROM unnest(p_weekdays) AS w;
+
+                        v_first_occ := p_anchor + v_first_offset;
+                        v_first_week_pos := array_position(
+                            p_weekdays,
+                            EXTRACT(ISODOW FROM v_first_occ)::INT - 1
+                        ) - 1;
+                        v_anchor_monday := v_first_occ
+                            - (EXTRACT(ISODOW FROM v_first_occ)::INT - 1);
+                        v_abs_pos := v_first_week_pos + p_index;
+                        v_week_group := v_abs_pos / v_per_week;
+                        v_day_pos := (v_abs_pos % v_per_week) + 1;
+
+                        RETURN v_anchor_monday
+                            + (v_week_group * p_interval * 7)
+                            + p_weekdays[v_day_pos];
+                    END IF;
+
+                    IF p_freq = 'monthly' THEN
+                        v_total_months :=
+                            (EXTRACT(YEAR FROM p_anchor)::INT * 12
+                             + (EXTRACT(MONTH FROM p_anchor)::INT - 1))
+                            + (p_index * p_interval);
+                        v_year := v_total_months / 12;
+                        v_month := (v_total_months % 12) + 1;
+                        v_month_start := make_date(v_year, v_month, 1);
+                        v_last_day := EXTRACT(
+                            DAY FROM (
+                                v_month_start + INTERVAL '1 month - 1 day'
+                            )
+                        )::INT;
+                        RETURN make_date(
+                            v_year,
+                            v_month,
+                            LEAST(EXTRACT(DAY FROM p_anchor)::INT, v_last_day)
+                        );
+                    END IF;
+
+                    IF p_freq = 'yearly' THEN
+                        v_year :=
+                            EXTRACT(YEAR FROM p_anchor)::INT
+                            + (p_index * p_interval);
+                        v_month := EXTRACT(MONTH FROM p_anchor)::INT;
+                        v_month_start := make_date(v_year, v_month, 1);
+                        v_last_day := EXTRACT(
+                            DAY FROM (
+                                v_month_start + INTERVAL '1 month - 1 day'
+                            )
+                        )::INT;
+                        RETURN make_date(
+                            v_year,
+                            v_month,
+                            LEAST(EXTRACT(DAY FROM p_anchor)::INT, v_last_day)
+                        );
+                    END IF;
+
+                    RETURN NULL;
+                END;
+                $$;
                 """
             ).format(s=schema_id)
         )
+    if commit:
+        conn.commit()
+
+
+def create_provenance_schema_objects(
+    conn: psycopg.Connection[Any],
+    schema_name: str,
+) -> None:
+    """Create disposable V13 provenance/exclusion tables, constraints, indexes,
+    and pure SQL calendar rank helpers inside the isolated ephemeral schema.
+    """
+    schema_id = sql.Identifier(schema_name)
+    with conn.cursor() as cur:
+        cur.execute(
+            sql.SQL(
+                """
+                CREATE TABLE {s}.recurring_series (
+                    id UUID PRIMARY KEY,
+                    user_id UUID NOT NULL,
+                    version BIGINT NOT NULL CHECK (version >= 1),
+                    UNIQUE (user_id, id)
+                );
+
+                CREATE TABLE {s}.recurrence_segments (
+                    id UUID PRIMARY KEY,
+                    user_id UUID NOT NULL,
+                    series_id UUID NOT NULL,
+                    active_order INT NULL CHECK (
+                        active_order IS NULL OR active_order >= 0
+                    ),
+                    start_index INT NOT NULL CHECK (start_index >= 0),
+                    end_index_exclusive INT NULL CHECK (
+                        end_index_exclusive IS NULL
+                        OR end_index_exclusive > start_index
+                    ),
+                    frequency TEXT NOT NULL CHECK (
+                        frequency IN ('daily', 'weekly', 'monthly', 'yearly')
+                    ),
+                    interval_step INT NOT NULL CHECK (interval_step BETWEEN 1 AND 99),
+                    anchor_date DATE NOT NULL,
+                    weekdays INT[] NULL,
+                    UNIQUE (user_id, series_id, id),
+                    FOREIGN KEY (user_id, series_id)
+                        REFERENCES {s}.recurring_series (user_id, id)
+                );
+
+                CREATE UNIQUE INDEX segments_live_order_uq
+                    ON {s}.recurrence_segments (series_id, active_order)
+                    WHERE active_order IS NOT NULL;
+
+                CREATE TABLE {s}.recurrence_exclusion_ranges (
+                    id UUID PRIMARY KEY,
+                    user_id UUID NOT NULL,
+                    series_id UUID NOT NULL,
+                    source_segment_id UUID NOT NULL,
+                    start_index INT NOT NULL CHECK (start_index >= 0),
+                    end_index_exclusive INT NULL CHECK (
+                        end_index_exclusive IS NULL
+                        OR end_index_exclusive > start_index
+                    ),
+                    FOREIGN KEY (user_id, series_id, source_segment_id)
+                        REFERENCES {s}.recurrence_segments (user_id, series_id, id)
+                );
+
+                CREATE INDEX exclusion_ranges_lookup_idx
+                    ON {s}.recurrence_exclusion_ranges (
+                        user_id, series_id, source_segment_id, start_index
+                    );
+                """
+            ).format(s=schema_id)
+        )
+    create_provenance_support_objects(conn, schema_name, commit=False)
     conn.commit()
 
 
-def _build_provenance_query_sql(schema_name: str) -> sql.Composed:
-    """Single non-materializing WITH RECURSIVE provenance & exclusion query."""
+def _build_batch_provenance_query_sql(schema_name: str) -> sql.Composed:
+    """Single non-materializing multi-series WITH RECURSIVE provenance query."""
     s = sql.Identifier(schema_name)
     return sql.SQL(
         """
@@ -291,17 +431,22 @@ def _build_provenance_query_sql(schema_name: str) -> sql.Composed:
         requested AS (
             SELECT
                 req.ord,
+                req.series_id,
                 req.segment_id,
                 req.slot_index,
                 req.nominal_date
             FROM unnest(
                 %s::UUID[],
+                %s::UUID[],
                 %s::INT[],
                 %s::DATE[]
-            ) WITH ORDINALITY AS req(segment_id, slot_index, nominal_date, ord)
+            ) WITH ORDINALITY AS req(
+                series_id, segment_id, slot_index, nominal_date, ord
+            )
         ),
         walk(
             req_ord,
+            series_id,
             req_segment_id,
             req_slot_index,
             req_nominal_date,
@@ -309,10 +454,12 @@ def _build_provenance_query_sql(schema_name: str) -> sql.Composed:
             cur_slot_index,
             cur_nominal_date,
             depth,
-            visited_segments
+            visited_segments,
+            unbounded_tail_path
         ) AS (
             SELECT
                 r.ord,
+                r.series_id,
                 r.segment_id,
                 r.slot_index,
                 r.nominal_date,
@@ -320,12 +467,13 @@ def _build_provenance_query_sql(schema_name: str) -> sql.Composed:
                 r.slot_index,
                 r.nominal_date,
                 0,
-                ARRAY[seg.id]
+                ARRAY[seg.id],
+                (seg.end_index_exclusive IS NULL)
             FROM requested r
             JOIN {s}.recurrence_segments seg
               ON seg.id = r.segment_id
              AND seg.user_id = %s
-             AND seg.series_id = %s
+             AND seg.series_id = r.series_id
              AND r.slot_index >= seg.start_index
              AND (
                  seg.end_index_exclusive IS NULL
@@ -336,18 +484,26 @@ def _build_provenance_query_sql(schema_name: str) -> sql.Composed:
 
             SELECT
                 w.req_ord,
+                w.series_id,
                 w.req_segment_id,
                 w.req_slot_index,
                 w.req_nominal_date,
                 src_seg.id,
                 mapped.parent_index,
-                w.cur_nominal_date,
+                mapped.parent_nominal_date,
                 w.depth + 1,
-                w.visited_segments || src_seg.id
+                w.visited_segments || src_seg.id,
+                (
+                    w.unbounded_tail_path
+                    AND edge.match_mode IN ('copy', 'date')
+                    AND edge.target_end_index_exclusive IS NULL
+                    AND edge.source_end_index_exclusive IS NULL
+                    AND src_seg.end_index_exclusive IS NULL
+                )
             FROM walk w
             JOIN {s}.recurrence_segment_sources edge
               ON edge.user_id = %s
-             AND edge.series_id = %s
+             AND edge.series_id = w.series_id
              AND edge.target_segment_id = w.cur_segment_id
              AND w.cur_slot_index >= edge.target_start_index
              AND (
@@ -357,7 +513,102 @@ def _build_provenance_query_sql(schema_name: str) -> sql.Composed:
             JOIN {s}.recurrence_segments src_seg
               ON src_seg.id = edge.source_segment_id
              AND src_seg.user_id = %s
-             AND src_seg.series_id = %s
+             AND src_seg.series_id = w.series_id
+            CROSS JOIN LATERAL (
+                SELECT
+                    idx_calc.parent_index,
+                    CASE
+                        WHEN idx_calc.parent_index IS NULL THEN NULL
+                        WHEN edge.match_mode = 'explicit_anchor' THEN
+                            {s}.nominal_date_for_index(
+                                src_seg.frequency,
+                                src_seg.anchor_date,
+                                src_seg.interval_step,
+                                src_seg.weekdays,
+                                idx_calc.parent_index
+                            )
+                        ELSE w.cur_nominal_date
+                    END AS parent_nominal_date
+                FROM (
+                    SELECT CASE
+                        WHEN edge.match_mode = 'copy' THEN w.cur_slot_index
+                        WHEN edge.match_mode = 'explicit_anchor' THEN
+                            CASE
+                                WHEN w.cur_slot_index = edge.target_start_index
+                                THEN edge.source_start_index
+                                ELSE NULL
+                            END
+                        WHEN edge.match_mode = 'date' THEN
+                            {s}.nominal_index_for_date(
+                                src_seg.frequency,
+                                src_seg.anchor_date,
+                                src_seg.interval_step,
+                                src_seg.weekdays,
+                                w.cur_nominal_date
+                            )
+                        ELSE NULL
+                    END AS parent_index
+                ) idx_calc
+            ) mapped
+            WHERE mapped.parent_index IS NOT NULL
+              AND mapped.parent_nominal_date IS NOT NULL
+              AND mapped.parent_index >= edge.source_start_index
+              AND (
+                  edge.source_end_index_exclusive IS NULL
+                  OR mapped.parent_index < edge.source_end_index_exclusive
+              )
+              AND mapped.parent_index >= src_seg.start_index
+              AND (
+                  src_seg.end_index_exclusive IS NULL
+                  OR mapped.parent_index < src_seg.end_index_exclusive
+              )
+              AND NOT (src_seg.id = ANY(w.visited_segments))
+              AND w.depth < %s
+        ),
+        dedup_visited AS (
+            SELECT
+                req_ord,
+                series_id,
+                req_segment_id,
+                req_slot_index,
+                req_nominal_date,
+                cur_segment_id,
+                cur_slot_index,
+                cur_nominal_date,
+                BOOL_OR(unbounded_tail_path) AS unbounded_tail_path
+            FROM walk
+            GROUP BY
+                req_ord,
+                series_id,
+                req_segment_id,
+                req_slot_index,
+                req_nominal_date,
+                cur_segment_id,
+                cur_slot_index,
+                cur_nominal_date
+        ),
+        incomplete_walk AS (
+            SELECT
+                w.req_ord,
+                BOOL_OR(
+                    w.depth = %s
+                    AND NOT (src_seg.id = ANY(w.visited_segments))
+                ) AS hit_depth_limit,
+                BOOL_OR(src_seg.id = ANY(w.visited_segments)) AS hit_cycle
+            FROM walk w
+            JOIN {s}.recurrence_segment_sources edge
+              ON edge.user_id = %s
+             AND edge.series_id = w.series_id
+             AND edge.target_segment_id = w.cur_segment_id
+             AND w.cur_slot_index >= edge.target_start_index
+             AND (
+                 edge.target_end_index_exclusive IS NULL
+                 OR w.cur_slot_index < edge.target_end_index_exclusive
+             )
+            JOIN {s}.recurrence_segments src_seg
+              ON src_seg.id = edge.source_segment_id
+             AND src_seg.user_id = %s
+             AND src_seg.series_id = w.series_id
             CROSS JOIN LATERAL (
                 SELECT CASE
                     WHEN edge.match_mode = 'copy' THEN w.cur_slot_index
@@ -389,19 +640,11 @@ def _build_provenance_query_sql(schema_name: str) -> sql.Composed:
                   src_seg.end_index_exclusive IS NULL
                   OR mapped.parent_index < src_seg.end_index_exclusive
               )
-              AND NOT (src_seg.id = ANY(w.visited_segments))
-              AND w.depth < %s
-        ),
-        dedup_visited AS (
-            SELECT DISTINCT
-                req_ord,
-                req_segment_id,
-                req_slot_index,
-                req_nominal_date,
-                cur_segment_id,
-                cur_slot_index,
-                cur_nominal_date
-            FROM walk
+              AND (
+                  w.depth = %s
+                  OR src_seg.id = ANY(w.visited_segments)
+              )
+            GROUP BY w.req_ord
         ),
         terminal_origins AS (
             SELECT DISTINCT
@@ -416,7 +659,7 @@ def _build_provenance_query_sql(schema_name: str) -> sql.Composed:
                 JOIN {s}.recurrence_segments src_seg
                   ON src_seg.id = edge.source_segment_id
                  AND src_seg.user_id = %s
-                 AND src_seg.series_id = %s
+                 AND src_seg.series_id = dv.series_id
                 CROSS JOIN LATERAL (
                     SELECT CASE
                         WHEN edge.match_mode = 'copy' THEN dv.cur_slot_index
@@ -438,7 +681,7 @@ def _build_provenance_query_sql(schema_name: str) -> sql.Composed:
                     END AS parent_index
                 ) mapped
                 WHERE edge.user_id = %s
-                  AND edge.series_id = %s
+                  AND edge.series_id = dv.series_id
                   AND edge.target_segment_id = dv.cur_segment_id
                   AND dv.cur_slot_index >= edge.target_start_index
                   AND (
@@ -473,11 +716,14 @@ def _build_provenance_query_sql(schema_name: str) -> sql.Composed:
         exclusion_hits AS (
             SELECT
                 dv.req_ord,
-                COUNT(DISTINCT er.id) AS matching_exclusion_count
+                COUNT(DISTINCT er.id) AS matching_exclusion_count,
+                BOOL_OR(
+                    er.end_index_exclusive IS NULL AND dv.unbounded_tail_path
+                ) AS excluded_by_unbounded_tail
             FROM dedup_visited dv
             JOIN {s}.recurrence_exclusion_ranges er
               ON er.user_id = %s
-             AND er.series_id = %s
+             AND er.series_id = dv.series_id
              AND er.source_segment_id = dv.cur_segment_id
              AND dv.cur_slot_index >= er.start_index
              AND (
@@ -492,6 +738,7 @@ def _build_provenance_query_sql(schema_name: str) -> sql.Composed:
             GROUP BY req_ord
         )
         SELECT
+            r.series_id,
             r.segment_id,
             r.slot_index,
             r.nominal_date,
@@ -500,62 +747,68 @@ def _build_provenance_query_sql(schema_name: str) -> sql.Composed:
             os.origin_nominal_date,
             COALESCE(os.origin_count, 0) AS origin_count,
             COALESCE(eh.matching_exclusion_count, 0) AS matching_exclusion_count,
-            COALESCE(ds.max_depth, 0) AS max_depth
+            ds.max_depth,
+            COALESCE(eh.excluded_by_unbounded_tail, FALSE)
+                AS excluded_by_unbounded_tail,
+            COALESCE(iw.hit_depth_limit, FALSE) AS hit_depth_limit,
+            COALESCE(iw.hit_cycle, FALSE) AS hit_cycle
         FROM requested r
-        JOIN depth_summary ds ON ds.req_ord = r.ord
+        LEFT JOIN depth_summary ds ON ds.req_ord = r.ord
         LEFT JOIN origin_summary os ON os.req_ord = r.ord
         LEFT JOIN exclusion_hits eh ON eh.req_ord = r.ord
+        LEFT JOIN incomplete_walk iw ON iw.req_ord = r.ord
         ORDER BY r.ord
         """
     ).format(s=s)
 
 
-def _provenance_query_params(
+def _batch_provenance_query_params(
     user_id: UUID,
-    series_id: UUID,
-    candidates: Sequence[ProvenanceQueryCandidate],
+    candidates: Sequence[BatchProvenanceQueryCandidate],
     max_depth: int,
 ) -> tuple[Any, ...]:
+    series_ids = [c.series_id for c in candidates]
     seg_ids = [c.segment_id for c in candidates]
     slot_indices = [c.slot_index for c in candidates]
     nom_dates = [c.nominal_date for c in candidates]
     return (
+        series_ids,
         seg_ids,
         slot_indices,
         nom_dates,
         user_id,
-        series_id,
         user_id,
-        series_id,
         user_id,
-        series_id,
+        max_depth,
         max_depth,
         user_id,
-        series_id,
         user_id,
-        series_id,
+        max_depth,
         user_id,
-        series_id,
+        user_id,
+        user_id,
     )
 
 
-def resolve_provenance_and_exclusions_pg(
+def resolve_provenance_and_exclusions_batch_pg(
     conn: psycopg.Connection[Any],
     schema_name: str,
     *,
     user_id: UUID,
-    series_id: UUID,
-    candidates: Iterable[ProvenanceQueryCandidate],
+    candidates: Iterable[BatchProvenanceQueryCandidate],
     max_depth: int = 128,
     raise_on_ambiguity: bool = True,
+    raise_on_incomplete: bool = True,
 ) -> tuple[PostgresProvenanceResolution, ...]:
-    """Execute the non-materializing PostgreSQL provenance & exclusion query."""
+    """Execute one batch non-materializing PostgreSQL provenance query across
+    any number of series for a user (O(1) SQL queries, no N+1).
+    """
     cand_list = list(candidates)
     if not cand_list:
         return ()
 
-    query = _build_provenance_query_sql(schema_name)
-    params = _provenance_query_params(user_id, series_id, cand_list, max_depth)
+    query = _build_batch_provenance_query_sql(schema_name)
+    params = _batch_provenance_query_params(user_id, cand_list, max_depth)
 
     with conn.cursor() as cur:
         cur.execute(query, params)
@@ -564,6 +817,7 @@ def resolve_provenance_and_exclusions_pg(
     results: list[PostgresProvenanceResolution] = []
     for row in rows:
         (
+            series_id,
             seg_id,
             slot_idx,
             nom_date,
@@ -573,7 +827,28 @@ def resolve_provenance_and_exclusions_pg(
             origin_count,
             excl_count,
             depth,
+            excluded_unbounded,
+            hit_depth_limit,
+            hit_cycle,
         ) = row
+        if depth is None:
+            if raise_on_incomplete:
+                raise IncompleteProvenanceError(
+                    f"Incomplete provenance: coordinate ({seg_id}, {slot_idx}) "
+                    f"in series {series_id} was not found or outside segment slice."
+                )
+            continue
+        if hit_cycle:
+            raise IncompleteProvenanceError(
+                f"Cyclic provenance detected for ({seg_id}, {slot_idx}) "
+                f"on {nom_date.isoformat()}."
+            )
+        if hit_depth_limit:
+            raise IncompleteProvenanceError(
+                f"Incomplete provenance: traversal for ({seg_id}, {slot_idx}) "
+                f"exceeded max_depth={max_depth}."
+            )
+
         is_ambiguous = int(origin_count) != 1
         if is_ambiguous and raise_on_ambiguity:
             raise AmbiguousProvenanceError(
@@ -589,6 +864,7 @@ def resolve_provenance_and_exclusions_pg(
         )
         results.append(
             PostgresProvenanceResolution(
+                series_id=series_id,
                 segment_id=seg_id,
                 slot_index=int(slot_idx),
                 nominal_date=nom_date,
@@ -601,9 +877,44 @@ def resolve_provenance_and_exclusions_pg(
                 origin_count=int(origin_count),
                 matching_exclusion_count=int(excl_count),
                 max_depth=int(depth),
+                excluded_by_unbounded_tail=bool(excluded_unbounded),
             )
         )
     return tuple(results)
+
+
+def resolve_provenance_and_exclusions_pg(
+    conn: psycopg.Connection[Any],
+    schema_name: str,
+    *,
+    user_id: UUID,
+    series_id: UUID,
+    candidates: Iterable[ProvenanceQueryCandidate],
+    max_depth: int = 128,
+    raise_on_ambiguity: bool = True,
+    raise_on_incomplete: bool = False,
+) -> tuple[PostgresProvenanceResolution, ...]:
+    """Execute the non-materializing PostgreSQL provenance & exclusion query
+    for a single series (delegating to the shared batch resolver).
+    """
+    batch_candidates = [
+        BatchProvenanceQueryCandidate(
+            series_id=series_id,
+            segment_id=c.segment_id,
+            slot_index=c.slot_index,
+            nominal_date=c.nominal_date,
+        )
+        for c in candidates
+    ]
+    return resolve_provenance_and_exclusions_batch_pg(
+        conn,
+        schema_name,
+        user_id=user_id,
+        candidates=batch_candidates,
+        max_depth=max_depth,
+        raise_on_ambiguity=raise_on_ambiguity,
+        raise_on_incomplete=raise_on_incomplete,
+    )
 
 
 def _collect_plan_stats(
@@ -632,11 +943,20 @@ def explain_provenance_query_pg(
     max_depth: int = 128,
 ) -> ExplainPlanMetrics:
     """Run real EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) against PostgreSQL."""
-    base_query = _build_provenance_query_sql(schema_name)
+    batch_candidates = [
+        BatchProvenanceQueryCandidate(
+            series_id=series_id,
+            segment_id=c.segment_id,
+            slot_index=c.slot_index,
+            nominal_date=c.nominal_date,
+        )
+        for c in candidates
+    ]
+    base_query = _build_batch_provenance_query_sql(schema_name)
     explain_query = sql.SQL("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {}").format(
         base_query
     )
-    params = _provenance_query_params(user_id, series_id, candidates, max_depth)
+    params = _batch_provenance_query_params(user_id, batch_candidates, max_depth)
 
     with conn.cursor() as cur:
         cur.execute(explain_query, params)
