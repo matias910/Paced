@@ -12,6 +12,7 @@ from verification.recurrence.effective_state_oracle import (
     TimedScheduleTemplate,
     complete_occurrence,
 )
+from verification.recurrence.exclusion_range_oracle import ProvenanceStep
 from verification.recurrence.identity_oracle import derive_occurrence_identity
 from verification.recurrence.multipath_restoration_oracle import (
     AncestryPathCandidate,
@@ -958,3 +959,417 @@ def test_v08_conflicting_segment_defaults_are_never_silently_flattened() -> None
     with pytest.raises(PlanValidationError) as exc_bad:
         build_mutation_plan(ws, req_bad_transition, as_of=t0)
     assert exc_bad.value.reason == PlanRejectionReason.AMBIGUOUS_PROVENANCE
+
+
+def test_dormant_restoration_preserves_intermediate_exclusion_provenance() -> None:
+    # Issue #117 exact reproduction sequence:
+    # 1. Create a Daily Mon-Fri series (SEG_ROOT).
+    # 2. Change it to Mon/Wed/Fri (SEG_MWF).
+    # 3. Permanently delete Wednesday & following (ExclusionRange on SEG_MWF [1, 3)).
+    # 4. Extend the series restoring Wednesday's dormant identity (SEG_ROOT, 2).
+    # Expected: Wednesday preserves intermediate coordinate (SEG_MWF, 1) and stays
+    # PERMANENTLY_EXCLUDED — NEVER becoming active again!
+    ws, _ = _daily_timed_workspace(count=5)
+    cell = AtomicWorkspaceCell(ws)
+    t0 = datetime(2027, 1, 4, 8, 0, tzinfo=timezone.utc)
+
+    expected_mon = derive_occurrence_identity(SEG_ROOT, date(2027, 1, 4))
+    expected_wed = derive_occurrence_identity(SEG_ROOT, date(2027, 1, 6))
+    expected_fri = derive_occurrence_identity(SEG_ROOT, date(2027, 1, 8))
+
+    # Step 1: Daily -> Mon/Wed/Fri
+    mwf_rule = RecurrenceRule(
+        Frequency.WEEKLY, MON_JAN_4, 1, weekdays=(0, 2, 4), max_occurrences=3
+    )
+    req_mwf = MutationRequest(
+        owner_id=OWNER_1,
+        series_id=SERIES_ID,
+        selected_occurrence_id=expected_mon,
+        selected_coordinate=OccurrenceCoordinate(SEG_ROOT, 0),
+        operation=PlannedOperation.EDIT_STRUCTURAL,
+        scope=PlanScope.ALL,
+        changes=MutationChanges(target_rule=mwf_rule, target_slice=SegmentSlice(0, 3)),
+    )
+    plan_mwf = cell.preview(req_mwf, as_of=t0)
+    cell.commit(plan_mwf, req_mwf, commit_as_of=t0)
+    seg_mwf_id = cell.current.active_segments[0].segment_id
+
+    # Step 2: Permanently delete Wednesday & following
+    req_del_wed_tail = MutationRequest(
+        owner_id=OWNER_1,
+        series_id=SERIES_ID,
+        selected_occurrence_id=expected_wed,
+        selected_coordinate=OccurrenceCoordinate(seg_mwf_id, 1),
+        operation=PlannedOperation.DELETE,
+        scope=PlanScope.THIS_AND_FOLLOWING,
+    )
+    plan_del = cell.preview(req_del_wed_tail, as_of=t0)
+    cell.commit(plan_del, req_del_wed_tail, commit_as_of=t0)
+    seg_retained_id = cell.current.active_segments[0].segment_id
+
+    # Step 3: Extend back to Mon/Wed/Fri (plus next Mon as brand-new slot),
+    # supplying dormant ancestry candidates for Wed and Fri!
+    ext_rule = RecurrenceRule(
+        Frequency.WEEKLY, MON_JAN_4, 1, weekdays=(0, 2, 4), max_occurrences=4
+    )
+    dormant_wed = AncestryPathCandidate(
+        path_id="dormant-wed",
+        channel=CandidateChannel.DORMANT,
+        nominal_date=date(2027, 1, 6),
+        origin_coordinate=OccurrenceCoordinate(SEG_ROOT, 2),
+        origin_nominal_date=date(2027, 1, 6),
+        occurrence_id=expected_wed,
+        logical_order=LogicalOrderKey(0, 2),
+    )
+    dormant_fri = AncestryPathCandidate(
+        path_id="dormant-fri",
+        channel=CandidateChannel.DORMANT,
+        nominal_date=date(2027, 1, 8),
+        origin_coordinate=OccurrenceCoordinate(SEG_ROOT, 4),
+        origin_nominal_date=date(2027, 1, 8),
+        occurrence_id=expected_fri,
+        logical_order=LogicalOrderKey(0, 4),
+    )
+    req_ext = MutationRequest(
+        owner_id=OWNER_1,
+        series_id=SERIES_ID,
+        selected_occurrence_id=expected_mon,
+        selected_coordinate=OccurrenceCoordinate(seg_retained_id, 0),
+        operation=PlannedOperation.EDIT_STRUCTURAL,
+        scope=PlanScope.ALL,
+        changes=MutationChanges(
+            target_rule=ext_rule,
+            target_slice=SegmentSlice(0, 4),
+            multipath_candidates=(dormant_wed, dormant_fri),
+        ),
+    )
+    plan_ext = cell.preview(req_ext, as_of=t0)
+    commit_ext = cell.commit(plan_ext, req_ext, commit_as_of=t0)
+    assert commit_ext.applied_impact == plan_ext.impact
+    # Only Monday is active survivor; Wed & Fri stay permanently excluded!
+    assert commit_ext.applied_impact.preserved_occurrence_ids == (expected_mon,)
+    assert commit_ext.applied_impact.newly_created_slot_count == 1
+
+    # Persisted provenance on the extended segment MUST contain (seg_mwf_id, 1)
+    ext_seg = cell.current.active_segments[0]
+    wed_prov = ext_seg.provenance_at(1)
+    assert OccurrenceCoordinate(seg_mwf_id, 1) in wed_prov.eligible_coordinates
+    assert OccurrenceCoordinate(SEG_ROOT, 2) in wed_prov.eligible_coordinates
+
+    # Normal workspace read confirms Wed & Fri remain PERMANENTLY_EXCLUDED while
+    # Mon and the brand-new 4th occurrence (next Mon Jan 11) are ACTIVE!
+    read_ext = cell.read_occurrences(as_of=t0)
+    assert [(occ.occurrence_id, occ.disposition) for occ in read_ext] == [
+        (expected_mon, LifecycleDisposition.ACTIVE),
+        (expected_wed, LifecycleDisposition.PERMANENTLY_EXCLUDED),
+        (expected_fri, LifecycleDisposition.PERMANENTLY_EXCLUDED),
+        (
+            derive_occurrence_identity(ext_seg.segment_id, date(2027, 1, 11)),
+            LifecycleDisposition.ACTIVE,
+        ),
+    ]
+
+
+def test_ordinary_dormant_restoration_and_sibling_exclusion_isolation() -> None:
+    # 1. Ordinary dormant occurrence (removed by rule change, NOT deleted) restores
+    #    cleanly as ACTIVE!
+    ws, _ = _daily_timed_workspace(count=5)
+    cell = AtomicWorkspaceCell(ws)
+    t0 = datetime(2027, 1, 4, 8, 0, tzinfo=timezone.utc)
+    expected_mon = derive_occurrence_identity(SEG_ROOT, date(2027, 1, 4))
+    expected_wed = derive_occurrence_identity(SEG_ROOT, date(2027, 1, 6))
+    expected_fri = derive_occurrence_identity(SEG_ROOT, date(2027, 1, 8))
+
+    # Daily -> Mon/Fri (Wed is ordinary temporarily-removed pending slot)
+    mf_rule = RecurrenceRule(
+        Frequency.WEEKLY, MON_JAN_4, 1, weekdays=(0, 4), max_occurrences=2
+    )
+    req_mf = MutationRequest(
+        owner_id=OWNER_1,
+        series_id=SERIES_ID,
+        selected_occurrence_id=expected_mon,
+        selected_coordinate=OccurrenceCoordinate(SEG_ROOT, 0),
+        operation=PlannedOperation.EDIT_STRUCTURAL,
+        scope=PlanScope.ALL,
+        changes=MutationChanges(target_rule=mf_rule, target_slice=SegmentSlice(0, 2)),
+    )
+    cell.commit(cell.preview(req_mf, as_of=t0), req_mf, commit_as_of=t0)
+    seg_mf_id = cell.current.active_segments[0].segment_id
+
+    # Restore Mon/Wed/Fri -> ordinary dormant Wednesday becomes ACTIVE!
+    mwf_rule = RecurrenceRule(
+        Frequency.WEEKLY, MON_JAN_4, 1, weekdays=(0, 2, 4), max_occurrences=3
+    )
+    dormant_wed = AncestryPathCandidate(
+        path_id="ordinary-wed",
+        channel=CandidateChannel.DORMANT,
+        nominal_date=date(2027, 1, 6),
+        origin_coordinate=OccurrenceCoordinate(SEG_ROOT, 2),
+        origin_nominal_date=date(2027, 1, 6),
+        occurrence_id=expected_wed,
+        logical_order=LogicalOrderKey(0, 2),
+    )
+    req_restore = MutationRequest(
+        owner_id=OWNER_1,
+        series_id=SERIES_ID,
+        selected_occurrence_id=expected_mon,
+        selected_coordinate=OccurrenceCoordinate(seg_mf_id, 0),
+        operation=PlannedOperation.EDIT_STRUCTURAL,
+        scope=PlanScope.ALL,
+        changes=MutationChanges(
+            target_rule=mwf_rule,
+            target_slice=SegmentSlice(0, 3),
+            multipath_candidates=(dormant_wed,),
+        ),
+    )
+    plan_r = cell.preview(req_restore, as_of=t0)
+    commit_r = cell.commit(plan_r, req_restore, commit_as_of=t0)
+    assert commit_r.applied_impact.preserved_occurrence_ids == (
+        expected_mon,
+        expected_wed,
+        expected_fri,
+    )
+    read_r = cell.read_occurrences(as_of=t0)
+    assert [(occ.occurrence_id, occ.disposition) for occ in read_r] == [
+        (expected_mon, LifecycleDisposition.ACTIVE),
+        (expected_wed, LifecycleDisposition.ACTIVE),
+        (expected_fri, LifecycleDisposition.ACTIVE),
+    ]
+
+    # 2. Sibling exclusion does NOT suppress an unrelated dormant occurrence:
+    #    Split Daily [0, 5) at index 2 -> Early [0, 2), Late [2, 5).
+    #    Delete Late [2, 5) (creates ExclusionRange on Late).
+    #    Change Early to Mon-only (Tue index 1 becomes ordinary dormant).
+    #    Restore Tue with an out-of-scope sibling step referencing Late -> stays ACTIVE!
+    ws_sib, _ = _daily_timed_workspace(count=5)
+    sib_cell = AtomicWorkspaceCell(ws_sib)
+    expected_tue = derive_occurrence_identity(SEG_ROOT, date(2027, 1, 5))
+
+    req_split = MutationRequest(
+        owner_id=OWNER_1,
+        series_id=SERIES_ID,
+        selected_occurrence_id=expected_wed,
+        selected_coordinate=OccurrenceCoordinate(SEG_ROOT, 2),
+        operation=PlannedOperation.EDIT_NONSTRUCTURAL,
+        scope=PlanScope.THIS_AND_FOLLOWING,
+        changes=MutationChanges(title="Late sibling"),
+    )
+    sib_cell.commit(sib_cell.preview(req_split, as_of=t0), req_split, commit_as_of=t0)
+    seg_early_id = sib_cell.current.active_segments[0].segment_id
+    seg_late_id = sib_cell.current.active_segments[1].segment_id
+
+    req_del_late = MutationRequest(
+        owner_id=OWNER_1,
+        series_id=SERIES_ID,
+        selected_occurrence_id=expected_wed,
+        selected_coordinate=OccurrenceCoordinate(seg_late_id, 2),
+        operation=PlannedOperation.DELETE,
+        scope=PlanScope.THIS_AND_FOLLOWING,
+    )
+    sib_cell.commit(
+        sib_cell.preview(req_del_late, as_of=t0), req_del_late, commit_as_of=t0
+    )
+
+    # Structurally narrow Early [0, 2) to Mon-only [0, 1) so Tue becomes dormant
+    req_mon_only = MutationRequest(
+        owner_id=OWNER_1,
+        series_id=SERIES_ID,
+        selected_occurrence_id=expected_mon,
+        selected_coordinate=OccurrenceCoordinate(seg_early_id, 0),
+        operation=PlannedOperation.EDIT_STRUCTURAL,
+        scope=PlanScope.ALL,
+        changes=MutationChanges(
+            target_rule=RecurrenceRule(
+                Frequency.DAILY, MON_JAN_4, 1, max_occurrences=1
+            ),
+            target_slice=SegmentSlice(0, 1),
+        ),
+    )
+    sib_cell.commit(
+        sib_cell.preview(req_mon_only, as_of=t0), req_mon_only, commit_as_of=t0
+    )
+    seg_mon_id = sib_cell.current.active_segments[0].segment_id
+
+    # Restore Tue with explicit clipped provenance (in_scope=False on sibling Late)
+    dormant_tue = AncestryPathCandidate(
+        path_id="dormant-tue-clipped",
+        channel=CandidateChannel.DORMANT,
+        nominal_date=date(2027, 1, 5),
+        origin_coordinate=OccurrenceCoordinate(SEG_ROOT, 1),
+        origin_nominal_date=date(2027, 1, 5),
+        occurrence_id=expected_tue,
+        logical_order=LogicalOrderKey(0, 1),
+        provenance_steps=(
+            ProvenanceStep(OccurrenceCoordinate(seg_early_id, 1), in_scope=True),
+            ProvenanceStep(OccurrenceCoordinate(SEG_ROOT, 1), in_scope=True),
+            ProvenanceStep(OccurrenceCoordinate(seg_late_id, 2), in_scope=False),
+        ),
+    )
+    req_restore_tue = MutationRequest(
+        owner_id=OWNER_1,
+        series_id=SERIES_ID,
+        selected_occurrence_id=expected_mon,
+        selected_coordinate=OccurrenceCoordinate(seg_mon_id, 0),
+        operation=PlannedOperation.EDIT_STRUCTURAL,
+        scope=PlanScope.ALL,
+        changes=MutationChanges(
+            target_rule=RecurrenceRule(
+                Frequency.DAILY, MON_JAN_4, 1, max_occurrences=2
+            ),
+            target_slice=SegmentSlice(0, 2),
+            multipath_candidates=(dormant_tue,),
+        ),
+    )
+    sib_cell.commit(
+        sib_cell.preview(req_restore_tue, as_of=t0), req_restore_tue, commit_as_of=t0
+    )
+    assert [
+        (occ.occurrence_id, occ.disposition)
+        for occ in sib_cell.read_occurrences(as_of=t0)
+    ] == [
+        (expected_mon, LifecycleDisposition.ACTIVE),
+        (expected_tue, LifecycleDisposition.ACTIVE),
+    ]
+
+
+def test_incomplete_or_ambiguous_dormant_provenance_rejects_atomically() -> None:
+    ws, _ = _daily_timed_workspace(count=5)
+    cell = AtomicWorkspaceCell(ws)
+    t0 = datetime(2027, 1, 4, 8, 0, tzinfo=timezone.utc)
+    expected_mon = derive_occurrence_identity(SEG_ROOT, date(2027, 1, 4))
+    expected_wed = derive_occurrence_identity(SEG_ROOT, date(2027, 1, 6))
+
+    # Daily -> Mon/Wed/Fri -> Delete Wed & following
+    mwf_rule = RecurrenceRule(
+        Frequency.WEEKLY, MON_JAN_4, 1, weekdays=(0, 2, 4), max_occurrences=3
+    )
+    req_mwf = MutationRequest(
+        owner_id=OWNER_1,
+        series_id=SERIES_ID,
+        selected_occurrence_id=expected_mon,
+        selected_coordinate=OccurrenceCoordinate(SEG_ROOT, 0),
+        operation=PlannedOperation.EDIT_STRUCTURAL,
+        scope=PlanScope.ALL,
+        changes=MutationChanges(target_rule=mwf_rule, target_slice=SegmentSlice(0, 3)),
+    )
+    cell.commit(cell.preview(req_mwf, as_of=t0), req_mwf, commit_as_of=t0)
+    seg_mwf_id = cell.current.active_segments[0].segment_id
+
+    req_del = MutationRequest(
+        owner_id=OWNER_1,
+        series_id=SERIES_ID,
+        selected_occurrence_id=expected_wed,
+        selected_coordinate=OccurrenceCoordinate(seg_mwf_id, 1),
+        operation=PlannedOperation.DELETE,
+        scope=PlanScope.THIS_AND_FOLLOWING,
+    )
+    cell.commit(cell.preview(req_del, as_of=t0), req_del, commit_as_of=t0)
+    seg_ret_id = cell.current.active_segments[0].segment_id
+    snapshot_before = cell.current
+
+    # 1. Explicit provenance_steps omits intermediate (seg_mwf_id, 1) -> REJECTED!
+    dropped_intermediate = AncestryPathCandidate(
+        path_id="incomplete-wed",
+        channel=CandidateChannel.DORMANT,
+        nominal_date=date(2027, 1, 6),
+        origin_coordinate=OccurrenceCoordinate(SEG_ROOT, 2),
+        origin_nominal_date=date(2027, 1, 6),
+        occurrence_id=expected_wed,
+        logical_order=LogicalOrderKey(0, 2),
+        provenance_steps=(
+            ProvenanceStep(OccurrenceCoordinate(SEG_ROOT, 2), in_scope=True),
+        ),
+    )
+    req_dropped = MutationRequest(
+        owner_id=OWNER_1,
+        series_id=SERIES_ID,
+        selected_occurrence_id=expected_mon,
+        selected_coordinate=OccurrenceCoordinate(seg_ret_id, 0),
+        operation=PlannedOperation.EDIT_STRUCTURAL,
+        scope=PlanScope.ALL,
+        changes=MutationChanges(
+            target_rule=mwf_rule,
+            target_slice=SegmentSlice(0, 3),
+            multipath_candidates=(dropped_intermediate,),
+        ),
+    )
+    with pytest.raises(PlanValidationError) as exc_drop:
+        cell.preview(req_dropped, as_of=t0)
+    assert exc_drop.value.reason == PlanRejectionReason.AMBIGUOUS_PROVENANCE
+    assert cell.current == snapshot_before
+
+    # 2. Candidate references an unrecorded intermediate descriptor in descriptor_ids
+    #    without coordinate evidence -> REJECTED!
+    unrecorded_desc = _uuid(888)
+    incomplete_desc = AncestryPathCandidate(
+        path_id="missing-coord",
+        channel=CandidateChannel.DORMANT,
+        nominal_date=date(2027, 1, 6),
+        origin_coordinate=OccurrenceCoordinate(SEG_ROOT, 2),
+        origin_nominal_date=date(2027, 1, 6),
+        occurrence_id=expected_wed,
+        logical_order=LogicalOrderKey(0, 2),
+        descriptor_ids=frozenset({unrecorded_desc}),
+    )
+    req_missing_coord = MutationRequest(
+        owner_id=OWNER_1,
+        series_id=SERIES_ID,
+        selected_occurrence_id=expected_mon,
+        selected_coordinate=OccurrenceCoordinate(seg_ret_id, 0),
+        operation=PlannedOperation.EDIT_STRUCTURAL,
+        scope=PlanScope.ALL,
+        changes=MutationChanges(
+            target_rule=mwf_rule,
+            target_slice=SegmentSlice(0, 3),
+            multipath_candidates=(incomplete_desc,),
+        ),
+    )
+    with pytest.raises(PlanValidationError) as exc_missing:
+        cell.preview(req_missing_coord, as_of=t0)
+    assert exc_missing.value.reason == PlanRejectionReason.AMBIGUOUS_PROVENANCE
+    assert cell.current == snapshot_before
+
+    # 3. Convergent paths disagreeing on intermediate coordinate index -> REJECTED!
+    cand_a = AncestryPathCandidate(
+        path_id="path-a",
+        channel=CandidateChannel.DORMANT,
+        nominal_date=date(2027, 1, 6),
+        origin_coordinate=OccurrenceCoordinate(SEG_ROOT, 2),
+        origin_nominal_date=date(2027, 1, 6),
+        occurrence_id=expected_wed,
+        logical_order=LogicalOrderKey(0, 2),
+        provenance_steps=(
+            ProvenanceStep(OccurrenceCoordinate(seg_mwf_id, 1), in_scope=True),
+            ProvenanceStep(OccurrenceCoordinate(SEG_ROOT, 2), in_scope=True),
+        ),
+    )
+    cand_b = AncestryPathCandidate(
+        path_id="path-b",
+        channel=CandidateChannel.DORMANT,
+        nominal_date=date(2027, 1, 6),
+        origin_coordinate=OccurrenceCoordinate(SEG_ROOT, 2),
+        origin_nominal_date=date(2027, 1, 6),
+        occurrence_id=expected_wed,
+        logical_order=LogicalOrderKey(0, 2),
+        provenance_steps=(
+            ProvenanceStep(OccurrenceCoordinate(seg_mwf_id, 2), in_scope=True),
+            ProvenanceStep(OccurrenceCoordinate(SEG_ROOT, 2), in_scope=True),
+        ),
+    )
+    req_conflict = MutationRequest(
+        owner_id=OWNER_1,
+        series_id=SERIES_ID,
+        selected_occurrence_id=expected_mon,
+        selected_coordinate=OccurrenceCoordinate(seg_ret_id, 0),
+        operation=PlannedOperation.EDIT_STRUCTURAL,
+        scope=PlanScope.ALL,
+        changes=MutationChanges(
+            target_rule=mwf_rule,
+            target_slice=SegmentSlice(0, 3),
+            multipath_candidates=(cand_a, cand_b),
+        ),
+    )
+    with pytest.raises(PlanValidationError) as exc_conflict:
+        cell.preview(req_conflict, as_of=t0)
+    assert exc_conflict.value.reason == PlanRejectionReason.AMBIGUOUS_PROVENANCE
+    assert cell.current == snapshot_before

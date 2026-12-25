@@ -1,6 +1,6 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from enum import StrEnum
 from uuid import UUID, uuid5
 
@@ -216,6 +216,7 @@ class RecurrenceWorkspaceState:
     states: tuple[OccurrenceStateRecord, ...] = ()
     detached_tasks: tuple[DetachedTaskSnapshot, ...] = ()
     lineage_deleted: bool = False
+    retired_slot_provenances: tuple[OccurrenceProvenance, ...] = ()
 
     def __post_init__(self) -> None:
         _validate_uuid(self.owner_id, "owner_id")
@@ -223,11 +224,19 @@ class RecurrenceWorkspaceState:
         _validate_positive_int(self.version, "version")
         if not isinstance(self.lineage_deleted, bool):
             raise ValueError("lineage_deleted must be a boolean.")
+        if not isinstance(self.retired_slot_provenances, tuple) or not all(
+            isinstance(prov, OccurrenceProvenance)
+            for prov in self.retired_slot_provenances
+        ):
+            raise ValueError(
+                "retired_slot_provenances must be a tuple of OccurrenceProvenance."
+            )
         if self.lineage_deleted and (
             self.active_segments
             or self.retired_segments
             or self.exclusion_ranges
             or self.states
+            or self.retired_slot_provenances
         ):
             raise ValueError(
                 "Deleted lineage must not retain segments, exclusions, or states."
@@ -500,6 +509,157 @@ def _sort_states(
     return tuple(
         states_map[k] for k in sorted(states_map.keys(), key=lambda uid: str(uid))
     )
+
+
+def _collect_retired_slot_provenances(
+    existing: tuple[OccurrenceProvenance, ...],
+    retiring_segments: tuple[PlannedSegment, ...],
+) -> tuple[OccurrenceProvenance, ...]:
+    """Retain full slot provenance chains from retiring segments for dormant lookup."""
+    acc: list[OccurrenceProvenance] = list(existing)
+    seen: set[OccurrenceProvenance] = set(existing)
+    for planned in retiring_segments:
+        for idx in range(planned.slice.start_index, planned.slice.end_index_exclusive):
+            prov = planned.provenance_at(idx)
+            retired_prov = OccurrenceProvenance(
+                origin_coordinate=prov.origin_coordinate,
+                origin_nominal_date=prov.origin_nominal_date,
+                occurrence_id=prov.occurrence_id,
+                provenance_steps=prov.provenance_steps,
+                current_coordinate=None,
+            )
+            if retired_prov not in seen:
+                seen.add(retired_prov)
+                acc.append(retired_prov)
+    return tuple(acc)
+
+
+def _resolve_dormant_provenance(
+    part_coord: OccurrenceCoordinate,
+    origin_coordinate: OccurrenceCoordinate,
+    origin_nominal_date: date,
+    occurrence_id: UUID,
+    matched_candidates: tuple[AncestryPathCandidate, ...],
+    state: RecurrenceWorkspaceState,
+) -> OccurrenceProvenance:
+    """Assemble and validate full dormant restoration provenance, preserving
+    all eligible intermediate coordinates so V05 exclusions remain enforceable.
+    """
+    # 1. Gather eligible retired coordinates for THIS occurrence_id only
+    #    (unrelated / sibling occurrences never contribute steps here).
+    retired_eligible_by_seg: dict[UUID, int] = {}
+    retired_steps: list[ProvenanceStep] = []
+    for r_prov in state.retired_slot_provenances:
+        if r_prov.occurrence_id != occurrence_id:
+            continue
+        for step in r_prov.provenance_steps:
+            if not step.in_scope:
+                continue
+            prev_idx = retired_eligible_by_seg.get(step.coordinate.segment_id)
+            if prev_idx is not None and prev_idx != step.coordinate.index:
+                raise PlanValidationError(
+                    PlanRejectionReason.AMBIGUOUS_PROVENANCE,
+                    "Contradictory retired provenance for dormant occurrence.",
+                )
+            if prev_idx is None:
+                retired_eligible_by_seg[step.coordinate.segment_id] = (
+                    step.coordinate.index
+                )
+                retired_steps.append(step)
+
+    # 2. Validate and merge candidate-supplied provenance_steps (if any)
+    scope_by_coord: dict[OccurrenceCoordinate, bool] = {}
+    eligible_idx_by_seg: dict[UUID, int] = {}
+    ordered_steps: list[ProvenanceStep] = [ProvenanceStep(part_coord, in_scope=True)]
+    scope_by_coord[part_coord] = True
+    eligible_idx_by_seg[part_coord.segment_id] = part_coord.index
+
+    def _add_step(step: ProvenanceStep) -> None:
+        prev_scope = scope_by_coord.get(step.coordinate)
+        if prev_scope is not None:
+            if prev_scope != step.in_scope:
+                raise PlanValidationError(
+                    PlanRejectionReason.AMBIGUOUS_PROVENANCE,
+                    "Contradictory dormant provenance: coordinate marked both "
+                    "in-scope and out-of-scope.",
+                )
+            return
+        if step.in_scope:
+            prev_idx = eligible_idx_by_seg.get(step.coordinate.segment_id)
+            if prev_idx is not None and prev_idx != step.coordinate.index:
+                raise PlanValidationError(
+                    PlanRejectionReason.AMBIGUOUS_PROVENANCE,
+                    "Contradictory dormant provenance: same segment_id appears "
+                    "at multiple indexes.",
+                )
+            eligible_idx_by_seg[step.coordinate.segment_id] = step.coordinate.index
+        scope_by_coord[step.coordinate] = step.in_scope
+        ordered_steps.append(step)
+
+    explicit_step_cands = [c for c in matched_candidates if c.provenance_steps]
+    if explicit_step_cands:
+        for cand in matched_candidates:
+            if not cand.provenance_steps:
+                raise PlanValidationError(
+                    PlanRejectionReason.AMBIGUOUS_PROVENANCE,
+                    "Incomplete dormant provenance: convergent candidate omits "
+                    "explicit provenance_steps.",
+                )
+            cand_in_scope = {s.coordinate for s in cand.provenance_steps if s.in_scope}
+            if origin_coordinate not in cand_in_scope:
+                raise PlanValidationError(
+                    PlanRejectionReason.AMBIGUOUS_PROVENANCE,
+                    "Incomplete dormant provenance: explicit provenance_steps "
+                    "must include origin_coordinate as in-scope.",
+                )
+            for step in cand.provenance_steps:
+                _add_step(step)
+
+        # Verify explicit provenance_steps did not drop or contradict retired
+        # intermediate coordinates recorded in workspace lineage history.
+        for r_step in retired_steps:
+            recorded_scope = scope_by_coord.get(r_step.coordinate)
+            if recorded_scope is not True:
+                raise PlanValidationError(
+                    PlanRejectionReason.AMBIGUOUS_PROVENANCE,
+                    "Incomplete or contradictory dormant provenance: missing "
+                    f"intermediate coordinate {r_step.coordinate} required for "
+                    "exclusion evaluation.",
+                )
+    else:
+        for r_step in retired_steps:
+            _add_step(r_step)
+        _add_step(ProvenanceStep(origin_coordinate, in_scope=True))
+
+    # 3. Every intermediate descriptor referenced on an eligible dormant
+    #    candidate's descriptor_ids must have a resolved coordinate (fail closed
+    #    on incomplete evidence rather than silently dropping intermediate hops).
+    referenced_descriptors: set[UUID] = set()
+    for cand in matched_candidates:
+        referenced_descriptors.update(cand.descriptor_ids)
+    for desc_id in referenced_descriptors:
+        if desc_id not in eligible_idx_by_seg:
+            raise PlanValidationError(
+                PlanRejectionReason.AMBIGUOUS_PROVENANCE,
+                "Incomplete dormant provenance: intermediate descriptor "
+                f"{desc_id} lacks coordinate evidence.",
+            )
+
+    try:
+        dormant_prov = OccurrenceProvenance(
+            origin_coordinate=origin_coordinate,
+            origin_nominal_date=origin_nominal_date,
+            occurrence_id=occurrence_id,
+            provenance_steps=tuple(ordered_steps),
+            current_coordinate=part_coord,
+        )
+        evaluate_occurrence_exclusion(dormant_prov, ())
+    except ValueError as exc:
+        raise PlanValidationError(
+            PlanRejectionReason.AMBIGUOUS_PROVENANCE, str(exc)
+        ) from exc
+
+    return dormant_prov
 
 
 def _slice_planned_segment_for_copy(
@@ -837,6 +997,7 @@ def _compute_mutation_transition(
                 exclusion_ranges=_merge_ranges(state.exclusion_ranges, (new_range,)),
                 states=_sort_states(new_states),
                 detached_tasks=state.detached_tasks,
+                retired_slot_provenances=state.retired_slot_provenances,
             )
             return impact, next_state
 
@@ -943,6 +1104,7 @@ def _compute_mutation_transition(
                 added_exclusion_ranges=added_tuple,
                 deletes_entire_lineage=False,
             )
+            retiring_planned = (target_planned,) + state.active_segments[seg_pos + 1 :]
             next_state = RecurrenceWorkspaceState(
                 owner_id=state.owner_id,
                 series_id=state.series_id,
@@ -952,6 +1114,9 @@ def _compute_mutation_transition(
                 exclusion_ranges=_merge_ranges(state.exclusion_ranges, added_tuple),
                 states=_sort_states(new_states),
                 detached_tasks=state.detached_tasks,
+                retired_slot_provenances=_collect_retired_slot_provenances(
+                    state.retired_slot_provenances, retiring_planned
+                ),
             )
             return impact, next_state
 
@@ -1086,6 +1251,7 @@ def _compute_mutation_transition(
             exclusion_ranges=state.exclusion_ranges,
             states=_sort_states(new_states),
             detached_tasks=state.detached_tasks + (detached,),
+            retired_slot_provenances=state.retired_slot_provenances,
         )
         return impact, next_state
 
@@ -1201,6 +1367,10 @@ def _compute_mutation_transition(
             added_exclusion_ranges=(),
             deletes_entire_lineage=False,
         )
+        retiring_on_stop: list[PlannedSegment] = []
+        if keep_end < sel_seg.slice.end_index_exclusive or target_planned.is_open_ended:
+            retiring_on_stop.append(target_planned)
+        retiring_on_stop.extend(state.active_segments[seg_pos + 1 :])
         next_state = RecurrenceWorkspaceState(
             owner_id=state.owner_id,
             series_id=state.series_id,
@@ -1210,6 +1380,9 @@ def _compute_mutation_transition(
             exclusion_ranges=state.exclusion_ranges,
             states=_sort_states(new_states),
             detached_tasks=tuple(new_detached),
+            retired_slot_provenances=_collect_retired_slot_provenances(
+                state.retired_slot_provenances, tuple(retiring_on_stop)
+            ),
         )
         return impact, next_state
 
@@ -1269,6 +1442,7 @@ def _compute_mutation_transition(
                 exclusion_ranges=state.exclusion_ranges,
                 states=_sort_states(new_states),
                 detached_tasks=state.detached_tasks,
+                retired_slot_provenances=state.retired_slot_provenances,
             )
             return impact, next_state
 
@@ -1387,6 +1561,12 @@ def _compute_mutation_transition(
             added_exclusion_ranges=(),
             deletes_entire_lineage=False,
         )
+        retiring_nonstruct: tuple[PlannedSegment, ...] = (
+            (target_planned,)
+            if request.scope == PlanScope.THIS_AND_FOLLOWING
+            and sel_idx > target_planned.slice.start_index
+            else ()
+        )
         next_state = RecurrenceWorkspaceState(
             owner_id=state.owner_id,
             series_id=state.series_id,
@@ -1396,6 +1576,9 @@ def _compute_mutation_transition(
             exclusion_ranges=state.exclusion_ranges,
             states=_sort_states(nonstruct_states),
             detached_tasks=state.detached_tasks,
+            retired_slot_provenances=_collect_retired_slot_provenances(
+                state.retired_slot_provenances, retiring_nonstruct
+            ),
         )
         return impact, next_state
 
@@ -1609,15 +1792,20 @@ def _compute_mutation_transition(
                     active_surviving_ids.append(src_prov.occurrence_id)
             elif t_idx in dormant_by_target_idx:
                 d_slot = dormant_by_target_idx[t_idx]
-                dormant_prov = OccurrenceProvenance(
+                matched_cands = tuple(
+                    c
+                    for c in norm.multipath_candidates
+                    if c.in_scope
+                    and c.occurrence_id == d_slot.occurrence_id
+                    and c.path_id in d_slot.matched_path_ids
+                )
+                dormant_prov = _resolve_dormant_provenance(
+                    part_coord=part_coord,
                     origin_coordinate=d_slot.origin_coordinate,
                     origin_nominal_date=d_slot.origin_nominal_date,
                     occurrence_id=d_slot.occurrence_id,
-                    provenance_steps=(
-                        ProvenanceStep(part_coord, in_scope=True),
-                        ProvenanceStep(d_slot.origin_coordinate, in_scope=True),
-                    ),
-                    current_coordinate=part_coord,
+                    matched_candidates=matched_cands,
+                    state=state,
                 )
                 part_provs.append(dormant_prov)
                 preserved_surviving_ids.add(d_slot.occurrence_id)
@@ -1757,6 +1945,10 @@ def _compute_mutation_transition(
         exclusion_ranges=state.exclusion_ranges,
         states=_sort_states(working_states),
         detached_tasks=tuple(detached_tasks_acc),
+        retired_slot_provenances=_collect_retired_slot_provenances(
+            state.retired_slot_provenances,
+            tuple(seg for _, seg, _ in selected_planned_slices),
+        ),
     )
     return impact, next_state
 
