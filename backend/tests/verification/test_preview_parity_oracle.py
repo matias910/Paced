@@ -8,6 +8,7 @@ from verification.recurrence.effective_state_oracle import (
     EffectiveSegmentDefaults,
     LogicalSlotOrder,
     OccurrenceSlotIdentity,
+    TimedSchedule,
     TimedScheduleTemplate,
     complete_occurrence,
 )
@@ -31,6 +32,11 @@ from verification.recurrence.preview_parity_oracle import (
     SimulatedCommitFailureError,
     build_mutation_plan,
     commit_mutation_plan,
+    read_workspace_occurrences,
+)
+from verification.recurrence.scoped_deletion_oracle import (
+    LifecycleDisposition,
+    SlotStatus,
 )
 from verification.recurrence.segment_oracle import (
     Frequency,
@@ -637,3 +643,318 @@ def test_simulated_failures_leave_original_state_unchanged(
     res = cell.commit(plan, req, commit_as_of=t0)
     assert res.applied_impact == plan.impact
     assert cell.current.version == 2
+
+
+def test_v08_structural_edit_preserves_uuids_snapshots_and_subsequent_ops() -> None:
+    # Issue #111 core reproduction & end-to-end persistence verification:
+    # 1. Start with Daily Mon-Fri (10:00-11:00 UTC) and complete Wednesday (Jan 6).
+    # 2. Structural edit #1: Daily -> Mon/Wed/Fri (and change default time to 14:00).
+    # 3. Normal workspace read MUST resolve independently calculated SEG_ROOT UUIDv5s,
+    #    keep Wednesday COMPLETED with its original 10:00-11:00 snapshot, and relocate
+    #    its state.last_coordinate to the new target segment!
+    # 4. Structural edit #2: Mon/Wed/Fri -> Wed/Fri still preserves SEG_ROOT UUIDs
+    #    and Wednesday's completion snapshot!
+    # 5. Nonstructural split + Delete this & following + Delete this + Stop repeating
+    #    on the structurally edited workspace all use preserved SEG_ROOT provenance!
+    ws, seg = _daily_timed_workspace(
+        count=5, start_hour=10, duration_minutes=60, completed_indices=(2,)
+    )
+    cell = AtomicWorkspaceCell(ws)
+    t0 = datetime(2027, 1, 4, 8, 0, tzinfo=timezone.utc)
+
+    expected_mon = derive_occurrence_identity(SEG_ROOT, date(2027, 1, 4))
+    expected_wed = derive_occurrence_identity(SEG_ROOT, date(2027, 1, 6))
+    expected_fri = derive_occurrence_identity(SEG_ROOT, date(2027, 1, 8))
+    expected_wed_snapshot = TimedSchedule(
+        start_at=datetime(2027, 1, 6, 10, 0, tzinfo=timezone.utc),
+        due_at=datetime(2027, 1, 6, 11, 0, tzinfo=timezone.utc),
+    )
+
+    # Structural edit #1: Daily -> Mon/Wed/Fri + series default moved to 14:00
+    mwf_rule = RecurrenceRule(
+        Frequency.WEEKLY, MON_JAN_4, 1, weekdays=(0, 2, 4), max_occurrences=3
+    )
+    req_struct_1 = MutationRequest(
+        owner_id=OWNER_1,
+        series_id=SERIES_ID,
+        selected_occurrence_id=expected_mon,
+        selected_coordinate=OccurrenceCoordinate(SEG_ROOT, 0),
+        operation=PlannedOperation.EDIT_STRUCTURAL,
+        scope=PlanScope.ALL,
+        changes=MutationChanges(
+            target_rule=mwf_rule,
+            target_slice=SegmentSlice(0, 3),
+            schedule_template=TimedScheduleTemplate(
+                local_start_time=time(14, 0),
+                duration_minutes=60,
+                origin_timezone="UTC",
+            ),
+        ),
+    )
+    plan_1 = cell.preview(req_struct_1, as_of=t0)
+    commit_1 = cell.commit(plan_1, req_struct_1, commit_as_of=t0)
+    assert commit_1.applied_impact == plan_1.impact
+    assert commit_1.applied_impact.preserved_occurrence_ids == (
+        expected_mon,
+        expected_wed,
+        expected_fri,
+    )
+
+    # Normal workspace read after structural edit #1
+    read_1 = cell.read_occurrences(as_of=t0)
+    assert [occ.occurrence_id for occ in read_1] == [
+        expected_mon,
+        expected_wed,
+        expected_fri,
+    ]
+    assert [occ.origin_coordinate for occ in read_1] == [
+        OccurrenceCoordinate(SEG_ROOT, 0),
+        OccurrenceCoordinate(SEG_ROOT, 2),
+        OccurrenceCoordinate(SEG_ROOT, 4),
+    ]
+    # Completed Wednesday survivor retains COMPLETED status & 10:00 snapshot!
+    wed_read_1 = read_1[1]
+    assert wed_read_1.status == SlotStatus.COMPLETED
+    assert wed_read_1.effective_schedule == expected_wed_snapshot
+    # Persisted state record relocated its last_coordinate to the new structural segment
+    struct_1_seg_id = cell.current.active_segments[0].segment_id
+    assert cell.current.states_by_id[
+        expected_wed
+    ].last_coordinate == OccurrenceCoordinate(struct_1_seg_id, 1)
+    # Pending Mon & Fri pick up the new 14:00 default schedule
+    assert read_1[0].effective_schedule == TimedSchedule(
+        datetime(2027, 1, 4, 14, 0, tzinfo=timezone.utc),
+        datetime(2027, 1, 4, 15, 0, tzinfo=timezone.utc),
+    )
+
+    # Delete Friday via DELETE THIS on the structurally edited segment, then run
+    # Structural edit #2 (Mon/Wed/Fri -> Wed/Fri) and verify Fri stays suppressed!
+    req_del_fri = MutationRequest(
+        owner_id=OWNER_1,
+        series_id=SERIES_ID,
+        selected_occurrence_id=expected_fri,
+        selected_coordinate=OccurrenceCoordinate(struct_1_seg_id, 2),
+        operation=PlannedOperation.DELETE,
+        scope=PlanScope.THIS,
+    )
+    plan_del_fri = cell.preview(req_del_fri, as_of=t0)
+    cell.commit(plan_del_fri, req_del_fri, commit_as_of=t0)
+
+    # Structural edit #2: replace with Wed/Fri (index 0=Wed, 1=Fri)
+    wf_rule = RecurrenceRule(
+        Frequency.WEEKLY, date(2027, 1, 6), 1, weekdays=(2, 4), max_occurrences=2
+    )
+    req_struct_2 = MutationRequest(
+        owner_id=OWNER_1,
+        series_id=SERIES_ID,
+        selected_occurrence_id=expected_wed,
+        selected_coordinate=OccurrenceCoordinate(struct_1_seg_id, 1),
+        operation=PlannedOperation.EDIT_STRUCTURAL,
+        scope=PlanScope.THIS_AND_FOLLOWING,
+        changes=MutationChanges(target_rule=wf_rule, target_slice=SegmentSlice(0, 2)),
+    )
+    plan_2 = cell.preview(req_struct_2, as_of=t0)
+    commit_2 = cell.commit(plan_2, req_struct_2, commit_as_of=t0)
+    assert commit_2.applied_impact == plan_2.impact
+    # Mon stays in unaffected early copy slice, Wed survives active; Fri is suppressed!
+    assert commit_2.applied_impact.preserved_occurrence_ids == (
+        expected_mon,
+        expected_wed,
+    )
+
+    read_2 = cell.read_occurrences(as_of=t0)
+    assert [(occ.occurrence_id, occ.disposition, occ.status) for occ in read_2] == [
+        (expected_mon, LifecycleDisposition.ACTIVE, SlotStatus.PENDING),
+        (expected_wed, LifecycleDisposition.ACTIVE, SlotStatus.COMPLETED),
+        (expected_fri, LifecycleDisposition.PERMANENTLY_EXCLUDED, None),
+    ]
+    assert read_2[1].effective_schedule == expected_wed_snapshot
+
+    # Nonstructural split (THIS_AND_FOLLOWING) after structural edit #1 preserves
+    # SEG_ROOT UUIDs on BOTH the early and late split children!
+    split_cell = AtomicWorkspaceCell(commit_1.state)
+    req_split = MutationRequest(
+        owner_id=OWNER_1,
+        series_id=SERIES_ID,
+        selected_occurrence_id=expected_wed,
+        selected_coordinate=OccurrenceCoordinate(struct_1_seg_id, 1),
+        operation=PlannedOperation.EDIT_NONSTRUCTURAL,
+        scope=PlanScope.THIS_AND_FOLLOWING,
+        changes=MutationChanges(title="Renamed tail"),
+    )
+    plan_split = split_cell.preview(req_split, as_of=t0)
+    split_cell.commit(plan_split, req_split, commit_as_of=t0)
+    read_split = split_cell.read_occurrences(as_of=t0)
+    assert [occ.occurrence_id for occ in read_split] == [
+        expected_mon,
+        expected_wed,
+        expected_fri,
+    ]
+    assert [occ.title for occ in read_split] == [
+        "Daily sync",
+        "Renamed tail",
+        "Renamed tail",
+    ]
+    assert read_split[1].status == SlotStatus.COMPLETED
+    assert read_split[1].effective_schedule == expected_wed_snapshot
+
+    # Delete this & following on the split structurally-edited workspace preserves Mon
+    late_seg_id = split_cell.current.active_segments[1].segment_id
+    req_del_tail = MutationRequest(
+        owner_id=OWNER_1,
+        series_id=SERIES_ID,
+        selected_occurrence_id=expected_wed,
+        selected_coordinate=OccurrenceCoordinate(late_seg_id, 1),
+        operation=PlannedOperation.DELETE,
+        scope=PlanScope.THIS_AND_FOLLOWING,
+    )
+    plan_del_tail = split_cell.preview(req_del_tail, as_of=t0)
+    res_del_tail = split_cell.commit(plan_del_tail, req_del_tail, commit_as_of=t0)
+    assert res_del_tail.applied_impact.preserved_occurrence_ids == (expected_mon,)
+    assert res_del_tail.applied_impact.removed_completed_ids == (expected_wed,)
+    assert [occ.occurrence_id for occ in split_cell.read_occurrences(as_of=t0)] == [
+        expected_mon
+    ]
+
+
+def test_v08_detached_occurrence_remains_suppressed_across_structural_edits() -> None:
+    ws, seg = _daily_timed_workspace(count=5)
+    cell = AtomicWorkspaceCell(ws)
+    t0 = datetime(2027, 1, 4, 8, 0, tzinfo=timezone.utc)
+    expected_mon = derive_occurrence_identity(SEG_ROOT, date(2027, 1, 4))
+    expected_wed = derive_occurrence_identity(SEG_ROOT, date(2027, 1, 6))
+    expected_fri = derive_occurrence_identity(SEG_ROOT, date(2027, 1, 8))
+
+    # Move Wednesday to Inbox (DETACHED tombstone + independent task)
+    req_inbox = MutationRequest(
+        owner_id=OWNER_1,
+        series_id=SERIES_ID,
+        selected_occurrence_id=expected_wed,
+        selected_coordinate=OccurrenceCoordinate(SEG_ROOT, 2),
+        operation=PlannedOperation.MOVE_TO_INBOX,
+        scope=PlanScope.THIS,
+    )
+    plan_inbox = cell.preview(req_inbox, as_of=t0)
+    cell.commit(plan_inbox, req_inbox, commit_as_of=t0)
+
+    # Structural edit Daily -> Mon/Wed/Fri MUST keep Wed DETACHED (not revived!)
+    req_struct = MutationRequest(
+        owner_id=OWNER_1,
+        series_id=SERIES_ID,
+        selected_occurrence_id=expected_mon,
+        selected_coordinate=OccurrenceCoordinate(SEG_ROOT, 0),
+        operation=PlannedOperation.EDIT_STRUCTURAL,
+        scope=PlanScope.ALL,
+        changes=MutationChanges(
+            target_rule=RecurrenceRule(
+                Frequency.WEEKLY, MON_JAN_4, 1, weekdays=(0, 2, 4), max_occurrences=3
+            ),
+            target_slice=SegmentSlice(0, 3),
+        ),
+    )
+    plan_struct = cell.preview(req_struct, as_of=t0)
+    commit_struct = cell.commit(plan_struct, req_struct, commit_as_of=t0)
+    assert commit_struct.applied_impact.preserved_occurrence_ids == (
+        expected_mon,
+        expected_fri,
+    )
+    read_after = read_workspace_occurrences(commit_struct.state, as_of=t0)
+    assert [(occ.occurrence_id, occ.disposition) for occ in read_after] == [
+        (expected_mon, LifecycleDisposition.ACTIVE),
+        (expected_wed, LifecycleDisposition.DETACHED),
+        (expected_fri, LifecycleDisposition.ACTIVE),
+    ]
+
+
+def test_v08_conflicting_segment_defaults_are_never_silently_flattened() -> None:
+    # Two consecutive active segments with DIFFERENT titles ("Phase A" vs "Phase B"):
+    # - Seg 1: Daily Jan 4..5 (indices 0..1), title="Phase A"
+    # - Seg 2: Daily Jan 6..8 (indices 0..2), title="Phase B"
+    seg_1 = RecurrenceSegment(
+        SEG_ROOT,
+        RecurrenceRule(Frequency.DAILY, MON_JAN_4, 1, max_occurrences=2),
+        SegmentSlice(0, 2),
+    )
+    seg_2 = RecurrenceSegment(
+        SEG_SECOND,
+        RecurrenceRule(Frequency.DAILY, date(2027, 1, 6), 1, max_occurrences=3),
+        SegmentSlice(0, 3),
+    )
+    defaults_a = EffectiveSegmentDefaults(
+        title="Phase A", schedule_template=AllDayScheduleTemplate()
+    )
+    defaults_b = EffectiveSegmentDefaults(
+        title="Phase B", schedule_template=AllDayScheduleTemplate()
+    )
+    ws = RecurrenceWorkspaceState(
+        owner_id=OWNER_1,
+        series_id=SERIES_ID,
+        version=1,
+        active_segments=(
+            PlannedSegment(seg_1, defaults_a),
+            PlannedSegment(seg_2, defaults_b),
+        ),
+    )
+    t0 = datetime(2027, 1, 4, 8, 0, tzinfo=timezone.utc)
+    mwf_rule = RecurrenceRule(
+        Frequency.WEEKLY, MON_JAN_4, 1, weekdays=(0, 2, 4), max_occurrences=3
+    )
+
+    # 1. Without explicit transition_target_indices -> REJECTED (never flatten!)
+    req_no_transition = MutationRequest(
+        owner_id=OWNER_1,
+        series_id=SERIES_ID,
+        selected_occurrence_id=resolve_occurrence_identity(seg_1, 0),
+        selected_coordinate=OccurrenceCoordinate(SEG_ROOT, 0),
+        operation=PlannedOperation.EDIT_STRUCTURAL,
+        scope=PlanScope.ALL,
+        changes=MutationChanges(target_rule=mwf_rule, target_slice=SegmentSlice(0, 3)),
+    )
+    with pytest.raises(PlanValidationError) as exc_flat:
+        build_mutation_plan(ws, req_no_transition, as_of=t0)
+    assert exc_flat.value.reason == PlanRejectionReason.AMBIGUOUS_PROVENANCE
+
+    # 2. With explicit transition_target_indices=(1,) -> succeeds, partitioning target
+    #    into [0, 1) with "Phase A" (Mon) and [1, 3) with "Phase B" (Wed, Fri),
+    #    preserving exact birth UUIDs from SEG_ROOT and SEG_SECOND!
+    req_with_transition = MutationRequest(
+        owner_id=OWNER_1,
+        series_id=SERIES_ID,
+        selected_occurrence_id=resolve_occurrence_identity(seg_1, 0),
+        selected_coordinate=OccurrenceCoordinate(SEG_ROOT, 0),
+        operation=PlannedOperation.EDIT_STRUCTURAL,
+        scope=PlanScope.ALL,
+        changes=MutationChanges(
+            target_rule=mwf_rule,
+            target_slice=SegmentSlice(0, 3),
+            transition_target_indices=(1,),
+        ),
+    )
+    plan = build_mutation_plan(ws, req_with_transition, as_of=t0)
+    commit = commit_mutation_plan(ws, plan, req_with_transition, commit_as_of=t0)
+    assert commit.applied_impact == plan.impact
+
+    read_after = read_workspace_occurrences(commit.state, as_of=t0)
+    assert [(occ.occurrence_id, occ.title) for occ in read_after] == [
+        (derive_occurrence_identity(SEG_ROOT, date(2027, 1, 4)), "Phase A"),
+        (derive_occurrence_identity(SEG_SECOND, date(2027, 1, 6)), "Phase B"),
+        (derive_occurrence_identity(SEG_SECOND, date(2027, 1, 8)), "Phase B"),
+    ]
+
+    # 3. Contradictory transition boundary (putting Wed in Phase A) -> REJECTED
+    req_bad_transition = MutationRequest(
+        owner_id=OWNER_1,
+        series_id=SERIES_ID,
+        selected_occurrence_id=resolve_occurrence_identity(seg_1, 0),
+        selected_coordinate=OccurrenceCoordinate(SEG_ROOT, 0),
+        operation=PlannedOperation.EDIT_STRUCTURAL,
+        scope=PlanScope.ALL,
+        changes=MutationChanges(
+            target_rule=mwf_rule,
+            target_slice=SegmentSlice(0, 3),
+            transition_target_indices=(2,),
+        ),
+    )
+    with pytest.raises(PlanValidationError) as exc_bad:
+        build_mutation_plan(ws, req_bad_transition, as_of=t0)
+    assert exc_bad.value.reason == PlanRejectionReason.AMBIGUOUS_PROVENANCE
