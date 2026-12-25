@@ -27,3 +27,5 @@ A proposed backup reconciliation mechanism is not authorization to retain delete
 ## Explicit sign-off
 
 For each gate record owner, source/test revision, evidence paths, environment, passed/failed scenarios, remaining limitations, verdict and reviewer. Issue #4 remains open until the verified DB candidate and schema freeze are accepted; #5 remains open until the required architecture/protocol evidence is accepted. No gate should be closed merely because a diagram, fixture, or prototype compiles.
+
+See [Phase 06.1 verification evidence reconciliation (V23)](phase-06-1-evidence-reconciliation.md) for the audited `V01–V22` gate matrix, prototype discrepancies, and mandatory pre-freeze follow-ups; G1–G4 remain open pending separate V24 review.
