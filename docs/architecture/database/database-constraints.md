@@ -1,6 +1,6 @@
 # Paced V1 — Database constraints and indexing
 
-**Phase 05.4 | PostgreSQL design candidate, not executable DDL.** DB01–DB12 are approved; the constraints below describe the proposed enforcement contract. RE01–RE08 approved; implement only after mapping review gates and later technical architecture. No application code or database has been changed.
+**Phase 06.1 Pre-Freeze Reconciliation (PF-04 / `#153`) | PostgreSQL design candidate, not executable DDL.** DB01–DB12, RE01–RE08, FR01–FR05, and PD-01/PD-02 (Option A / Option A, approved 2026-12-25) are reflected below and verified in disposable PostgreSQL 18.3 candidate schemas (`PF-01`–`PF-03`). Gates G1–G4 remain open pending V24 final review and schema freeze. No production models, migrations, or endpoints have been created.
 
 ## 1. Enforcement layers
 
@@ -16,9 +16,9 @@
 | users | id UUID | lower(email), after canonical normalization | Account ownership; irreversible deletion through authenticated account-deletion service. |
 | categories | id UUID | (user_id, id), (user_id, lower(name)) | user_id → users; remove category only after clearing all category references. |
 | tasks | id UUID | — | user_id → users; (user_id, category_id) → categories(user_id, id), optional category. |
-| recurring_series | id UUID | (user_id, id) | user_id → users; aggregate root. |
-| recurrence_segments | id UUID | (user_id, series_id, id); partial unique (series_id, active_order) | composite owner/lineage FK; optional same-lineage anchor source; category same user. |
-| recurrence_segment_sources | id UUID | (target_segment_id, source_order) | same-lineage composite FKs to target/source; source and target differ. |
+| recurring_series | id UUID | (user_id, id) | user_id → users; aggregate root with `is_stopped`/`stopped_at` guard (`PD-01` Option A). |
+| recurrence_segments | id UUID | (user_id, id); (user_id, series_id, id); partial unique (series_id, active_order) | composite owner/lineage FK; category same user (`ON DELETE RESTRICT`). |
+| recurrence_segment_sources | id UUID | (target_segment_id, source_order) | same-lineage composite FKs to target/source; source and target differ; canonical `match_mode IN ('copy', 'date', 'explicit_anchor')` with `target_start_index`/`target_end_index_exclusive` (`#129` / `PF-02`). |
 | recurrence_exclusion_ranges | id UUID | service-normalized ranges | same-lineage source segment; durable scoped permanent deletion, no per-slot rows. |
 | occurrence_states | occurrence_id UUID | (origin_segment_id, original_slot_date); (last_segment_id, last_slot_index) | same-owner lineage, origin and last segment; optional category same user. |
 | reminders | id UUID | Unique individually on each nullable owner FK | task_id, segment_id, occurrence_id; exactly one; delete with owner. |
@@ -97,11 +97,11 @@ All-day and unscheduled differ by date presence; no stored scheduling mode. Over
 
 ### recurring_series
 
-- User immutable, version positive (initial 1). Root contains identity/ownership only. All segment, source, state and reminder changes serialized under root lock.
+- User immutable, version positive (initial 1). Root contains identity/ownership plus `is_stopped BOOLEAN NOT NULL DEFAULT FALSE` and `stopped_at TIMESTAMPTZ NULL` (`CHECK ((is_stopped = FALSE AND stopped_at IS NULL) OR (is_stopped = TRUE AND stopped_at IS NOT NULL))`) enforcing approved **`PD-01` Option A** (a stopped series cannot resume or extend; users create a new series instead). All segment, source, state and reminder changes serialize under root lock (`FOR UPDATE`).
 
 ### recurrence_segments
 
-- active_order NULL for retired descriptor, otherwise >=0; unique within lineage. start_index >=0; end_index_exclusive NULL or > start_index; anchor_source_segment_id and anchor_source_index both NULL or both present; index >=0 if present. Anchor source is same lineage and within an eligible source slice. The service ensures nonempty effective slice, immutable generator/anchor bounds, no current open slice followed by another slice and ordered provenance. Rule termination bounds the slice even if end_index_exclusive is NULL.
+- active_order NULL for retired descriptor, otherwise >=0; unique within lineage. start_index >=0; end_index_exclusive NULL or > start_index. Explicit-anchor lineage provenance is represented canonically in `recurrence_segment_sources` (`match_mode = 'explicit_anchor'` with `target_start_index`/`target_end_index_exclusive`, proven in `#129` and unified in `PF-02`), avoiding duplicate nullable anchor columns on `recurrence_segments`. The service ensures nonempty effective slice, immutable generator/anchor bounds, no current open slice followed by another slice and ordered provenance. Rule termination bounds the slice even if end_index_exclusive is NULL.
 - Same activity field rules as tasks, but no status/completed_at. Frequency NOT NULL in daily/weekly/monthly/yearly; interval NOT NULL 1–99. Both anchor and first occurrence dates required.
 - Weekly weekdays array must be nonempty, one-dimensional, contain 1–7 distinct integers, all in 1..7; no null elements. Nonweekly rules require NULL. Model canonical ascending order, with no duplicates. A bounded check can enforce membership, dimension and length; distinctness and sort canonicalization are enforced by domain service or a deterministic DB constraint helper. This is not an unbounded child collection.
 - Timed fields local_start_time, duration_minutes, origin_timezone all present; duration 1–1439 minutes and local start minute precision. All-day: all three NULL. Backend validates IANA zone, gap and ambiguity rules; no time zone is attached to an all-day DATE. When converting modes, preserve approved date pattern and reconcile reminder type.
@@ -121,7 +121,7 @@ The backend verifies the first actual slot, clamping, weekly re-anchor, remainin
 
 ### recurrence_segment_sources and recurrence_exclusion_ranges
 
-- Sources: same owner and lineage for source/target, source != target; source_start_index >=0; source_end_index_exclusive NULL or > start; source_order >=0, unique within target; match_mode IN ('copy','date'). Edges immutable; ensure acyclic DAG, source slice subset of descriptor, copy same generator coordinates. New descriptor references only older descriptors. No lineage-wide uniqueness by calendar date. Service validates identity mapping and scope; G1–G3 are not solved by SQL CHECK alone.
+- Sources: same owner and lineage for source/target, source != target; `source_start_index >= 0`; `source_end_index_exclusive` NULL or `> source_start_index`; `target_start_index >= 0`; `target_end_index_exclusive` NULL or `> target_start_index`; `source_order >= 0`, unique within target; `match_mode IN ('copy', 'date', 'explicit_anchor')` (canonical representation reconciled from `#129` / `PF-02`). Edges immutable; ensure acyclic DAG, source slice subset of descriptor, copy same generator coordinates. New descriptor references only older descriptors. No lineage-wide uniqueness by calendar date. Service validates identity mapping and scope.
 - Exclusion ranges: source_segment_id same owner/lineage, start_index >=0, end_index_exclusive NULL or > start_index; immutable scoped-deletion slice, within source generator. Union compatible overlapping/adjacent ranges in service or query membership without double counting. Only delete this & following uses this durable range; individual delete/detach uses sparse markers. Stop repeating and invalidated ordinary future slots are not permanent exclusion ranges. Evaluate against source-coordinate provenance; ensure no deleted birth identity revives. Exact ancestry range composition still requires verification.
 - All lineage records hard-delete together in a deliberate order (reminders, states, ranges, sources, segments, root); optional self anchor references require constraint-aware deletion sequence or deferred constraints, not generic row deletion. No soft delete feature.
 
@@ -131,7 +131,7 @@ The backend verifies the first actual slot, clamping, weekly re-anchor, remainin
 - Original slot date is distinct from effective schedule. Do not use current date/ordinal as identity. No uniqueness by root and date; overlapping different segments are valid.
 - Disposition active/excluded/detached; active status pending/completed; tombstone status/completed_at/reminder_mode NULL, empty mask, all override and historical snapshot fields NULL. Service removes any custom reminder row. Marker is never an active task and survives standalone detached-task deletion.
 - Active pending ⇒ completed_at NULL and snapshot schedule NULL; active completed ⇒ completed_at NOT NULL and a valid scheduled snapshot (timed pair or all-day date, never unscheduled).
-- Completed snapshot is system data, not a user override; retain historical mode/date/times where required by series edits. Explicit individual schedule edits update snapshot; both series scopes protect it. On reopen preserve effective schedule via grouped override if needed and clear snapshot/completed_at.
+- Completed snapshot is system data, not a user override; retain historical schedule mode/date/times where required by series edits (no `snapshot_category_id` column per approved **`PD-02` Option A**: deleting a category makes completed tasks and occurrences Uncategorized). Explicit individual schedule edits update snapshot; both series scopes protect it. On reopen preserve effective schedule via grouped override if needed and clear snapshot/completed_at.
 - Mask NOT NULL, 1-dimensional nonempty canonical set or empty array, distinct permitted names only: title, description, category, priority, effort, schedule. No NULL entries. If not flagged, associated override columns must be NULL; if flagged, title nonblank and other nullable properties may be explicitly NULL. When schedule is flagged, it must be all-day or timed, using the tasks schedule check without the unscheduled branch. A move to Inbox must detach.
 - Example: absent category flag + NULL category = inherit; present category flag + NULL = explicit Uncategorized; present flag + UUID = explicit assignment. Deleting a category used by an explicit override clears the UUID but retains its category flag; it must not fall back to the series category.
 - Reminder_mode active values inherit/off/custom. Custom requires exactly one owned reminder row. Inherit/off require no such row. Validate these cross-table conditions atomically; override no active delivery on an excluded or completed occurrence (completed may retain configuration for reopen when appropriate).
@@ -149,7 +149,7 @@ CHECK (
 )
 ```
 
-Each FK also has a uniqueness constraint permitting NULL, so at most one configured row per owner. Segment default is inherited by live occurrence; no reminder on retired segment. All-day time uses minute precision. Validate effective schedule compatibility in the service. Reminder mode changes, rescheduling, completion, category deletion where relevant, series edits and owner deletion must reconcile claims and delivery eligibility. No notification history table or multiple independent reminders; browser permission is local. Reminder claims are a separate technical table.
+Each FK also has a uniqueness constraint permitting NULL, so at most one configured row per owner, plus same-owner composite FKs `(user_id, task_id)`, `(user_id, segment_id)`, `(user_id, occurrence_id)` verified in `PF-02`. Segment default is inherited by live occurrence; no reminder on retired segment. All-day time uses minute precision. Validate effective schedule compatibility in the service. Reminder mode changes, rescheduling, completion, category deletion where relevant, series edits and owner deletion must reconcile claims and delivery eligibility. No notification history table or multiple independent reminders; browser permission is local. Reminder delivery observations and account-wide claims live in separate technical tables (`reminder_observations`, `reminder_delivery_claims`) unified with the 9 domain tables, 6 security tables, native `django_session`, and `idempotency_ledger` (`19` total tables verified in `PF-02` / `PF-03`).
 
 ## 4. Hard deletion and lifecycle
 
@@ -228,8 +228,5 @@ Search matches title and description of effective bounded representative collect
 
 ## 8. Outstanding design gates
 
-05.4: RE01–RE08 are approved and the nine-table recurrence candidate is documented. G1–G3 remain: ambiguous identity/default mapping policy; exact ancestry clipping and range-exclusion composition; and symbolic proof of one-to-one identity/order mapping plus queryability/depth verification. Do not declare the physical database schema implementation-ready or close issue #4 until these gates are reviewed and verified.
-
-05.5–05.9: API and authentication contracts are documented as candidates; verify technical session/recovery tables and account-deletion safeguards during implementation, idempotency and optimistic-conflict behavior in service design, and reminder claim storage/TTL and coordination in Phase 05.9.
-
-05.10–05.11: select supported PostgreSQL major version with hosting, verify array and constraint implementation; confirm performance, backup policy and test plan. No paid service provisioning or application scaffolding.
+- **Phase 06.1 Pre-Freeze Verification Status (`PF-01`–`PF-04`):** All 19 unified candidate tables (9 domain + 6 security + native `django_session` + `idempotency_ledger` + `reminder_observations` + `reminder_delivery_claims`), Rank 0 separation + Ranks 1–6 lock ordering, `PD-01` Option A, `PD-02` Option A, and FR04 bounded IANA/DST retention have disposable PostgreSQL 18.3 verification evidence documented in [phase-06-1-evidence-reconciliation.md](../review/phase-06-1-evidence-reconciliation.md).
+- **Gates G1–G4 remain OPEN** until independent V24 gate review and explicit schema freeze decision. Do not declare the physical database schema implementation-ready, create production migrations, or close issues `#3`, `#4`, or `#5` before V24 approval.
