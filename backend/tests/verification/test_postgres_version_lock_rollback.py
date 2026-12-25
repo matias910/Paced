@@ -782,11 +782,11 @@ def test_external_effects_fire_strictly_after_commit_and_ownership_enforced() ->
         assert observed_from_peer_inside_callback == [
             (6, "Committed post-effect check")
         ]
-        assert harness.public_table_count() == 0
+        assert harness.public_schema_unchanged()
 
     # Verify safe cleanup after harness exit: ephemeral schema dropped,
     # public schema remains completely untouched (0 tables).
     assert created_schema is not None
     with open_postgres_verification_harness() as verify_harness:
         assert verify_harness.schema_exists(created_schema) is False
-        assert verify_harness.public_table_count() == 0
+        assert verify_harness.public_schema_unchanged()

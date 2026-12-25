@@ -392,4 +392,4 @@ def test_control_case_equivalent_impact_commits_and_failure_rolls_back() -> None
         final_snap = snapshot_preview_schema(harness.conn_b, s)
         assert len(final_snap.tasks) == 1
         assert final_snap.tasks[0][3] == tue_s2_id
-        assert harness.public_table_count() == 0
+        assert harness.public_schema_unchanged()

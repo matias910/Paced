@@ -294,16 +294,20 @@ def open_integrated_persistence_environment(
     6 security tables, and `idempotency_ledger` in the same ephemeral schema.
     """
     schema_name = validate_isolated_schema_name(harness.schema_name)
-    apps_with_sessions = [*settings.INSTALLED_APPS, "django.contrib.sessions"]
+    override_kwargs: dict[str, Any] = {
+        "SESSION_ENGINE": "django.contrib.sessions.backends.db",
+        "SESSION_COOKIE_NAME": SESSION_COOKIE_NAME,
+        "SESSION_COOKIE_HTTPONLY": True,
+        "SESSION_COOKIE_SAMESITE": "Lax",
+        "SESSION_SAVE_EVERY_REQUEST": False,
+    }
+    if "django.contrib.sessions" not in settings.INSTALLED_APPS:
+        override_kwargs["INSTALLED_APPS"] = [
+            *settings.INSTALLED_APPS,
+            "django.contrib.sessions",
+        ]
 
-    with override_settings(
-        INSTALLED_APPS=apps_with_sessions,
-        SESSION_ENGINE="django.contrib.sessions.backends.db",
-        SESSION_COOKIE_NAME=SESSION_COOKIE_NAME,
-        SESSION_COOKIE_HTTPONLY=True,
-        SESSION_COOKIE_SAMESITE="Lax",
-        SESSION_SAVE_EVERY_REQUEST=False,
-    ):
+    with override_settings(**override_kwargs):
         from django.contrib.sessions.backends.db import SessionStore
 
         session_model = SessionStore.get_model_class()

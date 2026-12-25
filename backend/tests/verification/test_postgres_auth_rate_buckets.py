@@ -314,7 +314,7 @@ def test_csrf_auth_boundary_and_zero_credentials_in_logs_or_storage() -> None:
                 csrf_cookie_val,
             ):
                 assert secret not in all_logs
-            assert harness.public_table_count() == 0
+            assert harness.public_schema_unchanged()
     finally:
         logger.removeHandler(handler)
         logger.setLevel(prev_level)

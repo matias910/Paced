@@ -77,7 +77,7 @@ def test_unified_schema_inventory_and_negative_sql_constraints(
         tables = list_schema_tables(harness.conn_a, s)
         assert set(tables) == set(UNIFIED_CANDIDATE_TABLES)
         assert len(tables) == 17
-        assert harness.public_table_count() == 0
+        assert harness.public_schema_unchanged()
 
         register_account(
             harness.conn_a,
@@ -1021,4 +1021,4 @@ def test_account_revocation_clearsessions_rollback_and_17_table_destruction(
         assert u2_counts["tasks"] == 1
         assert u2_counts["reminders"] == 1
         assert u2_counts["authenticated_sessions"] == 1
-        assert harness.public_table_count() == 0
+        assert harness.public_schema_unchanged()

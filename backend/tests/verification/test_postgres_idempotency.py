@@ -777,4 +777,4 @@ def test_expiry_policy_authorization_before_replay_and_credential_hygiene() -> N
             harness.conn_b, s, now=after_ttl, batch_size=50
         )
         assert purged == 1
-        assert harness.public_table_count() == 0
+        assert harness.public_schema_unchanged()

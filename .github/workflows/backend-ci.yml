@@ -1,4 +1,4 @@
-name: Backend foundation CI
+name: Backend CI
 
 on:
   pull_request:
@@ -55,7 +55,10 @@ jobs:
         run: |
           python -m ruff check .
           python -m ruff format --check .
-      - name: Django system check
-        run: python manage.py check
-      - name: Foundation tests (no migrations)
+      - name: Django system and migration checks
+        run: |
+          python manage.py check
+          python manage.py makemigrations --check --dry-run
+          python manage.py migrate --noinput
+      - name: Run backend test suite
         run: python -m pytest

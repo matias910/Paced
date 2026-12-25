@@ -716,4 +716,4 @@ def test_inherited_vs_explicit_null_overrides_single_version_bump_and_rollback()
         assert resolve_effective_occurrence_category(
             harness.conn_b, s, user_id=USER_A, occurrence_id=occ_exp_null
         ) == (None, True)
-        assert harness.public_table_count() == 0
+        assert harness.public_schema_unchanged()
