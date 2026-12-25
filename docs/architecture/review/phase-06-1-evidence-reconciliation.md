@@ -1,11 +1,11 @@
 # Phase 06.1 — Verification Evidence Reconciliation & Pre-Freeze Candidate (V23)
 
 - **Issue:** [#147](https://github.com/matias910/Paced/issues/147) (V23)
-- **Scope:** Auditable consolidation of Phase 06.1 verification evidence (`V01–V22`, plus merged corrections `#111`, `#117`, `#129`, `#141`) against Phase 05 approved architecture and `G1–G4` exit criteria.
-- **Audited baseline revision:** `c13929a` (`main`, post-PR [#146](https://github.com/matias910/Paced/pull/146))
+- **Scope:** Auditable consolidation of Phase 06.1 verification evidence (`V01–V22`, merged corrections `#111`, `#117`, `#129`, `#141`, and pre-freeze follow-up `PF-01` `#149`) against Phase 05 approved architecture and `G1–G4` exit criteria.
+- **Audited baseline revision:** `c13929a` (`main`, post-PR [#146](https://github.com/matias910/Paced/pull/146)); updated with `PF-01` ([#149](https://github.com/matias910/Paced/issues/149)) on top of V23 `b8b021a` (`test/149-preview-lock-recomputation`)
 - **Date:** 2026-12-25
 - **Owner:** Matías Zapata Rojas (reconciliation authored with AI assistance; independent review required in V24)
-- **Gate disposition:** **G1, G2, G3, and G4 REMAIN OPEN.** This document is **NOT** a gate approval, **NOT** a schema freeze, and **NOT** authorization to create production Django models, migrations, endpoints, or live infrastructure. Separate V24 review after mandatory pre-freeze follow-ups (`PF-01`–`PF-04`) and product decisions (`PD-01`–`PD-02`) is required.
+- **Gate disposition:** **G1, G2, G3, and G4 REMAIN OPEN.** This document is **NOT** a gate approval, **NOT** a schema freeze, and **NOT** authorization to create production Django models, migrations, endpoints, or live infrastructure. Separate V24 review after remaining mandatory pre-freeze follow-ups (`PF-02`–`PF-04`) and product decisions (`PD-01`–`PD-02`) is required.
 
 ---
 
@@ -49,6 +49,7 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD" .venv/bin/python -m pytest \
   --ignore=tests/verification/test_postgres_effective_workspace_queries.py \
   --ignore=tests/verification/test_postgres_workspace_provenance_integration.py \
   --ignore=tests/verification/test_postgres_version_lock_rollback.py \
+  --ignore=tests/verification/test_postgres_preview_lock_recomputation.py \
   --ignore=tests/verification/test_postgres_idempotency.py \
   --ignore=tests/verification/test_postgres_cursor_consistency.py \
   --ignore=tests/verification/test_postgres_category_races.py \
@@ -57,15 +58,22 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD" .venv/bin/python -m pytest \
   --ignore=tests/verification/test_postgres_recovery_consumption.py \
   --ignore=tests/verification/test_postgres_auth_rate_buckets.py \
   tests/verification/ -q
+
+# 5. Targeted PF-01 (#149) lock-time preview recomputation suite (from backend/)
+DJANGO_SETTINGS_MODULE=config.settings.test \
+  PACED_DB_NAME=paced_test PACED_DB_HOST=127.0.0.1 PACED_DB_PORT=55432 \
+  PACED_DB_USER=paced_local PACED_DB_PASSWORD=paced-local-only \
+  PACED_SECRET_KEY=test-only-key \
+  .venv/bin/python -m pytest -v tests/verification/test_postgres_preview_lock_recomputation.py
 ```
 
-### Exact Test Inventory on `c13929a`
-| Category | Test Files | Tests Collected | Result (`c13929a`) | Evidence Class |
+### Exact Test Inventory (Baseline `c13929a` + `PF-01` `#149`)
+| Category | Test Files | Tests Collected | Result (`b8b021a` + `PF-01`) | Evidence Class |
 | --- | ---: | ---: | --- | --- |
 | Foundation & safety guards (`tests/test_foundation.py`) | 1 | 8 | 8 passed | Django settings + disposable PG `public` schema = 0 tables |
 | Pure Python recurrence/symbolic oracles (`V01–V11`) | 22 | 676 | 676 passed | Deterministic & differential pure Python (no DB) |
-| Disposable PostgreSQL 18.3 + Django 5.2 tests (`V12–V22` + `#129`, `#141`) | 12 | 47 | 47 passed | Real PostgreSQL 18.3 multi-connection + real Django `SessionStore`/`SessionMiddleware`/`CsrfViewMiddleware` |
-| **Total** | **35** | **731** | **731 passed (12.83s)** | Verified in both local PostgreSQL 18.3 and GitHub Actions CI |
+| Disposable PostgreSQL 18.3 + Django 5.2 tests (`V12–V22`, `#129`, `#141`, `PF-01` `#149`) | 13 | 49 | 49 passed | Real PostgreSQL 18.3 multi-connection + real Django `SessionStore`/`SessionMiddleware`/`CsrfViewMiddleware` |
+| **Total** | **36** | **733** | **733 passed** | Local PostgreSQL 18.3 verified (baseline `c13929a` = 731 passed in local PG + GitHub Actions CI) |
 
 ---
 
@@ -80,7 +88,7 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD" .venv/bin/python -m pytest \
 | V05 — Sparse recurrence exclusion ranges | `fa6fb6f` | `test_exclusion_range_oracle.py` | 11 | Pure Python | PASS |
 | V06 — Scoped deletion, stop repeating & extension | `11f5d1c` | `test_scoped_deletion_oracle.py` | 12 | Pure Python | PASS with open policy `PD-01` (`G2-STOP-EXTENSION`) |
 | V07 — Effective state & completion snapshots | `476bd60` | `test_effective_state_oracle.py` | 9 | Pure Python | PASS |
-| V08 — Preview & mutation parity | `2bc58eb` | `test_preview_parity_oracle.py` | 16 | Pure Python | PASS (pure Python; PG lock recomputation tracked in `PF-01`) |
+| V08 — Preview & mutation parity | `2bc58eb` | `test_preview_parity_oracle.py` | 16 | Pure Python | PASS (PG lock-time recomputation closed in `PF-01` `#149`) |
 | Fix `#111` — Structural provenance persistence | `bdab76b` | `scoped_deletion_oracle.py`, `preview_parity_oracle.py` + regression tests | (in V06/V08) | Pure Python | PASS |
 | V09 — Symbolic daily/weekly intersection | `3d34a44` | `test_symbolic_daily_weekly_intersection.py` | 7 | Pure Python (modular/GCD/CRT) | PASS |
 | V10 — Symbolic monthly/yearly intersection | `7a7ecd3` | `test_symbolic_monthly_yearly_intersection.py` | 6 | Pure Python (400-yr Gregorian cycle) | PASS |
@@ -90,7 +98,7 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD" .venv/bin/python -m pytest \
 | V13 — PostgreSQL provenance & exclusion queries | `37e1d71` | `test_postgres_provenance_queries.py` | 4 | Real PostgreSQL 18.3 | PASS (upgraded in `#129` for shifted explicit anchors & batching) |
 | V14 — PostgreSQL effective workspace queries | `62efd84` | `test_postgres_effective_workspace_queries.py` | 3 | Real PostgreSQL 18.3 | PASS (integrated with provenance in `#129`) |
 | Fix `#129` — Canonical provenance in workspace queries | `07e1ce5` | `test_postgres_workspace_provenance_integration.py` | 4 | Real PostgreSQL 18.3 | PASS (O(1) batch query count proven; shifted anchors & ancestor exclusions verified) |
-| V15 — PostgreSQL versions, locking & rollback | `1729932` | `test_postgres_version_lock_rollback.py` | 6 | Real PostgreSQL 18.3 | PASS for version/lock/rollback; missing time-dependent preview recomputation under root lock (`PF-01`) |
+| V15 — PostgreSQL versions, locking & rollback | `1729932` | `test_postgres_version_lock_rollback.py` | 6 | Real PostgreSQL 18.3 | PASS for version/lock/rollback (lock-time preview recomputation closed in `PF-01` `#149`) |
 | V16 — PostgreSQL idempotency & replay | `e251009` | `test_postgres_idempotency.py` | 4 | Real PostgreSQL 18.3 | PASS (isolated prototype; key max length 255 vs OpenAPI 128 in `PF-02`) |
 | V17 — Read consistency & cursor invalidation | `2037493` | `test_postgres_cursor_consistency.py` | 3 | Real PostgreSQL 18.3 | PASS (`REPEATABLE READ READ ONLY` + signed cursor validation) |
 | V18 — Category lifecycle & concurrent mutations | `b823153` | `test_postgres_category_races.py` | 3 | Real PostgreSQL 18.3 | PASS (see `PD-02` for completed category snapshot decision) |
@@ -99,6 +107,7 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD" .venv/bin/python -m pytest \
 | V20 — Account destruction & password revocation | `97fbc7b` | `test_postgres_account_revocation_races.py` | 3 | Real PostgreSQL 18.3 + Django hashers | PASS (isolated 17-table prototype; reminder tables not yet included → `PF-02`/`PF-03`) |
 | V21 — Password recovery & encrypted outbox | `2c17a11` | `test_postgres_recovery_consumption.py` | 3 | Real PostgreSQL 18.3 | PASS (stdlib AEAD verification fixture only — production crypto required) |
 | V22 — Atomic authentication rate limiting | `c13929a` | `test_postgres_auth_rate_buckets.py` | 3 | Real PostgreSQL 18.3 + Django CSRF | PASS (10-connection barrier race; code naming `RATE_LIMIT_EXCEEDED` in `PF-02`) |
+| `PF-01` (`#149`) — Lock-time preview recomputation under root lock | `test/149-preview-lock-recomputation` | `test_postgres_preview_lock_recomputation.py`, `preview_lock_recomputation.py` | 2 | Real PostgreSQL 18.3 + V08 oracle | PASS (pending review & V24; T1→T2 future→active & future→overdue drift rejects `PLAN_STALE` under `FOR UPDATE` with same version, 0 writes/effects; control commits & pre-commit rollback verified) |
 
 ---
 
@@ -112,7 +121,7 @@ All four gates remain **OPEN** pending V24 review and resolution of mandatory pr
 | FR01 UX/policy approved | `docs/architecture/review/final-decision-register.md` (`FR01` Option C approved 2026-12-18) | Approved policy | PASS | Policy approved; production DRF error surface (`409 RECURRENCE_MAPPING_AMBIGUOUS`) still candidate. |
 | Same-date/source-slice collisions & explicit anchor collisions detected fail-closed | `test_multi_source_mapping_oracle.py` (8), `test_multi_source_anchor_mapping_oracle.py` (9), `test_multipath_restoration_oracle.py` (10), `test_symbolic_survivor_oracle.py` (6), `test_postgres_provenance_queries.py` (`test_pg_rejects_ambiguous_multi_origin_provenance`), `test_postgres_workspace_provenance_integration.py` | Pure Python + Real PG 18.3 | PASS | SQL ambiguity detection covers stored segment source graphs; symbolic guard runs in Python prior to write. |
 | Survivor-order conflicts & differing segment defaults | `test_default_transition_oracle.py` (23), `test_symbolic_survivor_oracle.py` (6), `#111` provenance persistence fix | Pure Python | PASS | Requires integration into real production mutation service during Phase 06.4. |
-| Stale preview rejection, unchanged-state rollback & preview/commit parity | `test_preview_parity_oracle.py` (16, incl. time-dependent impact drift & simulated failure rollback) | Pure Python | **PARTIAL (`PF-01`)** | **Mandatory gap:** V15 verified PostgreSQL optimistic version locking (`5 -> 6`) and rollback, **NOT** time-dependent preview recomputation (e.g. pending → active/overdue boundary drift) inside a real PostgreSQL `recurring_series FOR UPDATE` transaction (`PF-01`). |
+| Stale preview rejection, unchanged-state rollback & preview/commit parity | `test_preview_parity_oracle.py` (16), `test_postgres_preview_lock_recomputation.py` (2, `PF-01` `#149`) | Pure Python + Real PG 18.3 | **PASS (`PF-01`, pending V24)** | Lock-time time-dependent preview recomputation (future → active and future → overdue while root version stays unchanged) verified under real PostgreSQL `recurring_series FOR UPDATE` contention with `PLAN_STALE` rejection, 0 writes/effects, control commit, and pre-commit rollback. Gate G1 remains OPEN pending V24 review. |
 
 ### Gate G2 — Ancestry Composition, Clipping, Exclusions & Stop vs Delete Semantics
 | Exit Criterion | Evidence Artifacts (`c13929a`) | Evidence Class | Status | Known Limitations / Gaps |
@@ -133,7 +142,7 @@ All four gates remain **OPEN** pending V24 review and resolution of mandatory pr
 ### Gate G4 — Disposable PostgreSQL/Django Transaction, Concurrency & Security Protocols
 | Exit Criterion | Evidence Artifacts (`c13929a`) | Evidence Class | Status | Known Limitations / Gaps |
 | --- | --- | --- | --- | --- |
-| Conflicting optimistic versions, independent aggregates, deterministic lock order & atomic rollback | `test_postgres_version_lock_rollback.py` (6) | Real PG 18.3 | **PARTIAL (`PF-01`)** | Version `5 -> 6` race, lock ordering, rollback, post-commit effects proven; time-dependent preview recomputation under root lock missing (`PF-01`). |
+| Conflicting optimistic versions, independent aggregates, deterministic lock order & atomic rollback | `test_postgres_version_lock_rollback.py` (6), `test_postgres_preview_lock_recomputation.py` (2, `PF-01` `#149`) | Real PG 18.3 | **PASS (`PF-01`, pending V24)** | Version `5 -> 6` race, lock ordering, rollback, post-commit effects, and lock-time time-dependent preview recomputation (`PLAN_STALE` under `recurring_series FOR UPDATE`) verified. Gate G4 remains OPEN pending `PF-02`, `PF-03`, `PD-02`, and V24 review. |
 | Duplicate/retried idempotent requests, payload mismatch, concurrency, expiry & hygiene | `test_postgres_idempotency.py` (4) | Real PG 18.3 | PASS (prototype) | Key max length (`255` vs OpenAPI `128`) and integrated Rank 1→3→5 lock order tracked in `PF-02`. |
 | Coherent reads (`REPEATABLE READ`) & signed cursor invalidation | `test_postgres_cursor_consistency.py` (3) | Real PG 18.3 | PASS | Tested on `workspace_queries.py` schema; `snapshot` vs `cursor` wire reconciliation in `PF-04`. |
 | Category deletion vs assignment, recurrence edits & detachment races | `test_postgres_category_races.py` (3) | Real PG 18.3 | PASS (with `PD-02`) | Category-before-aggregate lock order & inherited/explicit-null verified; confirm completed category snapshot policy (`PD-02`). |
@@ -193,7 +202,7 @@ All four gates remain **OPEN** pending V24 review and resolution of mandatory pr
 | `RA-19` | `test_postgres_effective_workspace_queries.py`, `test_postgres_cursor_consistency.py` | Real PG 18.3 | PASS | Exact workspace counters independent of view/filters/pagination. |
 | `RA-20` | `test_postgres_effective_workspace_queries.py`, `test_postgres_cursor_consistency.py` | Real PG 18.3 | PASS | Filter/group/sort before pagination with UUID tie-breaks, 0 dupes/gaps. |
 | `RA-21` | `test_postgres_version_lock_rollback.py` | Real PG 18.3 | PASS | Dual-connection version `5 -> 6` race; stale rejected. |
-| `RA-22` | `test_postgres_version_lock_rollback.py` | Real PG 18.3 | PARTIAL (`PF-01`) | Full multi-table rollback & post-commit effects proven; time-dependent preview recomputation under lock in `PF-01`. |
+| `RA-22` | `test_postgres_version_lock_rollback.py`, `test_postgres_preview_lock_recomputation.py` (`PF-01`) | Real PG 18.3 | PASS | Full multi-table rollback, post-commit effects, and lock-time time-dependent preview recomputation (`PLAN_STALE`) proven under real `recurring_series FOR UPDATE`. |
 | `RA-23` | `test_postgres_idempotency.py` | Real PG 18.3 | PASS | Retried detached task with same idempotency key replays 201 and creates 1 task. |
 | `RA-24` | `test_postgres_provenance_queries.py`, `test_postgres_version_lock_rollback.py`, `test_postgres_category_races.py` | Real PG 18.3 | PARTIAL (`PF-02`) | Cross-user composite FKs verified; `reminders` dual-XOR CHECK still needs unified PG check (`PF-02`). |
 | `RA-25` | `test_postgres_category_races.py`, `test_postgres_version_lock_rollback.py` | Real PG 18.3 | PASS | Category deletion vs assignment/edits/detachment lock order verified. |
@@ -206,7 +215,7 @@ All four gates remain **OPEN** pending V24 review and resolution of mandatory pr
 ### 4.3 Final Decisions (`FR01` – `FR05`)
 | ID | Decision | Pre-Freeze Verification Status | Follow-Up |
 | --- | --- | --- | --- |
-| `FR01` | Fail-closed ambiguous recurrence edits | PASS in pure Python + PG provenance; lock-time preview recomputation open | `PF-01` |
+| `FR01` | Fail-closed ambiguous recurrence edits | PASS in pure Python + PG provenance + PG lock-time preview recomputation (`PF-01` `#149`) | V24 gate review |
 | `FR02` | Reject direct conversion of completed standalone task; require explicit reopen first | **UNVERIFIED in code & stale in `openapi.yaml`** | `PF-04` (OpenAPI reconciliation) + Phase 06.4 DRF conversion tests |
 | `FR03` | Authoritative backend search, filter, grouping, sort & completed pagination | PASS in PostgreSQL (`test_postgres_effective_workspace_queries.py`, `test_postgres_cursor_consistency.py`) | `PF-04` (`snapshot` vs `cursor` / `category=uncategorized` check) + Phase 06.4 DRF tests |
 | `FR04` | First valid account-wide all-day reminder claim across eligible device zones | **UNVERIFIED in PostgreSQL** | `PF-03` (mandatory before reminder table freeze) + Phase 06.5 browser tests |
@@ -246,7 +255,7 @@ Independently tested disposable schemas across `V12–V22` are **not** yet one u
 | 2 | `authenticated_sessions` + `django_session` | `FOR SHARE` (normal writes), `FOR UPDATE` (logout/revocation) | V19/`#141`, V20 | Native `django_session` lock ordering during concurrent `clearsessions` vs logout/mutation (`PF-02`). |
 | 3 | `idempotency_ledger` | Unique index reservation (`INSERT ... ON CONFLICT DO NOTHING`) inside mutation tx | V16 (`test_postgres_idempotency.py`) | Verify Rank 1 → Rank 2 → Rank 3 → Rank 4 → Rank 5 composition (`PF-02`). |
 | 4 | `categories` | `FOR SHARE` (assign/edit/detach), `FOR UPDATE` (delete), sorted UUID ASC | V15, V18 (`test_postgres_category_races.py`) | Verified cleanly across task assign, segment edit, and detach races. |
-| 5 | `recurring_series` / `tasks` | `FOR UPDATE`, sorted UUID ASC | V15, V18, V20 | Missing lock-time preview recomputation check (`PF-01`). |
+| 5 | `recurring_series` / `tasks` | `FOR UPDATE`, sorted UUID ASC | V15, V18, V20, `PF-01` (`#149`) | Lock-time preview recomputation verified in `PF-01`; unified Rank 0–6 composition remains in `PF-02`. |
 | 6 | Dependent rows (`occurrence_states`, `reminders`, `reminder_observations`, `reminder_delivery_claims`) | Deterministic child order under Rank 5 root lock | V15, V18, V20 (partial) | `reminder_observations` & `reminder_delivery_claims` lock/claim/cleanup order unverified (`PF-03`). |
 
 ### 5.3 Expiration, Retention & Cleanup Policy Matrix
@@ -316,7 +325,7 @@ The following verification fixtures in `backend/verification/` are **strictly no
 ### 8.1 Mandatory Pre-Freeze Technical Follow-Ups (Blocking V24 Gate Approval & Schema Freeze)
 | ID | Gate | Summary | Owner | Reviewer | Reproducible Acceptance Criteria |
 | --- | --- | --- | --- | --- | --- |
-| `PF-01` | G1, G4 | **PostgreSQL time-dependent preview recomputation under root lock** | Backend / AI | Matías | Real dual-connection PostgreSQL test where an occurrence crosses a time-dependent boundary (pending future → active/overdue) between preview creation (`as_of = T1`) and commit (`as_of = T2`) under `recurring_series FOR UPDATE`; commit recomputes impact under lock, rejects with `PLAN_STALE`, bumps 0 versions, writes 0 rows, and emits 0 post-commit effects. |
+| `PF-01` (`#149`) | G1, G4 | **PostgreSQL time-dependent preview recomputation under root lock** — **VERIFIED (pending review & V24)** | Backend / AI | Matías | Verified on branch `test/149-preview-lock-recomputation` (base `b8b021a`) via `backend/tests/verification/test_postgres_preview_lock_recomputation.py` (`2/2` passed, `5/5` repeat stress runs, full suite `733/733` passed on PostgreSQL `18.3`). Reuses V08 oracle under real `recurring_series FOR UPDATE` contention (`pg_stat_activity`), rejecting future→active & future→overdue drift at unchanged version `5` with `PLAN_STALE`, 0 writes/effects; control commits (`5 -> 6` once + detached active task), concurrent `VERSION_CONFLICT`, and pre-commit rollback all pass. |
 | `PF-02` | G3, G4 | **Unified integrated PostgreSQL candidate schema & Rank 0–6 lock-order proof** | Backend / AI | Matías | Single disposable PostgreSQL schema uniting all 9 domain tables + 6 security tables + native `django_session` + `idempotency_ledger`, reconciled with ISO `1..7` weekdays, `end_type`/`first_occurrence_date`, `reminders` dual-XOR, `Idempotency-Key` `<= 128` chars, and `RATE_LIMIT_EXCEEDED`. Execute end-to-end concurrent Rank 0 → Rank 1 → Rank 2 → Rank 3 → Rank 4 → Rank 5 → Rank 6 mutations, rollback injection, and full account deletion with zero deadlocks or orphans. |
 | `PF-03` | G4, FR04 | **PostgreSQL reminder observation, FR04 multi-zone all-day claim & retention proof** | Backend / AI | Matías | Disposable PostgreSQL tests for `reminder_observations` and `reminder_delivery_claims`: concurrent two-device/two-zone all-day claim (`FR04`) admits strictly 1 account-wide grant; proves bounded max eligibility span across valid IANA zones/DST before `24h` post-eligibility retention; verifies observation renewal vs `SKIP LOCKED` cleanup race and complete deletion during account destruction. |
 | `PF-04` | API | **Pre-freeze OpenAPI & contract reconciliation diff** | Backend / AI | Matías | Explicit reviewed update (or approved diff) to `openapi.yaml` & `database-constraints.md`: align `POST /tasks/{task_id}/convert-to-series/` with approved `FR02`, add `CURSOR_STALE` / `IDEMPOTENCY_KEY_REUSED` / `RATE_LIMIT_EXCEEDED` error examples, reconcile `ActivitiesPage.snapshot` vs signed `next_cursor`, and record whether the 3 candidate reminder routes freeze with V1 schema. |
@@ -339,6 +348,6 @@ The following verification fixtures in `backend/verification/` are **strictly no
 
 ## 9. V23 Verdict & Next Step
 
-- **V23 Deliverable Verdict:** Evidence from `V01–V22` (`731` passing tests on PostgreSQL `18.3` / Django `5.2.19`, commit `c13929a`) is reconciled transparently with all discrepancies, performance observations, cryptographic boundaries, and open gaps documented above.
-- **Gate Status:** **G1, G2, G3, and G4 REMAIN OPEN.** Issues `#3`, `#4`, and `#5` remain open. No production models, migrations, endpoints, or schema freeze are authorized by V23.
-- **Next Action:** Review this reconciliation, sign off `PD-01` and `PD-02`, execute mandatory pre-freeze follow-ups `PF-01`–`PF-04`, and then proceed to **V24 (Final Gate Review & Schema Freeze Decision)**.
+- **V23 Deliverable Verdict:** Evidence from `V01–V22` (`731` passing tests on `c13929a`) plus `PF-01` (`#149`, `+2` PostgreSQL tests → `733` passing tests on PostgreSQL `18.3` / Django `5.2.19`) is reconciled transparently with all remaining discrepancies, performance observations, cryptographic boundaries, and open gaps documented above.
+- **Gate Status:** **G1, G2, G3, and G4 REMAIN OPEN.** Issues `#3`, `#4`, and `#5` remain open. No production models, migrations, endpoints, or schema freeze are authorized yet.
+- **Next Action:** Review `PF-01` (`#149`), record formal sign-off on `PD-01` and `PD-02`, execute remaining mandatory pre-freeze follow-ups `PF-02`–`PF-04`, and then proceed to **V24 (Final Gate Review & Schema Freeze Decision)**.
