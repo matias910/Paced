@@ -17,6 +17,13 @@ from zoneinfo import ZoneInfo
 import psycopg
 from psycopg import sql
 
+from verification.postgres.provenance_queries import (
+    BatchProvenanceQueryCandidate,
+    IncompleteProvenanceError,
+    PostgresProvenanceResolution,
+    create_provenance_support_objects,
+    resolve_provenance_and_exclusions_batch_pg,
+)
 from verification.recurrence.effective_state_oracle import (
     AllDaySchedule,
     AllDayScheduleTemplate,
@@ -317,6 +324,7 @@ def create_workspace_schema_objects(
                 """
             ).format(s=s)
         )
+    create_provenance_support_objects(conn, schema_name, commit=False)
     conn.commit()
 
 
@@ -495,34 +503,76 @@ def _fetch_segments(
         return {row[0]: dict(zip(cols, row, strict=True)) for row in cur.fetchall()}
 
 
-def _fetch_exclusion_ranges(
-    conn: psycopg.Connection[Any],
-    schema_name: str,
-    user_id: UUID,
-) -> dict[UUID, list[tuple[int, int | None]]]:
-    by_seg: dict[UUID, list[tuple[int, int | None]]] = {}
-    with conn.cursor() as cur:
-        cur.execute(
-            sql.SQL(
-                "SELECT source_segment_id, start_index, end_index_exclusive "
-                "FROM {}.recurrence_exclusion_ranges WHERE user_id = %s"
-            ).format(sql.Identifier(schema_name)),
-            (user_id,),
+def _validate_and_prepare_state_candidates(
+    states: dict[UUID, dict[str, Any]],
+    segments: dict[UUID, dict[str, Any]],
+) -> tuple[
+    list[BatchProvenanceQueryCandidate],
+    dict[UUID, tuple[dict[str, Any], date]],
+]:
+    """Validate persisted state birth identities and prepare batch provenance
+    candidates so state rows are resolved and exclusion-checked through the
+    shared PostgreSQL provenance resolver in O(1) queries.
+    """
+    candidates: list[BatchProvenanceQueryCandidate] = []
+    state_meta: dict[UUID, tuple[dict[str, Any], date]] = {}
+    for occ_id, st in states.items():
+        if st["disposition"] != "active":
+            continue
+        expected_id = derive_occurrence_identity(
+            st["origin_segment_id"], st["original_slot_date"]
         )
-        for seg_id, lo, hi in cur.fetchall():
-            by_seg.setdefault(seg_id, []).append((int(lo), hi))
-    return by_seg
+        if occ_id != expected_id:
+            raise IncompleteProvenanceError(
+                f"Persisted occurrence_state {occ_id} disagrees with birth "
+                f"identity ({st['origin_segment_id']}, "
+                f"{st['original_slot_date'].isoformat()})."
+            )
+        seg = segments.get(st["last_segment_id"])
+        if seg is None or seg["series_id"] != st["series_id"]:
+            raise IncompleteProvenanceError(
+                f"Persisted occurrence_state {occ_id} references missing "
+                f"segment {st['last_segment_id']}."
+            )
+        last_nom_date = _segment_nominal_date_at(seg, int(st["last_slot_index"]))
+        if last_nom_date is None:
+            raise IncompleteProvenanceError(
+                f"Persisted occurrence_state {occ_id} references invalid "
+                f"slot index {st['last_slot_index']} on segment {seg['id']}."
+            )
+        state_meta[occ_id] = (seg, last_nom_date)
+        candidates.append(
+            BatchProvenanceQueryCandidate(
+                series_id=st["series_id"],
+                segment_id=st["last_segment_id"],
+                slot_index=int(st["last_slot_index"]),
+                nominal_date=last_nom_date,
+            )
+        )
+    return candidates, state_meta
 
 
-def _is_slot_excluded(
-    seg_id: UUID,
-    idx: int,
-    exclusions_by_seg: dict[UUID, list[tuple[int, int | None]]],
-) -> bool:
-    for lo, hi in exclusions_by_seg.get(seg_id, ()):
-        if idx >= lo and (hi is None or idx < hi):
-            return True
-    return False
+def _verify_state_resolution(
+    occ_id: UUID,
+    st: dict[str, Any],
+    res: PostgresProvenanceResolution | None,
+) -> PostgresProvenanceResolution:
+    if res is None or res.occurrence_id is None:
+        raise IncompleteProvenanceError(
+            f"Incomplete provenance for persisted occurrence_state {occ_id}."
+        )
+    if (
+        res.occurrence_id != occ_id
+        or res.origin_segment_id != st["origin_segment_id"]
+        or res.origin_nominal_date != st["original_slot_date"]
+    ):
+        raise IncompleteProvenanceError(
+            f"Provenance mismatch for persisted occurrence_state {occ_id}: "
+            f"resolved {res.occurrence_id} "
+            f"({res.origin_segment_id}, {res.origin_nominal_date}), "
+            f"stored ({st['origin_segment_id']}, {st['original_slot_date']})."
+        )
+    return res
 
 
 _STATE_COLS = (
@@ -576,6 +626,7 @@ def _resolve_occurrence_row(
     occ_id: UUID,
     seg: dict[str, Any],
     nominal_date: date,
+    origin_nominal_date: date | None = None,
     state: dict[str, Any] | None,
     categories: dict[UUID, str],
     as_of: datetime,
@@ -645,7 +696,9 @@ def _resolve_occurrence_row(
         schedule=schedule,
         is_overdue=overdue,
         is_currently_active=currently_active,
-        origin_nominal_date=nominal_date,
+        origin_nominal_date=(
+            origin_nominal_date if origin_nominal_date is not None else nominal_date
+        ),
         is_from_snapshot=is_from_snapshot,
     )
 
@@ -734,7 +787,6 @@ def query_timeline_window(
     s = sql.Identifier(schema_name)
     categories = _fetch_categories(conn, schema_name, user_id)
     segments = _fetch_segments(conn, schema_name, user_id)
-    exclusions = _fetch_exclusion_ranges(conn, schema_name, user_id)
 
     activities_by_id: dict[UUID, EffectiveActivity] = {}
 
@@ -803,11 +855,16 @@ def query_timeline_window(
         }
 
     # 3. Nominal candidate expansion over conservative padded date bounds (+/- 2 days
-    #    covers cross-midnight <= 23h59m, DST shifts, and display timezone offsets)
+    #    covers cross-midnight <= 23h59m, DST shifts, and display timezone offsets).
+    #    Collect raw coordinates first, then resolve ALL canonical identities and
+    #    ancestry exclusions in ONE single batch PostgreSQL query (no N+1!).
     pad_start = local_start_date - timedelta(days=2)
     pad_end = local_end_date + timedelta(days=2)
 
-    nominal_candidates: list[tuple[UUID, dict[str, Any], int, date]] = []
+    raw_nominal: list[tuple[dict[str, Any], int, date]] = []
+    batch_candidates: list[BatchProvenanceQueryCandidate] = []
+    seen_coords: set[tuple[UUID, int]] = set()
+
     for seg in segments.values():
         if seg["active_order"] is None:
             continue
@@ -822,26 +879,87 @@ def query_timeline_window(
             nom_date = _segment_nominal_date_at(seg, idx)
             if nom_date is None or nom_date > pad_end:
                 break
-            if not _is_slot_excluded(seg["id"], idx, exclusions):
-                occ_id = derive_occurrence_identity(seg["id"], nom_date)
-                nominal_candidates.append((occ_id, seg, idx, nom_date))
+            raw_nominal.append((seg, idx, nom_date))
+            coord_key = (seg["id"], idx)
+            if coord_key not in seen_coords:
+                seen_coords.add(coord_key)
+                batch_candidates.append(
+                    BatchProvenanceQueryCandidate(
+                        series_id=seg["series_id"],
+                        segment_id=seg["id"],
+                        slot_index=idx,
+                        nominal_date=nom_date,
+                    )
+                )
             idx += 1
 
-    missing_state_ids = [
-        occ_id
-        for occ_id, _, _, _ in nominal_candidates
-        if occ_id not in moved_or_snap_states
-    ]
+    state_candidates, state_meta = _validate_and_prepare_state_candidates(
+        moved_or_snap_states, segments
+    )
+    for sc in state_candidates:
+        coord_key = (sc.segment_id, sc.slot_index)
+        if coord_key not in seen_coords:
+            seen_coords.add(coord_key)
+            batch_candidates.append(sc)
+
+    resolved_list = resolve_provenance_and_exclusions_batch_pg(
+        conn,
+        schema_name,
+        user_id=user_id,
+        candidates=batch_candidates,
+        raise_on_ambiguity=True,
+        raise_on_incomplete=True,
+    )
+    provenance_by_coord: dict[tuple[UUID, int], PostgresProvenanceResolution] = {
+        (res.segment_id, res.slot_index): res for res in resolved_list
+    }
+
+    nominal_resolved: list[tuple[UUID, dict[str, Any], date, date]] = []
+    for seg, idx, nom_date in raw_nominal:
+        res = provenance_by_coord.get((seg["id"], idx))
+        if res is None or res.occurrence_id is None:
+            raise IncompleteProvenanceError(
+                f"Incomplete provenance for ({seg['id']}, {idx})."
+            )
+        if res.is_excluded:
+            continue
+        nominal_resolved.append(
+            (
+                res.occurrence_id,
+                seg,
+                nom_date,
+                res.origin_nominal_date or nom_date,
+            )
+        )
+
+    missing_state_ids = list(
+        dict.fromkeys(
+            occ_id
+            for occ_id, _, _, _ in nominal_resolved
+            if occ_id not in moved_or_snap_states
+        )
+    )
     fetched_states = _fetch_states_by_ids(conn, schema_name, user_id, missing_state_ids)
     all_states = {**fetched_states, **moved_or_snap_states}
 
-    # Resolve nominal candidates and apply exact effective overlap membership
-    for occ_id, seg, _, nom_date in nominal_candidates:
+    # Resolve nominal candidates using canonical birth UUIDs & effective overlap
+    for occ_id, seg, nom_date, origin_nom_date in nominal_resolved:
+        st = all_states.get(occ_id)
+        if st is not None and st["disposition"] == "active":
+            expected_id = derive_occurrence_identity(
+                st["origin_segment_id"], st["original_slot_date"]
+            )
+            if expected_id != occ_id:
+                raise IncompleteProvenanceError(
+                    f"Persisted occurrence_state {occ_id} has inconsistent "
+                    "origin identity."
+                )
         act = _resolve_occurrence_row(
             occ_id=occ_id,
             seg=seg,
             nominal_date=nom_date,
-            state=all_states.get(occ_id),
+            origin_nominal_date=origin_nom_date,
+            state=st,
             categories=categories,
             as_of=as_of,
             display_timezone=display_timezone,
@@ -857,15 +975,24 @@ def query_timeline_window(
 
     # Resolve moved-in / snapshot candidates (including from ended segments!)
     for occ_id, st in moved_or_snap_states.items():
-        if occ_id in activities_by_id:
+        seg, last_nom_date = state_meta[occ_id]
+        st_res = _verify_state_resolution(
+            occ_id,
+            st,
+            provenance_by_coord.get(
+                (st["last_segment_id"], int(st["last_slot_index"]))
+            ),
+        )
+        if st_res.is_excluded:
+            activities_by_id.pop(occ_id, None)
             continue
-        seg = segments[st["last_segment_id"]]
-        if _is_slot_excluded(st["last_segment_id"], st["last_slot_index"], exclusions):
+        if occ_id in activities_by_id:
             continue
         act = _resolve_occurrence_row(
             occ_id=occ_id,
             seg=seg,
-            nominal_date=st["original_slot_date"],
+            nominal_date=last_nom_date,
+            origin_nominal_date=st_res.origin_nominal_date,
             state=st,
             categories=categories,
             as_of=as_of,
@@ -910,7 +1037,6 @@ def collect_tasks_representative_collection(
 
     categories = _fetch_categories(conn, schema_name, user_id)
     segments = _fetch_segments(conn, schema_name, user_id)
-    exclusions = _fetch_exclusion_ranges(conn, schema_name, user_id)
 
     activities: dict[UUID, EffectiveActivity] = {}
 
@@ -946,17 +1072,118 @@ def collect_tasks_representative_collection(
             row[0]: dict(zip(_STATE_COLS, row, strict=True)) for row in cur.fetchall()
         }
 
+    state_candidates, state_meta = _validate_and_prepare_state_candidates(
+        all_states, segments
+    )
+
+    # 3. Collect ALL historical slots (<= hist_cutoff) plus an initial bounded
+    #    batch of future slots across ALL active series, then resolve provenance
+    #    and ancestor exclusions in ONE single batch PostgreSQL query (no N+1!).
+    segments_by_series: dict[UUID, list[dict[str, Any]]] = {}
+    for seg in segments.values():
+        if seg["active_order"] is not None:
+            segments_by_series.setdefault(seg["series_id"], []).append(seg)
+
+    hist_cutoff = local_today + timedelta(days=2)
+    initial_future_batch = 16
+
+    batch_candidates: list[BatchProvenanceQueryCandidate] = []
+    seen_coords: set[tuple[UUID, int]] = set()
+    for sc in state_candidates:
+        coord_key = (sc.segment_id, sc.slot_index)
+        if coord_key not in seen_coords:
+            seen_coords.add(coord_key)
+            batch_candidates.append(sc)
+
+    hist_slots_by_seg: dict[UUID, list[tuple[int, date]]] = {}
+    future_slots_by_seg: dict[UUID, list[tuple[int, date]]] = {}
+    future_cursor_by_seg: dict[UUID, tuple[int, int]] = {}
+
+    for series_segs in segments_by_series.values():
+        for seg in series_segs:
+            seg_id = seg["id"]
+            last_idx = _segment_last_index(seg)
+            if last_idx is None:
+                continue
+
+            hist_slots: list[tuple[int, date]] = []
+            idx = seg["start_index"]
+            while idx <= last_idx:
+                nom_date = _segment_nominal_date_at(seg, idx)
+                if nom_date is None or nom_date > hist_cutoff:
+                    break
+                hist_slots.append((idx, nom_date))
+                coord_key = (seg_id, idx)
+                if coord_key not in seen_coords:
+                    seen_coords.add(coord_key)
+                    batch_candidates.append(
+                        BatchProvenanceQueryCandidate(
+                            series_id=seg["series_id"],
+                            segment_id=seg_id,
+                            slot_index=idx,
+                            nominal_date=nom_date,
+                        )
+                    )
+                idx += 1
+            hist_slots_by_seg[seg_id] = hist_slots
+
+            lb = _segment_lower_bound(seg, hist_cutoff + timedelta(days=1))
+            if lb is not None:
+                f_idx = max(seg["start_index"], lb)
+                fut_slots: list[tuple[int, date]] = []
+                while f_idx <= last_idx and len(fut_slots) < initial_future_batch:
+                    nom_date = _segment_nominal_date_at(seg, f_idx)
+                    if nom_date is None:
+                        break
+                    fut_slots.append((f_idx, nom_date))
+                    coord_key = (seg_id, f_idx)
+                    if coord_key not in seen_coords:
+                        seen_coords.add(coord_key)
+                        batch_candidates.append(
+                            BatchProvenanceQueryCandidate(
+                                series_id=seg["series_id"],
+                                segment_id=seg_id,
+                                slot_index=f_idx,
+                                nominal_date=nom_date,
+                            )
+                        )
+                    f_idx += 1
+                future_slots_by_seg[seg_id] = fut_slots
+                if f_idx <= last_idx:
+                    future_cursor_by_seg[seg_id] = (f_idx, last_idx)
+
+    resolved_initial = resolve_provenance_and_exclusions_batch_pg(
+        conn,
+        schema_name,
+        user_id=user_id,
+        candidates=batch_candidates,
+        raise_on_ambiguity=True,
+        raise_on_incomplete=True,
+    )
+    provenance_by_coord: dict[tuple[UUID, int], PostgresProvenanceResolution] = {
+        (res.segment_id, res.slot_index): res for res in resolved_initial
+    }
+
     # Include all active completed + explicitly overridden/moved persisted states
+    # after validating canonical provenance & ancestor exclusions!
     for occ_id, st in all_states.items():
         if st["disposition"] != "active":
             continue
-        seg = segments[st["last_segment_id"]]
-        if _is_slot_excluded(st["last_segment_id"], st["last_slot_index"], exclusions):
+        seg, last_nom_date = state_meta[occ_id]
+        st_res = _verify_state_resolution(
+            occ_id,
+            st,
+            provenance_by_coord.get(
+                (st["last_segment_id"], int(st["last_slot_index"]))
+            ),
+        )
+        if st_res.is_excluded:
             continue
         act = _resolve_occurrence_row(
             occ_id=occ_id,
             seg=seg,
-            nominal_date=st["original_slot_date"],
+            nominal_date=last_nom_date,
+            origin_nominal_date=st_res.origin_nominal_date,
             state=st,
             categories=categories,
             as_of=as_of,
@@ -970,99 +1197,132 @@ def collect_tasks_representative_collection(
         ):
             activities[occ_id] = act
 
-    # 3. For each retained series, collect all overdue/active nominal occurrences
-    #    plus the earliest next upcoming future pending occurrence (skipping exclusions
-    #    and completed/moved slots, never iterating infinite future!).
-    segments_by_series: dict[UUID, list[dict[str, Any]]] = {}
-    for seg in segments.values():
-        if seg["active_order"] is not None:
-            segments_by_series.setdefault(seg["series_id"], []).append(seg)
+    # Evaluate historical + initial future slots per series; if a segment still
+    # needs an upcoming slot past a finite exclusion block, batch-resolve across
+    # all remaining segments together (bounded rounds, no per-series N+1!).
+    earliest_by_series: dict[UUID, tuple[datetime, UUID, EffectiveActivity] | None] = {
+        sid: None for sid in segments_by_series
+    }
+    segs_needing_more: list[dict[str, Any]] = []
 
-    # Conservative cutoff date up through today + 2 days for overdue/active scan
-    hist_cutoff = local_today + timedelta(days=2)
+    def _consume_slots(
+        seg: dict[str, Any],
+        slots: list[tuple[int, date]],
+        *,
+        stop_on_upcoming: bool,
+    ) -> tuple[bool, bool]:
+        found_upcoming = False
+        hit_unbounded_tail = False
+        series_id = seg["series_id"]
+        for idx, nom_date in slots:
+            res = provenance_by_coord[(seg["id"], idx)]
+            if res.is_excluded:
+                if res.excluded_by_unbounded_tail:
+                    hit_unbounded_tail = True
+                    break
+                continue
+            assert res.occurrence_id is not None
+            occ_id = res.occurrence_id
+            act = _resolve_occurrence_row(
+                occ_id=occ_id,
+                seg=seg,
+                nominal_date=nom_date,
+                origin_nominal_date=res.origin_nominal_date,
+                state=all_states.get(occ_id),
+                categories=categories,
+                as_of=as_of,
+                display_timezone=display_timezone,
+            )
+            if act is not None and act.status == "pending":
+                if act.is_overdue or act.is_currently_active:
+                    activities[occ_id] = act
+                else:
+                    sort_dt = _schedule_sort_instant(act.schedule, tz)
+                    cur_best = earliest_by_series[series_id]
+                    if cur_best is None or (sort_dt, str(occ_id)) < (
+                        cur_best[0],
+                        str(cur_best[1]),
+                    ):
+                        earliest_by_series[series_id] = (sort_dt, occ_id, act)
+                    found_upcoming = True
+                    if stop_on_upcoming:
+                        break
+        return found_upcoming, hit_unbounded_tail
 
     for series_segs in segments_by_series.values():
-        earliest_upcoming: tuple[datetime, UUID, EffectiveActivity] | None = None
         for seg in series_segs:
-            last_idx = _segment_last_index(seg)
-            if last_idx is None:
+            seg_id = seg["id"]
+            _consume_slots(
+                seg, hist_slots_by_seg.get(seg_id, []), stop_on_upcoming=False
+            )
+            found_up, hit_unb = _consume_slots(
+                seg, future_slots_by_seg.get(seg_id, []), stop_on_upcoming=True
+            )
+            if not found_up and not hit_unb and seg_id in future_cursor_by_seg:
+                segs_needing_more.append(seg)
+
+    # Bounded batched spillover rounds for series with >16 consecutive excluded/
+    # completed future slots (all needing segments batched into 1 query/round).
+    round_batch_size = 32
+    max_spillover_rounds = 8
+    for _ in range(max_spillover_rounds):
+        if not segs_needing_more:
+            break
+        extra_candidates: list[BatchProvenanceQueryCandidate] = []
+        extra_slots_by_seg: dict[UUID, list[tuple[int, date]]] = {}
+        next_round_segs: list[dict[str, Any]] = []
+        for seg in segs_needing_more:
+            seg_id = seg["id"]
+            cursor = future_cursor_by_seg.get(seg_id)
+            if cursor is None:
                 continue
-
-            # Scan finite historical range through hist_cutoff for overdue/active
-            idx = seg["start_index"]
-            while idx <= last_idx:
-                nom_date = _segment_nominal_date_at(seg, idx)
-                if nom_date is None or nom_date > hist_cutoff:
+            f_idx, last_idx = cursor
+            slots: list[tuple[int, date]] = []
+            while f_idx <= last_idx and len(slots) < round_batch_size:
+                nom_date = _segment_nominal_date_at(seg, f_idx)
+                if nom_date is None:
                     break
-                if not _is_slot_excluded(seg["id"], idx, exclusions):
-                    occ_id = derive_occurrence_identity(seg["id"], nom_date)
-                    act = _resolve_occurrence_row(
-                        occ_id=occ_id,
-                        seg=seg,
-                        nominal_date=nom_date,
-                        state=all_states.get(occ_id),
-                        categories=categories,
-                        as_of=as_of,
-                        display_timezone=display_timezone,
+                slots.append((f_idx, nom_date))
+                coord_key = (seg_id, f_idx)
+                if coord_key not in provenance_by_coord:
+                    extra_candidates.append(
+                        BatchProvenanceQueryCandidate(
+                            series_id=seg["series_id"],
+                            segment_id=seg_id,
+                            slot_index=f_idx,
+                            nominal_date=nom_date,
+                        )
                     )
-                    if act is not None and act.status == "pending":
-                        if act.is_overdue or act.is_currently_active:
-                            activities[occ_id] = act
-                        else:
-                            sort_dt = _schedule_sort_instant(act.schedule, tz)
-                            if earliest_upcoming is None or (
-                                sort_dt,
-                                str(occ_id),
-                            ) < (earliest_upcoming[0], str(earliest_upcoming[1])):
-                                earliest_upcoming = (sort_dt, occ_id, act)
-                idx += 1
+                f_idx += 1
+            extra_slots_by_seg[seg_id] = slots
+            if f_idx <= last_idx:
+                future_cursor_by_seg[seg_id] = (f_idx, last_idx)
+            else:
+                future_cursor_by_seg.pop(seg_id, None)
 
-            # Find first eligible future pending slot past hist_cutoff (bounded skip!)
-            lb = _segment_lower_bound(seg, hist_cutoff + timedelta(days=1))
-            if lb is not None:
-                f_idx = max(seg["start_index"], lb)
-                while f_idx <= last_idx:
-                    nom_date = _segment_nominal_date_at(seg, f_idx)
-                    if nom_date is None:
-                        break
-                    if _is_slot_excluded(seg["id"], f_idx, exclusions):
-                        # Jump past finite exclusion range in O(1) if present
-                        jumped = False
-                        for e_lo, e_hi in exclusions.get(seg["id"], ()):
-                            if f_idx >= e_lo and (e_hi is None or f_idx < e_hi):
-                                if e_hi is None:
-                                    f_idx = last_idx + 1
-                                else:
-                                    f_idx = e_hi
-                                jumped = True
-                                break
-                        if jumped:
-                            continue
-                        f_idx += 1
-                        continue
-                    occ_id = derive_occurrence_identity(seg["id"], nom_date)
-                    act = _resolve_occurrence_row(
-                        occ_id=occ_id,
-                        seg=seg,
-                        nominal_date=nom_date,
-                        state=all_states.get(occ_id),
-                        categories=categories,
-                        as_of=as_of,
-                        display_timezone=display_timezone,
-                    )
-                    if act is not None and act.status == "pending":
-                        if act.is_overdue or act.is_currently_active:
-                            activities[occ_id] = act
-                        else:
-                            sort_dt = _schedule_sort_instant(act.schedule, tz)
-                            if earliest_upcoming is None or (
-                                sort_dt,
-                                str(occ_id),
-                            ) < (earliest_upcoming[0], str(earliest_upcoming[1])):
-                                earliest_upcoming = (sort_dt, occ_id, act)
-                            break
-                    f_idx += 1
+        if extra_candidates:
+            extra_resolved = resolve_provenance_and_exclusions_batch_pg(
+                conn,
+                schema_name,
+                user_id=user_id,
+                candidates=extra_candidates,
+                raise_on_ambiguity=True,
+                raise_on_incomplete=True,
+            )
+            for res in extra_resolved:
+                provenance_by_coord[(res.segment_id, res.slot_index)] = res
 
+        for seg in segs_needing_more:
+            seg_id = seg["id"]
+            found_up, hit_unb = _consume_slots(
+                seg, extra_slots_by_seg.get(seg_id, []), stop_on_upcoming=True
+            )
+            if not found_up and not hit_unb and seg_id in future_cursor_by_seg:
+                next_round_segs.append(seg)
+        segs_needing_more = next_round_segs
+        round_batch_size *= 2
+
+    for earliest_upcoming in earliest_by_series.values():
         if earliest_upcoming is not None:
             activities[earliest_upcoming[1]] = earliest_upcoming[2]
 
