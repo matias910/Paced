@@ -141,6 +141,15 @@ PROPOSED_SCHEMA_RECONCILIATIONS: dict[str, str] = {
         "PF-03 (#152) extends this exact unified schema with "
         "reminder_observations and reminder_delivery_claims."
     ),
+    "reminder_semantic_generation": (
+        "tasks and recurring_series carry server-authoritative "
+        "reminder_semantic_generation BIGINT NOT NULL DEFAULT 1 (>=1), "
+        "bumped ONLY by schedule/reminder/status/structural mutations (never "
+        "by unrelated title/category/priority edits) to invalidate obsolete "
+        "observations across A->B->A cycles without trusting caller input. "
+        "Series-level granularity is conservatively fail-closed (schedule edit "
+        "on a series requires fresh pre-trigger re-observation)."
+    ),
 }
 
 
@@ -423,6 +432,8 @@ def create_integrated_schema_objects(
                     completed_at TIMESTAMPTZ NULL,
                     detached_from_occurrence_id UUID NULL,
                     version BIGINT NOT NULL DEFAULT 1 CHECK (version >= 1),
+                    reminder_semantic_generation BIGINT NOT NULL DEFAULT 1
+                        CHECK (reminder_semantic_generation >= 1),
                     UNIQUE (user_id, id),
                     FOREIGN KEY (user_id, category_id)
                         REFERENCES {s}.categories (user_id, id)
@@ -461,6 +472,8 @@ def create_integrated_schema_objects(
                     id UUID PRIMARY KEY,
                     user_id UUID NOT NULL REFERENCES {s}.users(id) ON DELETE RESTRICT,
                     version BIGINT NOT NULL DEFAULT 1 CHECK (version >= 1),
+                    reminder_semantic_generation BIGINT NOT NULL DEFAULT 1
+                        CHECK (reminder_semantic_generation >= 1),
                     is_stopped BOOLEAN NOT NULL DEFAULT FALSE,
                     stopped_at TIMESTAMPTZ NULL,
                     UNIQUE (user_id, id),

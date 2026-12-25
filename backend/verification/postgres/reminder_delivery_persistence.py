@@ -1,31 +1,36 @@
-"""PostgreSQL reminder observation, FR04 account-wide claims & retention (PF-03).
+"""PostgreSQL reminder observation, FR04 account-wide claims & retention (PF-03/V24).
 
-Closes PF-03 / FR04 (#152) by extending PF-02's unified 17-table candidate
-schema inside the SAME isolated `verify_<hex>` schema with the two temporary
-reminder technical tables (total: 19 tables):
+Closes PF-03 / FR04 (#152) and V24 (#157) authority correction by extending
+PF-02's unified 17-table candidate schema inside the SAME isolated
+`verify_<hex>` schema with the two temporary reminder technical tables
+(total: 19 tables):
 - `reminder_observations`
 - `reminder_delivery_claims`
 
-Proves:
+Authoritative guarantees verified in PostgreSQL 18.3:
 - Account-wide logical entitlement uniqueness (`UNIQUE(owner_id, trigger_digest)`)
   for both timed reminders and FR04 floating all-day reminders across multiple
   eligible IANA timezones (no session/observer/device/timezone partitioning).
-- Virtual occurrence support without nonexistent FKs.
-- Pre-trigger first observation (`first_observed_at < trigger_at`), contiguous
-  renewal (`<= 30s` evidence gap), semantic generation invalidation (blocking
-  A->B->A obsolete continuity), and strict `[trigger_at, trigger_at + 60s)`
-  grace admission.
+- Server-authoritative `reminder_semantic_generation` persisted on `tasks` and
+  `recurring_series` (NEVER supplied by the caller/TriggerSpec!), derived under
+  Rank 5 row locks so real committed A->B->A database mutations invalidate both
+  renewal and claim of obsolete observations while unrelated edits (e.g., title)
+  do not over-invalidate or re-arm consumed claims.
+- Canonical bounded virtual-occurrence resolver under Rank 5 `recurring_series`
+  lock using `RecurrenceRule.nominal_date_at` + `recurrence_segment_sources` +
+  `derive_occurrence_identity` + `recurrence_exclusion_ranges` + effective
+  `occurrence_states`/segment `reminders` — rejecting fabricated UUIDs,
+  range-excluded slots, out-of-slice/stopped slots, disabled reminders, and
+  stale schedule/reminder context without materializing infinite rows.
 - Exact bounded finite last-possible-eligibility proof across ALL valid IANA
   timezones (`zoneinfo.available_timezones()`) including extreme offsets
   (`Pacific/Kiritimati` UTC+14 vs `Etc/GMT+12` UTC-12), DST spring-forward
   gaps, and DST fall-back folds, keeping claims for at least 24h AFTER last
-  possible global eligibility (never 24h after first admission).
-- Real multi-connection races: simultaneous claims, `SKIP LOCKED` cleanup vs
-  renewal, claim vs domain mutation, claim vs revocation/account destruction
-  across all 19 tables, and rollback leaving zero consumed claims.
+  possible global eligibility.
 
-Verification-only: no production models, migrations, endpoints, workers, or
-browser notification delivery.
+Verification-only: deterministic injected clock for tests (production MUST
+capture fresh server UTC time under root lock); no production models,
+migrations, endpoints, workers, or browser notification delivery.
 """
 
 from __future__ import annotations
@@ -56,6 +61,14 @@ from verification.postgres.integrated_persistence import (
     destroy_account_integrated,
     open_integrated_persistence_environment,
 )
+from verification.recurrence.identity_oracle import derive_occurrence_identity
+from verification.recurrence.rank_select_oracle import (
+    index_for_exact_date,
+    monthly_index_for_exact_date,
+    weekly_index_for_exact_date,
+    yearly_index_for_exact_date,
+)
+from verification.recurrence.segment_oracle import Frequency, RecurrenceRule
 
 # Verification-only HMAC keys (NEVER used in production!)
 _TEST_TRIGGER_KEY = b"pf03-verification-only-trigger-digest-key"
@@ -66,6 +79,7 @@ MAX_OBSERVATION_GAP = timedelta(seconds=30)
 CLAIM_POST_ELIGIBILITY_RETENTION = timedelta(hours=24)
 # Analytical global upper bound: UTC-12:00 (+12h) + 2h DST/historical safety margin
 MAX_ANALYTICAL_ALL_DAY_OFFSET = timedelta(hours=14)
+MAX_PROVENANCE_DEPTH = 128
 
 REMINDER_TECHNICAL_TABLES: tuple[str, ...] = (
     "reminder_observations",
@@ -78,7 +92,7 @@ UNIFIED_19_CANDIDATE_TABLES: tuple[str, ...] = (
 
 
 class ReminderPersistenceError(RuntimeError):
-    """Base error for PF-03 reminder delivery persistence verification."""
+    """Base error for PF-03/V24 reminder delivery persistence verification."""
 
 
 class LateObservationError(ReminderPersistenceError):
@@ -101,9 +115,17 @@ class InjectedReminderClaimFailureError(ReminderPersistenceError):
     """Intentional pre-commit failure proving rollback leaves zero claim."""
 
 
+class InjectedTaskMutationFailureError(ReminderPersistenceError):
+    """Intentional pre-commit failure proving rolled-back mutation keeps gen."""
+
+
 @dataclass(frozen=True, slots=True)
 class TriggerSpec:
-    """Canonical logical trigger descriptor (no title/body/credentials)."""
+    """Caller-supplied logical trigger request (NO semantic_generation field!).
+
+    Authoritative `reminder_semantic_generation` is ALWAYS read from PostgreSQL
+    under the Rank 5 aggregate lock, never trusted from the caller.
+    """
 
     activity_kind: str  # "task" | "occurrence"
     activity_id: UUID
@@ -113,8 +135,6 @@ class TriggerSpec:
     # All-day FR04 fields (present iff effective_start_utc is None)
     all_day_date: date | None = None
     local_reminder_time: time | None = None
-    # Monotonic semantic generation to prevent A->B->A stale continuity
-    semantic_generation: int = 1
 
     def __post_init__(self) -> None:
         if self.activity_kind not in ("task", "occurrence"):
@@ -127,8 +147,6 @@ class TriggerSpec:
         )
         if is_timed == is_all_day:
             raise ValueError("TriggerSpec must be strictly timed XOR all-day.")
-        if self.semantic_generation < 1:
-            raise ValueError("semantic_generation must be positive.")
 
     @property
     def is_all_day(self) -> bool:
@@ -147,6 +165,7 @@ class ObservationRecord:
     expires_at: datetime
     trigger_digest: bytes
     context_digest: bytes
+    authoritative_generation: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -318,8 +337,9 @@ def compute_context_digest(
     *,
     device_timezone: str,
     trigger_at_utc: datetime,
+    authoritative_generation: int,
 ) -> bytes:
-    """Compute observation context digest binding zone, instant & semantic gen."""
+    """Compute observation context digest binding zone, instant & DB generation."""
     payload = {
         "v": 1,
         "owner": str(owner_id),
@@ -327,7 +347,7 @@ def compute_context_digest(
         "id": str(spec.activity_id),
         "tz": device_timezone,
         "trigger_utc": trigger_at_utc.astimezone(timezone.utc).isoformat(),
-        "gen": spec.semantic_generation,
+        "gen": authoritative_generation,
     }
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hmac.new(_TEST_CONTEXT_KEY, encoded, hashlib.sha256).digest()
@@ -432,6 +452,410 @@ def open_reminder_delivery_environment(
         yield schema_name
 
 
+def _rule_from_segment_row(row: tuple[Any, ...]) -> RecurrenceRule:
+    (
+        _seg_id,
+        freq,
+        step,
+        anchor_d,
+        wd_iso,
+        end_type,
+        end_d,
+        end_count,
+        _s_idx,
+        _e_idx,
+        _l_time,
+        _dur_min,
+        _o_tz,
+    ) = row
+    py_weekdays = tuple(int(d) - 1 for d in wd_iso) if wd_iso is not None else None
+    return RecurrenceRule(
+        frequency=Frequency(str(freq)),
+        start_date=anchor_d,
+        interval=int(step),
+        weekdays=py_weekdays,
+        end_date=end_d if end_type == "date" else None,
+        max_occurrences=int(end_count) if end_type == "count" else None,
+    )
+
+
+def _exact_index_for_date(rule: RecurrenceRule, target_date: date) -> int | None:
+    """Delegate O(1) exact date -> index lookup to verified V01 rank/select oracle."""
+    if rule.frequency == Frequency.DAILY:
+        return index_for_exact_date(
+            rule.start_date,
+            rule.interval,
+            target_date,
+            end_date=rule.end_date,
+            max_occurrences=rule.max_occurrences,
+        )
+    if rule.frequency == Frequency.WEEKLY:
+        return weekly_index_for_exact_date(
+            rule.start_date,
+            rule.interval,
+            target_date,
+            weekdays=rule.weekdays,
+            end_date=rule.end_date,
+            max_occurrences=rule.max_occurrences,
+        )
+    if rule.frequency == Frequency.MONTHLY:
+        return monthly_index_for_exact_date(
+            rule.start_date,
+            rule.interval,
+            target_date,
+            end_date=rule.end_date,
+            max_occurrences=rule.max_occurrences,
+        )
+    return yearly_index_for_exact_date(
+        rule.start_date,
+        rule.interval,
+        target_date,
+        end_date=rule.end_date,
+        max_occurrences=rule.max_occurrences,
+    )
+
+
+def _resolve_canonical_provenance(
+    *,
+    live_seg_id: UUID,
+    slot_index: int,
+    nominal_date: date,
+    segs_by_id: dict[UUID, tuple[Any, ...]],
+    edges_by_target: dict[UUID, list[tuple[Any, ...]]],
+    max_depth: int = MAX_PROVENANCE_DEPTH,
+) -> tuple[UUID, set[tuple[UUID, int]]]:
+    """Resolve canonical UUIDv5 & all visited ancestor coordinates fail-closed.
+
+    - Supports `copy`, `date`, and `explicit_anchor` provenance modes; fails
+      closed on any unsupported mode.
+    - Explores ALL matching parent edges (never stops at first match):
+      convergent paths to the same canonical birth origin deduplicate cleanly,
+      while distinct origins fail closed with `AMBIGUOUS_PROVENANCE`.
+    - Explicitly fails closed with `PROVENANCE_DEPTH_EXCEEDED` if a matching
+      parent exists beyond `max_depth` (never truncates silently).
+    """
+    terminal_origins: set[tuple[UUID, UUID, date]] = set()
+    visited_coords: set[tuple[UUID, int]] = set()
+    rules_cache: dict[UUID, RecurrenceRule] = {}
+
+    def _get_rule(seg_id: UUID) -> RecurrenceRule:
+        rule = rules_cache.get(seg_id)
+        if rule is None:
+            rule = _rule_from_segment_row(segs_by_id[seg_id][:13])
+            rules_cache[seg_id] = rule
+        return rule
+
+    stack: list[tuple[UUID, int, date, int, tuple[tuple[UUID, int], ...]]] = [
+        (live_seg_id, slot_index, nominal_date, 0, ((live_seg_id, slot_index),))
+    ]
+    while stack:
+        cur_seg, cur_idx, cur_date, depth, path = stack.pop()
+        visited_coords.add((cur_seg, cur_idx))
+
+        parents: list[tuple[UUID, int, date]] = []
+        for edge in edges_by_target.get(cur_seg, ()):
+            _t_seg, src_seg, src_s, src_e, tgt_s, tgt_e, mode = edge
+            if cur_idx < int(tgt_s) or (tgt_e is not None and cur_idx >= int(tgt_e)):
+                continue
+            if src_seg not in segs_by_id:
+                raise ClaimDeniedError(
+                    code="AMBIGUOUS_PROVENANCE",
+                    detail="Provenance edge references missing source segment.",
+                )
+            src_rule = _get_rule(src_seg)
+            if mode == "copy":
+                cand_idx = int(src_s) + (cur_idx - int(tgt_s))
+                if cand_idx < int(src_s) or (
+                    src_e is not None and cand_idx >= int(src_e)
+                ):
+                    continue
+                cand_d = src_rule.nominal_date_at(cand_idx)
+                if cand_d is not None:
+                    parents.append((src_seg, cand_idx, cand_d))
+            elif mode == "explicit_anchor":
+                if cur_idx != int(tgt_s):
+                    continue
+                cand_idx = int(src_s)
+                if src_e is not None and cand_idx >= int(src_e):
+                    continue
+                cand_d = src_rule.nominal_date_at(cand_idx)
+                if cand_d is not None:
+                    parents.append((src_seg, cand_idx, cand_d))
+            elif mode == "date":
+                cand_idx = _exact_index_for_date(src_rule, cur_date)
+                if cand_idx is None:
+                    continue
+                if cand_idx < int(src_s) or (
+                    src_e is not None and cand_idx >= int(src_e)
+                ):
+                    continue
+                cand_d = src_rule.nominal_date_at(cand_idx)
+                if cand_d == cur_date:
+                    parents.append((src_seg, cand_idx, cand_d))
+            else:
+                raise ClaimDeniedError(
+                    code="UNSUPPORTED_PROVENANCE",
+                    detail=f"Unsupported provenance match_mode: {mode!r}.",
+                )
+
+        if not parents:
+            occ_id = derive_occurrence_identity(cur_seg, cur_date)
+            terminal_origins.add((occ_id, cur_seg, cur_date))
+            continue
+
+        if depth >= max_depth:
+            raise ClaimDeniedError(
+                code="PROVENANCE_DEPTH_EXCEEDED",
+                detail=f"Provenance chain exceeded max_depth={max_depth}.",
+            )
+
+        for p_seg, p_idx, p_date in parents:
+            if (p_seg, p_idx) in path:
+                raise ClaimDeniedError(
+                    code="AMBIGUOUS_PROVENANCE",
+                    detail="Cycle detected in provenance graph.",
+                )
+            stack.append((p_seg, p_idx, p_date, depth + 1, (*path, (p_seg, p_idx))))
+
+    if not terminal_origins:
+        raise ClaimDeniedError(
+            code="ACTIVITY_NOT_ELIGIBLE",
+            detail="Could not resolve canonical birth origin.",
+        )
+    if len(terminal_origins) > 1:
+        raise ClaimDeniedError(
+            code="AMBIGUOUS_PROVENANCE",
+            detail=(
+                f"Ambiguous provenance: {len(terminal_origins)} distinct "
+                "canonical origins matched live slot."
+            ),
+        )
+    canonical_occ_id, _origin_seg, _origin_date = next(iter(terminal_origins))
+    return canonical_occ_id, visited_coords
+
+
+def _resolve_virtual_occurrence_under_root_lock(
+    cur: psycopg.Cursor[Any],
+    schema_name: str,
+    *,
+    owner_id: UUID,
+    series_id: UUID,
+    slot_index: int,
+    spec: TriggerSpec,
+    max_provenance_depth: int = MAX_PROVENANCE_DEPTH,
+) -> int:
+    """Authoritatively resolve a live occurrence under Rank 5 root lock.
+
+    Verifies without infinite materialization:
+    1. Owning `recurring_series` exists and locks it `FOR SHARE`.
+    2. `slot_index` lies inside a live `recurrence_segments` slice and yields
+       an actual nominal date via O(1) `RecurrenceRule.nominal_date_at`.
+    3. Canonical provenance graph (`copy`, `date`, `explicit_anchor`) resolves
+       unambiguously within `max_provenance_depth` to ONE canonical UUIDv5
+       matching `spec.activity_id` (rejecting fabricated, ambiguous, or
+       over-deep provenance fail-closed).
+    4. No coordinate across any resolved ancestry path is excluded by
+       `recurrence_exclusion_ranges`.
+    5. Optional `occurrence_states` row is not suppressed/completed/reminder-off.
+    6. Effective schedule and effective reminder (occurrence custom or live
+       segment default) match `spec`.
+    Returns persisted `recurring_series.reminder_semantic_generation`.
+    """
+    if slot_index < 0:
+        raise ClaimDeniedError(
+            code="ACTIVITY_NOT_ELIGIBLE",
+            detail="slot_index must be non-negative.",
+        )
+    s = sql.Identifier(validate_isolated_schema_name(schema_name))
+
+    cur.execute(
+        sql.SQL(
+            "SELECT reminder_semantic_generation FROM {s}.recurring_series "
+            "WHERE user_id = %s AND id = %s FOR SHARE"
+        ).format(s=s),
+        (owner_id, series_id),
+    )
+    root_row = cur.fetchone()
+    if root_row is None:
+        raise ClaimDeniedError(
+            code="ACTIVITY_NOT_ELIGIBLE",
+            detail="Owning recurring series not found.",
+        )
+    series_gen = int(root_row[0])
+
+    # Load all segments of this series (live + retired for provenance walking)
+    cur.execute(
+        sql.SQL(
+            """
+            SELECT id, frequency, interval_step, anchor_date, weekdays,
+                   end_type, end_date, end_count, start_index,
+                   end_index_exclusive, local_start_time, duration_minutes,
+                   origin_timezone, active_order
+            FROM {s}.recurrence_segments
+            WHERE user_id = %s AND series_id = %s
+            ORDER BY active_order NULLS LAST, id ASC
+            """
+        ).format(s=s),
+        (owner_id, series_id),
+    )
+    all_seg_rows = cur.fetchall()
+    segs_by_id: dict[UUID, tuple[Any, ...]] = {r[0]: r for r in all_seg_rows}
+
+    live_seg_row: tuple[Any, ...] | None = None
+    for r in all_seg_rows:
+        active_order = r[13]
+        if active_order is None:
+            continue
+        s_idx, e_idx = int(r[8]), r[9]
+        if slot_index >= s_idx and (e_idx is None or slot_index < int(e_idx)):
+            live_seg_row = r
+            break
+
+    if live_seg_row is None:
+        raise ClaimDeniedError(
+            code="ACTIVITY_NOT_ELIGIBLE",
+            detail=f"slot_index={slot_index} is outside any live segment slice.",
+        )
+
+    live_seg_id: UUID = live_seg_row[0]
+    live_rule = _rule_from_segment_row(live_seg_row[:13])
+    nominal_d = live_rule.nominal_date_at(slot_index)
+    if nominal_d is None:
+        raise ClaimDeniedError(
+            code="ACTIVITY_NOT_ELIGIBLE",
+            detail=f"slot_index={slot_index} exceeds rule termination bounds.",
+        )
+
+    # Walk canonical provenance graph via recurrence_segment_sources
+    cur.execute(
+        sql.SQL(
+            """
+            SELECT target_segment_id, source_segment_id, source_start_index,
+                   source_end_index_exclusive, target_start_index,
+                   target_end_index_exclusive, match_mode
+            FROM {s}.recurrence_segment_sources
+            WHERE user_id = %s AND series_id = %s
+            ORDER BY target_segment_id ASC, source_order ASC
+            """
+        ).format(s=s),
+        (owner_id, series_id),
+    )
+    edges_by_target: dict[UUID, list[tuple[Any, ...]]] = {}
+    for edge in cur.fetchall():
+        edges_by_target.setdefault(edge[0], []).append(edge)
+
+    canonical_occ_id, visited_coords = _resolve_canonical_provenance(
+        live_seg_id=live_seg_id,
+        slot_index=slot_index,
+        nominal_date=nominal_d,
+        segs_by_id=segs_by_id,
+        edges_by_target=edges_by_target,
+        max_depth=max_provenance_depth,
+    )
+    if canonical_occ_id != spec.activity_id:
+        raise ClaimDeniedError(
+            code="ACTIVITY_NOT_ELIGIBLE",
+            detail="Fabricated or mismatched occurrence UUID for live slot.",
+        )
+
+    # Check recurrence_exclusion_ranges across EVERY resolved ancestry coordinate
+    cur.execute(
+        sql.SQL(
+            """
+            SELECT source_segment_id, start_index, end_index_exclusive
+            FROM {s}.recurrence_exclusion_ranges
+            WHERE user_id = %s AND series_id = %s
+            """
+        ).format(s=s),
+        (owner_id, series_id),
+    )
+    exclusions = cur.fetchall()
+    for seg_id, idx in visited_coords:
+        for ex_seg, ex_s, ex_e in exclusions:
+            if ex_seg == seg_id and idx >= int(ex_s):
+                if ex_e is None or idx < int(ex_e):
+                    raise ClaimDeniedError(
+                        code="ACTIVITY_NOT_ELIGIBLE",
+                        detail="Occurrence excluded by recurrence exclusion range.",
+                    )
+
+    # Check optional persisted occurrence_states row
+    cur.execute(
+        sql.SQL(
+            """
+            SELECT disposition, status, reminder_mode, override_mask,
+                   override_start_at, override_all_day_date
+            FROM {s}.occurrence_states
+            WHERE user_id = %s AND series_id = %s AND occurrence_id = %s
+            """
+        ).format(s=s),
+        (owner_id, series_id, canonical_occ_id),
+    )
+    st_row = cur.fetchone()
+    reminder_mode = "inherit"
+    eff_start_utc: datetime | None = None
+    eff_all_day: date | None = None
+
+    if st_row is not None:
+        disp, st, r_mode, o_mask, o_start, o_ad = st_row
+        if disp != "active" or st != "pending" or r_mode == "off":
+            raise ClaimDeniedError(
+                code="ACTIVITY_NOT_ELIGIBLE",
+                detail="Occurrence is suppressed, completed, or reminder off.",
+            )
+        reminder_mode = str(r_mode)
+        if "schedule" in (o_mask or ()):
+            eff_start_utc = o_start
+            eff_all_day = o_ad
+
+    if eff_start_utc is None and eff_all_day is None:
+        l_time, _dur_min, o_tz = live_seg_row[10], live_seg_row[11], live_seg_row[12]
+        if l_time is not None and o_tz is not None:
+            eff_start_utc = resolve_all_day_trigger_utc(nominal_d, l_time, str(o_tz))
+        else:
+            eff_all_day = nominal_d
+
+    # Resolve authoritative effective reminder row (custom or inherited segment)
+    if reminder_mode == "custom":
+        cur.execute(
+            sql.SQL(
+                "SELECT offset_minutes, local_reminder_time FROM {s}.reminders "
+                "WHERE user_id = %s AND occurrence_id = %s"
+            ).format(s=s),
+            (owner_id, canonical_occ_id),
+        )
+    else:
+        cur.execute(
+            sql.SQL(
+                "SELECT offset_minutes, local_reminder_time FROM {s}.reminders "
+                "WHERE user_id = %s AND segment_id = %s"
+            ).format(s=s),
+            (owner_id, live_seg_id),
+        )
+    rem_row = cur.fetchone()
+    if rem_row is None:
+        raise ClaimDeniedError(
+            code="ACTIVITY_NOT_ELIGIBLE",
+            detail="Occurrence has no active reminder configured.",
+        )
+    r_off, r_ltime = rem_row
+
+    if spec.is_all_day:
+        if eff_all_day != spec.all_day_date or r_ltime != spec.local_reminder_time:
+            raise ClaimDeniedError(
+                code="TRIGGER_CONTEXT_STALE",
+                detail="Occurrence all-day schedule/reminder mismatches live state.",
+            )
+    else:
+        if eff_start_utc != spec.effective_start_utc or r_off != spec.offset_minutes:
+            raise ClaimDeniedError(
+                code="TRIGGER_CONTEXT_STALE",
+                detail="Occurrence timed schedule/reminder does not match live state.",
+            )
+
+    return series_gen
+
+
 def _lock_and_verify_live_activity_rank5(
     cur: psycopg.Cursor[Any],
     schema_name: str,
@@ -439,14 +863,17 @@ def _lock_and_verify_live_activity_rank5(
     owner_id: UUID,
     spec: TriggerSpec,
     series_id: UUID | None,
-) -> None:
-    """Rank 5: Lock owning task or recurring_series `FOR SHARE` & verify eligibility."""
+    slot_index: int | None,
+    max_provenance_depth: int = MAX_PROVENANCE_DEPTH,
+) -> int:
+    """Rank 5: Lock owning task or series `FOR SHARE` & return DB generation."""
     s = sql.Identifier(validate_isolated_schema_name(schema_name))
     if spec.activity_kind == "task":
         cur.execute(
             sql.SQL(
                 """
                 SELECT t.status, t.start_at, t.all_day_date,
+                       t.reminder_semantic_generation,
                        r.offset_minutes, r.local_reminder_time
                 FROM {s}.tasks t
                 JOIN {s}.reminders r
@@ -463,7 +890,7 @@ def _lock_and_verify_live_activity_rank5(
                 code="ACTIVITY_NOT_ELIGIBLE",
                 detail="Task missing or reminder disabled.",
             )
-        t_status, t_start, t_ad, r_off, r_ltime = row
+        t_status, t_start, t_ad, t_gen, r_off, r_ltime = row
         if t_status != "pending":
             raise ClaimDeniedError(
                 code="ACTIVITY_COMPLETED",
@@ -481,37 +908,109 @@ def _lock_and_verify_live_activity_rank5(
                     code="TRIGGER_CONTEXT_STALE",
                     detail="Task timed schedule/reminder changed.",
                 )
-    else:
-        assert series_id is not None, "Virtual occurrence requires owning series_id."
-        cur.execute(
-            sql.SQL(
-                "SELECT id FROM {s}.recurring_series "
-                "WHERE user_id = %s AND id = %s FOR SHARE"
-            ).format(s=s),
-            (owner_id, series_id),
+        return int(t_gen)
+
+    if series_id is None or slot_index is None:
+        raise ClaimDeniedError(
+            code="ACTIVITY_NOT_ELIGIBLE",
+            detail="Occurrence resolution requires series_id and slot_index locator.",
         )
-        if cur.fetchone() is None:
-            raise ClaimDeniedError(
-                code="ACTIVITY_NOT_ELIGIBLE",
-                detail="Owning recurring series not found.",
+    return _resolve_virtual_occurrence_under_root_lock(
+        cur,
+        schema_name,
+        owner_id=owner_id,
+        series_id=series_id,
+        slot_index=slot_index,
+        spec=spec,
+        max_provenance_depth=max_provenance_depth,
+    )
+
+
+def mutate_task_schedule_pg(
+    conn: psycopg.Connection[Any],
+    schema_name: str,
+    *,
+    session_key: str,
+    task_id: UUID,
+    new_start_at: datetime,
+    new_due_at: datetime,
+    now: datetime,
+    fail_before_commit: bool = False,
+) -> tuple[int, int]:
+    """Real PostgreSQL schedule mutation bumping version & reminder_semantic_generation.
+
+    Returns `(new_version, new_semantic_generation)`.
+    """
+    s = sql.Identifier(validate_isolated_schema_name(schema_name))
+    try:
+        with conn.cursor() as cur:
+            owner_id, _, _ = _acquire_rank1_rank2_fences(
+                cur, schema_name, session_key=session_key, now=now
             )
-        # Check optional occurrence_states row (virtual occurrence may have NO row!)
-        cur.execute(
-            sql.SQL(
-                "SELECT disposition, status, reminder_mode "
-                "FROM {s}.occurrence_states "
-                "WHERE user_id = %s AND series_id = %s AND occurrence_id = %s"
-            ).format(s=s),
-            (owner_id, series_id, spec.activity_id),
-        )
-        st_row = cur.fetchone()
-        if st_row is not None:
-            disp, st, r_mode = st_row
-            if disp != "active" or st != "pending" or r_mode == "off":
-                raise ClaimDeniedError(
-                    code="ACTIVITY_NOT_ELIGIBLE",
-                    detail="Occurrence is suppressed, completed, or reminder off.",
+            cur.execute(
+                sql.SQL(
+                    """
+                    UPDATE {s}.tasks
+                    SET start_at = %s,
+                        due_at = %s,
+                        version = version + 1,
+                        reminder_semantic_generation =
+                            reminder_semantic_generation + 1
+                    WHERE user_id = %s AND id = %s
+                    RETURNING version, reminder_semantic_generation
+                    """
+                ).format(s=s),
+                (new_start_at, new_due_at, owner_id, task_id),
+            )
+            row = cur.fetchone()
+            assert row is not None
+            new_ver, new_gen = int(row[0]), int(row[1])
+            if fail_before_commit:
+                raise InjectedTaskMutationFailureError(
+                    "Injected pre-commit failure during task schedule mutation."
                 )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return new_ver, new_gen
+
+
+def mutate_task_title_unrelated_pg(
+    conn: psycopg.Connection[Any],
+    schema_name: str,
+    *,
+    session_key: str,
+    task_id: UUID,
+    new_title: str,
+    now: datetime,
+) -> tuple[int, int]:
+    """Unrelated edit (title): bumps `version` ONLY, NOT semantic generation."""
+    s = sql.Identifier(validate_isolated_schema_name(schema_name))
+    try:
+        with conn.cursor() as cur:
+            owner_id, _, _ = _acquire_rank1_rank2_fences(
+                cur, schema_name, session_key=session_key, now=now
+            )
+            cur.execute(
+                sql.SQL(
+                    """
+                    UPDATE {s}.tasks
+                    SET title = %s, version = version + 1
+                    WHERE user_id = %s AND id = %s
+                    RETURNING version, reminder_semantic_generation
+                    """
+                ).format(s=s),
+                (new_title, owner_id, task_id),
+            )
+            row = cur.fetchone()
+            assert row is not None
+            new_ver, gen = int(row[0]), int(row[1])
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return new_ver, gen
 
 
 def observe_reminder_trigger_pg(
@@ -525,6 +1024,8 @@ def observe_reminder_trigger_pg(
     now: datetime,
     is_renewal: bool = False,
     series_id: UUID | None = None,
+    slot_index: int | None = None,
+    max_provenance_depth: int = MAX_PROVENANCE_DEPTH,
     after_rank6_lock_hook: Callable[[UUID], None] | None = None,
 ) -> ObservationRecord:
     """Rank 1 -> 2 -> 5 -> 6 pre-trigger observation or contiguous renewal."""
@@ -538,8 +1039,14 @@ def observe_reminder_trigger_pg(
             owner_id, session_id, live_epoch = _acquire_rank1_rank2_fences(
                 cur, schema_name, session_key=session_key, now=now
             )
-            _lock_and_verify_live_activity_rank5(
-                cur, schema_name, owner_id=owner_id, spec=spec, series_id=series_id
+            live_gen = _lock_and_verify_live_activity_rank5(
+                cur,
+                schema_name,
+                owner_id=owner_id,
+                spec=spec,
+                series_id=series_id,
+                slot_index=slot_index,
+                max_provenance_depth=max_provenance_depth,
             )
             trig_digest = compute_logical_trigger_digest(owner_id, spec)
             ctx_digest = compute_context_digest(
@@ -547,6 +1054,7 @@ def observe_reminder_trigger_pg(
                 spec,
                 device_timezone=device_timezone,
                 trigger_at_utc=trigger_at,
+                authoritative_generation=live_gen,
             )
 
             if not is_renewal:
@@ -554,6 +1062,21 @@ def observe_reminder_trigger_pg(
                     raise LateObservationError(
                         "First observation MUST be strictly before trigger_at."
                     )
+                # Fresh pre-trigger observation replaces any obsolete observation
+                # for the same (owner, session, observer, trigger_digest) strictly
+                # BEFORE trigger_at with brand-new first_observed_at = now.
+                cur.execute(
+                    sql.SQL(
+                        """
+                        DELETE FROM {s}.reminder_observations
+                        WHERE owner_id = %s
+                          AND authenticated_session_id = %s
+                          AND observer_id = %s
+                          AND trigger_digest = %s
+                        """
+                    ).format(s=s),
+                    (owner_id, session_id, observer_id, trig_digest),
+                )
                 obs_id = uuid4()
                 cur.execute(
                     sql.SQL(
@@ -611,7 +1134,7 @@ def observe_reminder_trigger_pg(
                     raise ObservationContinuityError("Observation auth epoch stale.")
                 if bytes(stored_ctx) != ctx_digest:
                     raise ObservationContinuityError(
-                        "Semantic context/generation changed; continuity broken."
+                        "Persisted semantic generation/context changed; invalid."
                     )
                 if now >= old_exp:
                     raise ObservationContinuityError(
@@ -647,6 +1170,7 @@ def observe_reminder_trigger_pg(
         expires_at=new_expires_at,
         trigger_digest=trig_digest,
         context_digest=ctx_digest,
+        authoritative_generation=live_gen,
     )
 
 
@@ -661,6 +1185,8 @@ def claim_reminder_delivery_pg(
     channel: str,
     now: datetime,
     series_id: UUID | None = None,
+    slot_index: int | None = None,
+    max_provenance_depth: int = MAX_PROVENANCE_DEPTH,
     after_rank1_hook: Callable[[UUID, int], None] | None = None,
     after_claim_insert_hook: Callable[[UUID], None] | None = None,
     fail_before_commit: bool = False,
@@ -693,9 +1219,15 @@ def claim_reminder_delivery_pg(
                 after_rank1_hook=after_rank1_hook,
             )
 
-            # Rank 5: Re-resolve live activity schedule/status/reminder under lock
-            _lock_and_verify_live_activity_rank5(
-                cur, schema_name, owner_id=owner_id, spec=spec, series_id=series_id
+            # Rank 5: Re-resolve live activity schedule/status/reminder/gen under lock
+            live_gen = _lock_and_verify_live_activity_rank5(
+                cur,
+                schema_name,
+                owner_id=owner_id,
+                spec=spec,
+                series_id=series_id,
+                slot_index=slot_index,
+                max_provenance_depth=max_provenance_depth,
             )
 
             # Validate strict grace window [trigger_at, trigger_at + 60s)
@@ -711,9 +1243,10 @@ def claim_reminder_delivery_pg(
                 spec,
                 device_timezone=device_timezone,
                 trigger_at_utc=trigger_at,
+                authoritative_generation=live_gen,
             )
 
-            # Rank 6a: Lock & verify contiguous observation continuity
+            # Rank 6a: Lock & verify contiguous observation continuity against DB gen
             cur.execute(
                 sql.SQL(
                     """
@@ -737,7 +1270,7 @@ def claim_reminder_delivery_pg(
                 raise ObservationContinuityError("Observation auth epoch revoked.")
             if bytes(stored_ctx) != ctx_digest:
                 raise ObservationContinuityError(
-                    "Observation context/generation stale."
+                    "Persisted semantic generation/context changed; claim rejected."
                 )
             if first_obs >= trigger_at or now >= obs_exp:
                 raise ObservationContinuityError("Observation invalid or expired.")
@@ -808,11 +1341,7 @@ def cleanup_expired_reminder_rows_pg(
     now: datetime,
     batch_size: int = 100,
 ) -> tuple[int, int]:
-    """Bounded `FOR UPDATE SKIP LOCKED` purge of expired observations & claims.
-
-    NEVER acquires earlier-rank locks while holding dependent locks.
-    Returns `(deleted_observations, deleted_claims)`.
-    """
+    """Bounded `FOR UPDATE SKIP LOCKED` purge of expired observations & claims."""
     s = sql.Identifier(validate_isolated_schema_name(schema_name))
     with conn.cursor() as cur:
         cur.execute(

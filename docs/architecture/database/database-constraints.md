@@ -80,7 +80,7 @@ SQL CHECK accepts UNKNOWN as well as TRUE, so explicit nullability guards are im
 
 - Nonblank title ≤200, optional description ≤2000; priority/effort NULL or low/medium/high. Status NOT NULL and in pending/completed.
 - Completion timestamp shape: pending ⇒ completed_at NULL; completed ⇒ completed_at NOT NULL. Reopen clears completed_at; schedule remains unchanged unless explicitly edited.
-- Version positive; defaults to 1. User ID immutable; category same owner or NULL.
+- Version positive; defaults to 1. `reminder_semantic_generation BIGINT NOT NULL DEFAULT 1 CHECK (reminder_semantic_generation >= 1)` bumped ONLY by schedule, reminder-config, or status mutations (never by unrelated title/category/priority edits) so A→B→A mutations invalidate obsolete reminder observations server-side (`#157`). User ID immutable; category same owner or NULL.
 - Valid schedule check:
 
 ```sql
@@ -97,7 +97,7 @@ All-day and unscheduled differ by date presence; no stored scheduling mode. Over
 
 ### recurring_series
 
-- User immutable, version positive (initial 1). Root contains identity/ownership plus `is_stopped BOOLEAN NOT NULL DEFAULT FALSE` and `stopped_at TIMESTAMPTZ NULL` (`CHECK ((is_stopped = FALSE AND stopped_at IS NULL) OR (is_stopped = TRUE AND stopped_at IS NOT NULL))`) enforcing approved **`PD-01` Option A** (a stopped series cannot resume or extend; users create a new series instead). All segment, source, state and reminder changes serialize under root lock (`FOR UPDATE`).
+- User immutable, version positive (initial 1). Root contains identity/ownership plus `reminder_semantic_generation BIGINT NOT NULL DEFAULT 1 CHECK (reminder_semantic_generation >= 1)` (conservative root-scoped reminder continuity generation bumped on schedule/reminder/structural mutations, `#157`), plus `is_stopped BOOLEAN NOT NULL DEFAULT FALSE` and `stopped_at TIMESTAMPTZ NULL` (`CHECK ((is_stopped = FALSE AND stopped_at IS NULL) OR (is_stopped = TRUE AND stopped_at IS NOT NULL))`) enforcing approved **`PD-01` Option A** (a stopped series cannot resume or extend; users create a new series instead). All segment, source, state and reminder changes serialize under root lock (`FOR UPDATE`).
 
 ### recurrence_segments
 
@@ -228,5 +228,5 @@ Search matches title and description of effective bounded representative collect
 
 ## 8. Outstanding design gates
 
-- **Phase 06.1 Pre-Freeze Verification Status (`PF-01`–`PF-04`):** All 19 unified candidate tables (9 domain + 6 security + native `django_session` + `idempotency_ledger` + `reminder_observations` + `reminder_delivery_claims`), Rank 0 separation + Ranks 1–6 lock ordering, `PD-01` Option A, `PD-02` Option A, and FR04 bounded IANA/DST retention have disposable PostgreSQL 18.3 verification evidence documented in [phase-06-1-evidence-reconciliation.md](../review/phase-06-1-evidence-reconciliation.md).
+- **Phase 06.1 Pre-Freeze Verification Status (`PF-01`–`PF-04` + `#157`):** All 19 unified candidate tables (9 domain + 6 security + native `django_session` + `idempotency_ledger` + `reminder_observations` + `reminder_delivery_claims`), Rank 0 separation + Ranks 1–6 lock ordering, `PD-01` Option A, `PD-02` Option A, persisted `reminder_semantic_generation`, canonical virtual-occurrence resolution, and FR04 bounded IANA/DST retention have disposable PostgreSQL 18.3 verification evidence documented in [phase-06-1-evidence-reconciliation.md](../review/phase-06-1-evidence-reconciliation.md) and [phase-06-1-v24-gate-review.md](../review/phase-06-1-v24-gate-review.md).
 - **Gates G1–G4 remain OPEN** until independent V24 gate review and explicit schema freeze decision. Do not declare the physical database schema implementation-ready, create production migrations, or close issues `#3`, `#4`, or `#5` before V24 approval.

@@ -2,7 +2,7 @@
 
 - **Issue:** [#147](https://github.com/matias910/Paced/issues/147) (V23)
 - **Scope:** Auditable consolidation of Phase 06.1 verification evidence (`V01–V22`, merged corrections `#111`, `#117`, `#129`, `#141`, and pre-freeze follow-ups `PF-01` `#149`, `PF-02` `#151`, `PF-03` `#152`, `PF-04` `#153`) against Phase 05 approved architecture and `G1–G4` exit criteria.
-- **Audited baseline revision:** `c13929a` (`main`, post-PR [#146](https://github.com/matias910/Paced/pull/146)); updated with `PF-01` (`5e86dac`), `PF-02` (`410ac77`), `PF-03` (`b5bc6a0`), and `PF-04` ([#153](https://github.com/matias910/Paced/issues/153), branch `docs/153-prefreeze-contract-reconciliation`)
+- **Audited baseline revision:** `c13929a` (`main`, post-PR [#146](https://github.com/matias910/Paced/pull/146)); updated with `PF-01` (`5e86dac`), `PF-02` (`410ac77`), `PF-03` (`b5bc6a0`), `PF-04` (`d8de3d0`), and final V24 reminder-authority correction ([#157](https://github.com/matias910/Paced/issues/157), branch `test/157-final-verification-gate`). See [phase-06-1-v24-gate-review.md](phase-06-1-v24-gate-review.md) for the formal V24 gate sign-off package.
 - **Date:** 2026-12-25
 - **Owner:** Matías Zapata Rojas (reconciliation authored with AI assistance; independent review required in V24)
 - **Gate disposition:** **G1, G2, G3, and G4 REMAIN OPEN.** This document is **NOT** a gate approval, **NOT** a schema freeze, and **NOT** authorization to create production Django models, migrations, endpoints, or live infrastructure. Separate independent V24 gate review is required to approve gates, confirm staged later-phase deferrals (`DF-01`–`DF-04`), and authorize schema freeze.
@@ -77,8 +77,8 @@ DJANGO_SETTINGS_MODULE=config.settings.test \
 | --- | ---: | ---: | --- | --- |
 | Foundation & safety guards (`tests/test_foundation.py`) | 1 | 8 | 8 passed | Django settings + disposable PG `public` schema = 0 tables |
 | Pure Python recurrence/symbolic oracles (`V01–V11`) | 22 | 676 | 676 passed | Deterministic & differential pure Python (no DB) |
-| Disposable PostgreSQL 18.3 + Django 5.2 tests (`V12–V22`, `#129`, `#141`, `PF-01`–`PF-03`) | 15 | 57 | 57 passed | Real PostgreSQL 18.3 multi-connection + real Django `SessionStore`/`SessionMiddleware`/`CsrfViewMiddleware` |
-| **Total** | **38** | **741** | **741 passed** | Local PostgreSQL 18.3 verified (`410ac77` = 737 passed in local PG + GitHub Actions CI) |
+| Disposable PostgreSQL 18.3 + Django 5.2 tests (`V12–V22`, `#129`, `#141`, `PF-01`–`PF-03`, `#157`) | 15 | 58 | 58 passed | Real PostgreSQL 18.3 multi-connection + real Django `SessionStore`/`SessionMiddleware`/`CsrfViewMiddleware` |
+| **Total** | **38** | **742** | **742 passed** | Local PostgreSQL 18.3 verified (`d8de3d0` = 741 passed in local PG + GitHub Actions CI) |
 
 ---
 
@@ -115,7 +115,8 @@ DJANGO_SETTINGS_MODULE=config.settings.test \
 | `PF-01` (`#149`) — Lock-time preview recomputation under root lock | `5e86dac` | `test_postgres_preview_lock_recomputation.py`, `preview_lock_recomputation.py` | 2 | Real PostgreSQL 18.3 + V08 oracle | PASS (merged PR `#150`, pending V24; T1→T2 future→active & future→overdue drift rejects `PLAN_STALE` under `FOR UPDATE` with same version, 0 writes/effects) |
 | `PF-02` (`#151`) — Unified 17-table candidate schema, Rank 0–6 lock order & `PD-01`/`PD-02` | `410ac77` | `test_postgres_integrated_persistence.py`, `integrated_persistence.py` | 4 | Real PostgreSQL 18.3 + Django 5.2 `SessionStore` | PASS (merged PR `#154`, pending V24; single 17-table schema with ISO 1..7 weekdays, 3-way `end_type`, dual-XOR `reminders`, `1..128` idempotency key, `RATE_LIMIT_EXCEEDED`, Rank 0 separation, `PD-01=A`/`PD-02=A`, `clearsessions`, and 17-table destruction) |
 | `PF-03` (`#152`) — Reminder observations, FR04 account-wide claims & bounded IANA/DST retention | `b5bc6a0` | `test_postgres_reminder_delivery_persistence.py`, `reminder_delivery_persistence.py` | 4 | Real PostgreSQL 18.3 + Django 5.2 + exhaustive IANA tzdata | PASS (merged PR `#155`, pending V24; extends PF-02 unified schema to 19 tables; 2-zone FR04 unique claim race, virtual occurrence claim, A->B->A semantic gen, 26h UTC+14..UTC-12 + DST gap/fold bound + 24h post-last-eligibility retention, `SKIP LOCKED` cleanup vs renewal, claim vs domain mutation/revocation, and 19-table account purge; browser/OS delivery remains staged in `DF-03`) |
-| `PF-04` (`#153`) — Pre-freeze persistence, OpenAPI & contract reconciliation | `docs/153-prefreeze-contract-reconciliation` | `openapi.yaml`, `api-error-catalog.md`, `database-constraints.md`, `final-decision-register.md`, `reminder-api-proposal.md`, `phase-06-1-evidence-reconciliation.md` | — | OpenAPI 3.1.0 + JSON Schema Draft 2020-12 fixture validation + link audit | PASS (pending V24; all 41 operations, error examples, FR02/PD-01/PD-02, canonical `#129` schema, `next_cursor` vs `snapshot`, and reminder route staging reconciled; `G1–G4` remain OPEN) |
+| `PF-04` (`#153`) — Pre-freeze persistence, OpenAPI & contract reconciliation | `d8de3d0` | `openapi.yaml`, `api-error-catalog.md`, `database-constraints.md`, `final-decision-register.md`, `reminder-api-proposal.md`, `phase-06-1-evidence-reconciliation.md` | — | OpenAPI 3.1.0 + JSON Schema Draft 2020-12 fixture validation + link audit | PASS (merged PR `#156`, pending V24; all 41 operations, error examples, FR02/PD-01/PD-02, canonical `#129` schema, `next_cursor` vs `snapshot`, and reminder route staging reconciled) |
+| `V24` (`#157`) — Reminder authority correction & final G1–G4 sign-off package | `test/157-final-verification-gate` | `integrated_persistence.py`, `reminder_delivery_persistence.py`, `test_postgres_reminder_delivery_persistence.py` (+1 regression test), `phase-06-1-v24-gate-review.md` | +1 (5 in PF-03) | Real PostgreSQL 18.3 + V01/V02 oracles | PASS (pending independent review; removed caller-supplied generation, added persisted `reminder_semantic_generation` on `tasks`/`recurring_series` with real DB A→B→A invalidation + rollback/unrelated-edit/fresh-claim controls, added full canonical `copy`/`date`/`explicit_anchor` multi-path provenance resolver rejecting ambiguity, depth exhaustion, fabricated, excluded, out-of-slice, stale, and disabled slots, and prepared V24 sign-off doc) |
 
 ---
 
@@ -254,7 +255,7 @@ All discrepancies identified across the 12 isolated `V12–V22` prototypes have 
 | `reminders` dual-XOR & `reminder_mode` | `num_nonnulls(task_id, segment_id, occurrence_id)=1`, timing XOR, same-owner composite FKs, `reminder_mode IN ('inherit','off','custom')` | `PF-02` | **RECONCILED** |
 | `Idempotency-Key` max length | Strictly `1..128` chars matching `openapi.yaml` | `PF-02` | **RECONCILED** |
 | Rate-limit error code | `429 RATE_LIMIT_EXCEEDED` matching `api-error-catalog.md` & `openapi.yaml` | `PF-02` + `PF-04` | **RECONCILED** |
-| Reminder technical tables | `reminder_observations` + `reminder_delivery_claims` integrated into unified 19-table schema (FR04 26h + 60s + 24h bound & 19-table purge) | `PF-03` | **RECONCILED** |
+| Reminder technical tables | `reminder_observations` + `reminder_delivery_claims` integrated into unified 19-table schema (FR04 26h + 60s + 24h bound, 19-table purge, persisted `reminder_semantic_generation`, and canonical virtual-occurrence resolution; production MUST capture fresh server UTC clock under root lock) | `PF-03` + `#157` | **RECONCILED** |
 
 ### 5.2 Global Lock-Order Reconciliation (`backend-transaction-strategy.md` §2)
 | Rank | Resource | Lock Mode | Verified Pairwise In | Unverified Composition Gap |
@@ -356,6 +357,6 @@ The following verification fixtures in `backend/verification/` are **strictly no
 
 ## 9. V23 Verdict & Next Step
 
-- **V23 + PF-01–PF-04 Deliverable Verdict:** Evidence from `V01–V22` (`731`), `PF-01` (`+2`), `PF-02` (`+4`), `PF-03` (`+4`), and `PF-04` (contract & OpenAPI reconciliation) totals **`741` passing tests** on PostgreSQL `18.3` / Django `5.2.19`, with `PD-01 = Option A` and `PD-02 = Option A` explicitly approved by the product owner on 2026-12-25 and zero remaining mandatory pre-freeze technical blockers.
+- **V23 + PF-01–PF-04 + `#157` Deliverable Verdict:** Evidence from `V01–V22` (`731`), `PF-01` (`+2`), `PF-02` (`+4`), `PF-03` (`+4`), `#157` (`+1` canonical provenance/ambiguity/depth regression), and `PF-04` (contract & OpenAPI reconciliation) totals **`742` passing tests** on PostgreSQL `18.3` / Django `5.2.19`, with `PD-01 = Option A` and `PD-02 = Option A` explicitly approved by the product owner on 2026-12-25 and zero remaining mandatory pre-freeze technical blockers.
 - **Gate Status:** **G1, G2, G3, and G4 REMAIN OPEN.** Issues `#3`, `#4`, and `#5` remain open. No production models, migrations, endpoints, or schema freeze are authorized yet. Later-phase deferrals `DF-01`–`DF-04` remain staged pending explicit V24 approval.
-- **Next Action:** Proceed to **V24 (Independent Final Gate Review & Schema Freeze Decision)** to evaluate `G1–G4`, approve or amend staged deferrals (`DF-01`–`DF-04`), and decide on formal schema freeze.
+- **Next Action:** Complete independent review of `#157` and record formal GO/NO-GO verdicts in [phase-06-1-v24-gate-review.md](phase-06-1-v24-gate-review.md) to approve or amend `G1–G4`, `DF-01`–`DF-04`, and the 19-table schema freeze decision.
