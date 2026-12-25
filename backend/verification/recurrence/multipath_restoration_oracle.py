@@ -5,6 +5,7 @@ from enum import StrEnum
 from uuid import UUID
 
 from verification.recurrence.dormant_ancestry_oracle import MappingResolutionKind
+from verification.recurrence.exclusion_range_oracle import ProvenanceStep
 from verification.recurrence.identity_oracle import derive_occurrence_identity
 from verification.recurrence.segment_oracle import (
     OccurrenceCoordinate,
@@ -53,6 +54,7 @@ class AncestryPathCandidate:
     logical_order: LogicalOrderKey
     in_scope: bool = True
     descriptor_ids: frozenset[UUID] = frozenset()
+    provenance_steps: tuple[ProvenanceStep, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.path_id, str) or not self.path_id.strip():
@@ -79,6 +81,10 @@ class AncestryPathCandidate:
             isinstance(uid, UUID) for uid in self.descriptor_ids
         ):
             raise ValueError("descriptor_ids must be a frozenset of UUIDs.")
+        if not isinstance(self.provenance_steps, tuple) or not all(
+            isinstance(step, ProvenanceStep) for step in self.provenance_steps
+        ):
+            raise ValueError("provenance_steps must be a tuple of ProvenanceStep.")
 
 
 @dataclass(frozen=True, slots=True)
@@ -190,6 +196,8 @@ def preview_multipath_restoration(
     for cand in candidate_tuple:
         all_historical_ids.add(cand.origin_coordinate.segment_id)
         all_historical_ids.update(cand.descriptor_ids)
+        for step in cand.provenance_steps:
+            all_historical_ids.add(step.coordinate.segment_id)
     frozen_historical_ids = frozenset(all_historical_ids)
 
     if not isinstance(target_segment_id, UUID):
