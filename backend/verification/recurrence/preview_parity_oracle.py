@@ -16,6 +16,7 @@ from verification.recurrence.effective_state_oracle import (
     OccurrenceStateRecord,
     PriorityLevel,
     ReminderSpec,
+    ResolvedOccurrence,
     ScheduleTemplate,
     SegmentReminderConfig,
     _UnsetType,
@@ -28,9 +29,12 @@ from verification.recurrence.effective_state_oracle import (
 from verification.recurrence.exclusion_range_oracle import (
     ExclusionRange,
     OccurrenceDisposition,
+    OccurrenceProvenance,
+    ProvenanceStep,
     build_copy_segment_provenance,
     evaluate_occurrence_exclusion,
 )
+from verification.recurrence.identity_oracle import derive_occurrence_identity
 from verification.recurrence.multipath_restoration_oracle import (
     AncestryPathCandidate,
     preview_multipath_restoration,
@@ -45,9 +49,6 @@ from verification.recurrence.segment_oracle import (
     RecurrenceRule,
     RecurrenceSegment,
     SegmentSlice,
-    map_copied_coordinate,
-    resolve_occurrence_identity,
-    segment_nominal_date_at,
 )
 from verification.recurrence.structural_mapping_oracle import (
     SourceSelection,
@@ -135,6 +136,7 @@ class PlannedSegment:
     segment: RecurrenceSegment
     defaults: EffectiveSegmentDefaults
     is_open_ended: bool = False
+    slot_provenances: tuple[OccurrenceProvenance, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.segment, RecurrenceSegment):
@@ -150,6 +152,40 @@ class PlannedSegment:
             raise ValueError(
                 "is_open_ended requires a rule with no end_date or max_occurrences."
             )
+        if not isinstance(self.slot_provenances, tuple) or not all(
+            isinstance(prov, OccurrenceProvenance) for prov in self.slot_provenances
+        ):
+            raise ValueError(
+                "slot_provenances must be a tuple of OccurrenceProvenance."
+            )
+        if self.slot_provenances:
+            if len(self.slot_provenances) != len(self.segment.slice):
+                raise ValueError(
+                    "slot_provenances must provide exactly one provenance entry "
+                    "per index in segment.slice."
+                )
+            seen_ids: set[UUID] = set()
+            for expected_idx, prov in zip(
+                range(
+                    self.segment.slice.start_index,
+                    self.segment.slice.end_index_exclusive,
+                ),
+                self.slot_provenances,
+                strict=True,
+            ):
+                if prov.current_coordinate != OccurrenceCoordinate(
+                    self.segment.segment_id, expected_idx
+                ):
+                    raise ValueError(
+                        "Each slot_provenances entry must match its "
+                        "(segment_id, index) coordinate."
+                    )
+                evaluate_occurrence_exclusion(prov, ())
+                if prov.occurrence_id in seen_ids:
+                    raise ValueError(
+                        "Duplicate occurrence_id in PlannedSegment slot_provenances."
+                    )
+                seen_ids.add(prov.occurrence_id)
 
     @property
     def segment_id(self) -> UUID:
@@ -158,6 +194,15 @@ class PlannedSegment:
     @property
     def slice(self) -> SegmentSlice:
         return self.segment.slice
+
+    def provenance_at(self, index: int) -> OccurrenceProvenance:
+        if isinstance(index, bool) or not isinstance(index, int) or index < 0:
+            raise ValueError("index must be a non-negative integer.")
+        if index not in self.slice:
+            raise ValueError("index must lie within segment.slice.")
+        if self.slot_provenances:
+            return self.slot_provenances[index - self.slice.start_index]
+        return build_copy_segment_provenance(self.segment, index, is_present=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -249,6 +294,7 @@ class MutationChanges:
     target_is_open_ended: bool = False
     explicit_anchor_source_coordinate: OccurrenceCoordinate | None = None
     multipath_candidates: tuple[AncestryPathCandidate, ...] = ()
+    transition_target_indices: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -268,6 +314,7 @@ class NormalizedMutationChanges:
     target_is_open_ended: bool = False
     explicit_anchor_source_coordinate: OccurrenceCoordinate | None = None
     multipath_candidates: tuple[AncestryPathCandidate, ...] = ()
+    transition_target_indices: tuple[int, ...] = ()
 
 
 def normalize_mutation_changes(
@@ -327,6 +374,14 @@ def normalize_mutation_changes(
         )
     )
 
+    norm_transitions: list[int] = []
+    for idx in changes.transition_target_indices:
+        if isinstance(idx, bool) or not isinstance(idx, int) or idx < 0:
+            raise ValueError(
+                "transition_target_indices must contain non-negative integers."
+            )
+        norm_transitions.append(idx)
+
     return NormalizedMutationChanges(
         title=norm_title,
         description=norm_desc,
@@ -343,6 +398,7 @@ def normalize_mutation_changes(
         target_is_open_ended=changes.target_is_open_ended,
         explicit_anchor_source_coordinate=changes.explicit_anchor_source_coordinate,
         multipath_candidates=sorted_cands,
+        transition_target_indices=tuple(norm_transitions),
     )
 
 
@@ -446,18 +502,96 @@ def _sort_states(
     )
 
 
+def _slice_planned_segment_for_copy(
+    parent: PlannedSegment,
+    child_segment: RecurrenceSegment,
+    defaults: EffectiveSegmentDefaults,
+    *,
+    is_open_ended: bool = False,
+) -> PlannedSegment:
+    """Carry preserved structural provenance onto a copied child segment slice."""
+    if not parent.slot_provenances:
+        return PlannedSegment(child_segment, defaults, is_open_ended=is_open_ended)
+
+    child_provs: list[OccurrenceProvenance] = []
+    for idx in range(
+        child_segment.slice.start_index, child_segment.slice.end_index_exclusive
+    ):
+        parent_prov = parent.provenance_at(idx)
+        child_coord = OccurrenceCoordinate(child_segment.segment_id, idx)
+        child_provs.append(
+            OccurrenceProvenance(
+                origin_coordinate=parent_prov.origin_coordinate,
+                origin_nominal_date=parent_prov.origin_nominal_date,
+                occurrence_id=parent_prov.occurrence_id,
+                provenance_steps=(
+                    ProvenanceStep(child_coord, in_scope=True),
+                    *parent_prov.provenance_steps,
+                ),
+                current_coordinate=child_coord,
+            )
+        )
+    return PlannedSegment(
+        segment=child_segment,
+        defaults=defaults,
+        is_open_ended=is_open_ended,
+        slot_provenances=tuple(child_provs),
+    )
+
+
+def _relocate_state_record(
+    record: OccurrenceStateRecord,
+    new_coordinate: OccurrenceCoordinate,
+) -> OccurrenceStateRecord:
+    if record.last_coordinate == new_coordinate:
+        return record
+    return OccurrenceStateRecord(
+        occurrence_id=record.occurrence_id,
+        origin_coordinate=record.origin_coordinate,
+        origin_nominal_date=record.origin_nominal_date,
+        last_coordinate=new_coordinate,
+        disposition=record.disposition,
+        status=record.status,
+        completed_at=record.completed_at,
+        completion_snapshot=record.completion_snapshot,
+        override_mask=record.override_mask,
+        override_title=record.override_title,
+        override_description=record.override_description,
+        override_category_id=record.override_category_id,
+        override_priority=record.override_priority,
+        override_effort=record.override_effort,
+        override_schedule=record.override_schedule,
+        reminder_mode=record.reminder_mode,
+        custom_reminder=record.custom_reminder,
+    )
+
+
+def _relocate_active_segment_states(
+    active_segments: tuple[PlannedSegment, ...],
+    states_map: dict[UUID, OccurrenceStateRecord],
+) -> None:
+    """Relocate last_coordinate on persisted active records to their live slot."""
+    for seg in active_segments:
+        for idx in range(seg.slice.start_index, seg.slice.end_index_exclusive):
+            prov = seg.provenance_at(idx)
+            rec = states_map.get(prov.occurrence_id)
+            if rec is not None and rec.disposition == LifecycleDisposition.ACTIVE:
+                assert prov.current_coordinate is not None
+                states_map[prov.occurrence_id] = _relocate_state_record(
+                    rec, prov.current_coordinate
+                )
+
+
 def _build_slot_identity(
     planned: PlannedSegment,
     seg_pos: int,
     idx: int,
 ) -> OccurrenceSlotIdentity:
-    origin_coord = map_copied_coordinate(planned.segment, idx)
-    nom_date = segment_nominal_date_at(planned.segment, idx)
-    occ_id = resolve_occurrence_identity(planned.segment, idx)
+    prov = planned.provenance_at(idx)
     return OccurrenceSlotIdentity(
-        occurrence_id=occ_id,
-        origin_coordinate=origin_coord,
-        origin_nominal_date=nom_date,
+        occurrence_id=prov.occurrence_id,
+        origin_coordinate=prov.origin_coordinate,
+        origin_nominal_date=prov.origin_nominal_date,
         current_coordinate=OccurrenceCoordinate(planned.segment_id, idx),
         logical_order=LogicalSlotOrder(segment_order=seg_pos, slot_index=idx),
     )
@@ -469,7 +603,7 @@ def _is_active_slot(
     idx: int,
     states_map: Mapping[UUID, OccurrenceStateRecord],
 ) -> bool:
-    prov = build_copy_segment_provenance(planned.segment, idx, is_present=True)
+    prov = planned.provenance_at(idx)
     exc = evaluate_occurrence_exclusion(prov, state.exclusion_ranges)
     if exc.disposition != OccurrenceDisposition.ACTIVE:
         return False
@@ -477,6 +611,53 @@ def _is_active_slot(
     if existing is not None and existing.disposition != LifecycleDisposition.ACTIVE:
         return False
     return True
+
+
+def read_workspace_occurrences(
+    state: RecurrenceWorkspaceState,
+    *,
+    as_of: datetime | None = None,
+    display_timezone: str = "UTC",
+) -> tuple[ResolvedOccurrence, ...]:
+    """Read all slots in active segments with preserved provenance, V05 exclusions,
+    and V07 effective state (completion snapshots, overrides, reminders).
+    """
+    if not isinstance(state, RecurrenceWorkspaceState):
+        raise ValueError("state must be a RecurrenceWorkspaceState.")
+    if state.lineage_deleted:
+        return ()
+
+    states_map = state.states_by_id
+    resolved_list: list[ResolvedOccurrence] = []
+    for seg_pos, planned in enumerate(state.active_segments):
+        for idx in range(planned.slice.start_index, planned.slice.end_index_exclusive):
+            prov = planned.provenance_at(idx)
+            slot = _build_slot_identity(planned, seg_pos, idx)
+            exc = evaluate_occurrence_exclusion(prov, state.exclusion_ranges)
+            existing = states_map.get(slot.occurrence_id)
+
+            if (
+                existing is not None
+                and existing.disposition != LifecycleDisposition.ACTIVE
+            ):
+                effective_state: OccurrenceStateRecord | None = existing
+            elif exc.disposition == OccurrenceDisposition.PERMANENTLY_EXCLUDED:
+                effective_state = make_suppression_tombstone(
+                    slot, LifecycleDisposition.PERMANENTLY_EXCLUDED
+                )
+            else:
+                effective_state = existing
+
+            resolved_list.append(
+                resolve_occurrence(
+                    slot,
+                    planned.defaults,
+                    effective_state,
+                    as_of=as_of,
+                    display_timezone=display_timezone,
+                )
+            )
+    return tuple(resolved_list)
 
 
 def _validate_operation_scope_and_changes(
@@ -622,7 +803,7 @@ def _compute_mutation_transition(
                     if (p_idx, i) == (seg_pos, sel_idx):
                         continue
                     if _is_active_slot(state, seg, i, states_map):
-                        preserved.append(resolve_occurrence_identity(seg.segment, i))
+                        preserved.append(seg.provenance_at(i).occurrence_id)
 
             if failure_stage == FailureStage.BEFORE_VERSION_BUMP:
                 raise SimulatedCommitFailureError(failure_stage)
@@ -676,7 +857,12 @@ def _compute_mutation_transition(
                     source=CopySourceEdge(sel_seg, earlier_slice),
                 )
                 new_active.append(
-                    PlannedSegment(retained, target_planned.defaults, False)
+                    _slice_planned_segment_for_copy(
+                        target_planned,
+                        retained,
+                        target_planned.defaults,
+                        is_open_ended=False,
+                    )
                 )
             new_retired.append(sel_seg)
             if target_planned.is_open_ended:
@@ -740,6 +926,8 @@ def _compute_mutation_transition(
             if failure_stage == FailureStage.BEFORE_VERSION_BUMP:
                 raise SimulatedCommitFailureError(failure_stage)
 
+            new_active_tuple = tuple(new_active)
+            _relocate_active_segment_states(new_active_tuple, new_states)
             added_tuple = tuple(added_ranges)
             impact = OperationImpactSummary(
                 affected_slot_count=len(excluded),
@@ -759,7 +947,7 @@ def _compute_mutation_transition(
                 owner_id=state.owner_id,
                 series_id=state.series_id,
                 version=next_version,
-                active_segments=tuple(new_active),
+                active_segments=new_active_tuple,
                 retired_segments=tuple(new_retired),
                 exclusion_ranges=_merge_ranges(state.exclusion_ranges, added_tuple),
                 states=_sort_states(new_states),
@@ -873,7 +1061,7 @@ def _compute_mutation_transition(
                 if (p_idx, i) == (seg_pos, sel_idx):
                     continue
                 if _is_active_slot(state, seg, i, states_map):
-                    preserved.append(resolve_occurrence_identity(seg.segment, i))
+                    preserved.append(seg.provenance_at(i).occurrence_id)
 
         impact = OperationImpactSummary(
             affected_slot_count=1,
@@ -922,7 +1110,14 @@ def _compute_mutation_transition(
                 slice=ret_slice,
                 source=CopySourceEdge(sel_seg, ret_slice),
             )
-            new_active.append(PlannedSegment(retained, target_planned.defaults, False))
+            new_active.append(
+                _slice_planned_segment_for_copy(
+                    target_planned,
+                    retained,
+                    target_planned.defaults,
+                    is_open_ended=False,
+                )
+            )
             new_retired.append(sel_seg)
         else:
             new_active.append(target_planned)
@@ -990,6 +1185,8 @@ def _compute_mutation_transition(
         }:
             raise SimulatedCommitFailureError(failure_stage)
 
+        new_active_tuple = tuple(new_active)
+        _relocate_active_segment_states(new_active_tuple, new_states)
         impact = OperationImpactSummary(
             affected_slot_count=len(detached_ids) + len(removed_pending),
             is_unbounded_affected=unbounded,
@@ -1008,7 +1205,7 @@ def _compute_mutation_transition(
             owner_id=state.owner_id,
             series_id=state.series_id,
             version=next_version,
-            active_segments=tuple(new_active),
+            active_segments=new_active_tuple,
             retired_segments=tuple(new_retired),
             exclusion_ranges=state.exclusion_ranges,
             states=_sort_states(new_states),
@@ -1047,7 +1244,7 @@ def _compute_mutation_transition(
             for p_idx, seg in enumerate(state.active_segments):
                 for i in range(seg.slice.start_index, seg.slice.end_index_exclusive):
                     if _is_active_slot(state, seg, i, states_map):
-                        preserved.append(resolve_occurrence_identity(seg.segment, i))
+                        preserved.append(seg.provenance_at(i).occurrence_id)
 
             impact = OperationImpactSummary(
                 affected_slot_count=1,
@@ -1095,20 +1292,25 @@ def _compute_mutation_transition(
             )
             if request.scope == PlanScope.ALL or p_idx > seg_pos:
                 new_active.append(
-                    PlannedSegment(seg.segment, patched_defaults, seg.is_open_ended)
+                    PlannedSegment(
+                        seg.segment,
+                        patched_defaults,
+                        seg.is_open_ended,
+                        seg.slot_provenances,
+                    )
                 )
                 if seg.is_open_ended:
                     unbounded = True
                 for i in range(seg.slice.start_index, seg.slice.end_index_exclusive):
                     if _is_active_slot(state, seg, i, states_map):
-                        occ_id = resolve_occurrence_identity(seg.segment, i)
+                        occ_id = seg.provenance_at(i).occurrence_id
                         preserved.append(occ_id)
                         modified_ids.append(occ_id)
             elif p_idx < seg_pos:
                 new_active.append(seg)
                 for i in range(seg.slice.start_index, seg.slice.end_index_exclusive):
                     if _is_active_slot(state, seg, i, states_map):
-                        preserved.append(resolve_occurrence_identity(seg.segment, i))
+                        preserved.append(seg.provenance_at(i).occurrence_id)
             else:
                 # Split selected segment at sel_idx if earlier slots remain
                 if sel_idx > seg.slice.start_index:
@@ -1132,26 +1334,44 @@ def _compute_mutation_transition(
                         late_slice,
                         CopySourceEdge(seg.segment, late_slice),
                     )
-                    new_active.append(PlannedSegment(early_seg, seg.defaults, False))
                     new_active.append(
-                        PlannedSegment(late_seg, patched_defaults, seg.is_open_ended)
+                        _slice_planned_segment_for_copy(
+                            seg, early_seg, seg.defaults, is_open_ended=False
+                        )
+                    )
+                    new_active.append(
+                        _slice_planned_segment_for_copy(
+                            seg,
+                            late_seg,
+                            patched_defaults,
+                            is_open_ended=seg.is_open_ended,
+                        )
                     )
                     new_retired.append(seg.segment)
                 else:
                     new_active.append(
-                        PlannedSegment(seg.segment, patched_defaults, seg.is_open_ended)
+                        PlannedSegment(
+                            seg.segment,
+                            patched_defaults,
+                            seg.is_open_ended,
+                            seg.slot_provenances,
+                        )
                     )
                 if seg.is_open_ended:
                     unbounded = True
                 for i in range(seg.slice.start_index, seg.slice.end_index_exclusive):
                     if _is_active_slot(state, seg, i, states_map):
-                        occ_id = resolve_occurrence_identity(seg.segment, i)
+                        occ_id = seg.provenance_at(i).occurrence_id
                         preserved.append(occ_id)
                         if i >= sel_idx:
                             modified_ids.append(occ_id)
 
         if failure_stage is not None:
             raise SimulatedCommitFailureError(failure_stage)
+
+        new_active_tuple = tuple(new_active)
+        nonstruct_states = dict(states_map)
+        _relocate_active_segment_states(new_active_tuple, nonstruct_states)
 
         impact = OperationImpactSummary(
             affected_slot_count=len(modified_ids),
@@ -1171,16 +1391,17 @@ def _compute_mutation_transition(
             owner_id=state.owner_id,
             series_id=state.series_id,
             version=next_version,
-            active_segments=tuple(new_active),
+            active_segments=new_active_tuple,
             retired_segments=tuple(new_retired),
             exclusion_ranges=state.exclusion_ranges,
-            states=state.states,
+            states=_sort_states(nonstruct_states),
             detached_tasks=state.detached_tasks,
         )
         return impact, next_state
 
     # ------------------------------------------------------------------
-    # 5. EDIT_STRUCTURAL (THIS_AND_FOLLOWING / ALL with fail-closed provenance)
+    # 5. EDIT_STRUCTURAL (THIS_AND_FOLLOWING / ALL with persisted provenance
+    #    and explicit multi-segment default-transition verification)
     # ------------------------------------------------------------------
     assert norm.target_rule is not None and norm.target_slice is not None
     target_seg_id = _derive_id(
@@ -1216,12 +1437,29 @@ def _compute_mutation_transition(
                     early_slice,
                     CopySourceEdge(seg.segment, early_slice),
                 )
-                unaffected_active.append(PlannedSegment(early_seg, seg.defaults, False))
+                unaffected_active.append(
+                    _slice_planned_segment_for_copy(
+                        seg, early_seg, seg.defaults, is_open_ended=False
+                    )
+                )
             tail_slice = SegmentSlice(sel_idx, seg.slice.end_index_exclusive)
             source_selections.append(SourceSelection(seg.segment, tail_slice))
             selected_planned_slices.append((p_idx, seg, tail_slice))
 
+    # Reject duplicate preserved birth identities across selected source slices
+    seen_preserved_src_ids: set[UUID] = set()
+    for _, src_seg, src_sl in selected_planned_slices:
+        for i in range(src_sl.start_index, src_sl.end_index_exclusive):
+            src_occ_id = src_seg.provenance_at(i).occurrence_id
+            if src_occ_id in seen_preserved_src_ids:
+                raise PlanValidationError(
+                    PlanRejectionReason.AMBIGUOUS_PROVENANCE,
+                    "Duplicate preserved occurrence identity across selected sources.",
+                )
+            seen_preserved_src_ids.add(src_occ_id)
+
     # Fail-closed provenance validation via V03/V04 structural & multipath oracles
+    multipath_preview = None
     try:
         mapping = preview_multi_source_date_mapping(
             source_selections,
@@ -1231,7 +1469,7 @@ def _compute_mutation_transition(
             explicit_anchor_source_coordinate=norm.explicit_anchor_source_coordinate,
         )
         if norm.multipath_candidates:
-            preview_multipath_restoration(
+            multipath_preview = preview_multipath_restoration(
                 norm.multipath_candidates,
                 target_segment_id=target_seg_id,
                 target_rule=norm.target_rule,
@@ -1242,27 +1480,189 @@ def _compute_mutation_transition(
             PlanRejectionReason.AMBIGUOUS_PROVENANCE, str(exc)
         ) from exc
 
-    patched_target_defaults = update_segment_defaults(
-        target_planned.defaults,
-        title=norm.title,
-        description=norm.description,
-        category_id=norm.category_id,
-        priority=norm.priority,
-        effort=norm.effort,
-        schedule_template=norm.schedule_template,
-        reminder=norm.reminder,
+    # Collapse consecutive selected sources with identical post-patch defaults
+    # into default runs so conflicting segment defaults are NEVER silently flattened.
+    default_runs: list[tuple[EffectiveSegmentDefaults, tuple[int, ...]]] = []
+    run_of_source_order: dict[int, int] = {}
+    for src_order, (_, src_seg, _) in enumerate(selected_planned_slices):
+        patched_src_defaults = update_segment_defaults(
+            src_seg.defaults,
+            title=norm.title,
+            description=norm.description,
+            category_id=norm.category_id,
+            priority=norm.priority,
+            effort=norm.effort,
+            schedule_template=norm.schedule_template,
+            reminder=norm.reminder,
+        )
+        if default_runs and default_runs[-1][0] == patched_src_defaults:
+            prev_def, prev_orders = default_runs[-1]
+            default_runs[-1] = (prev_def, prev_orders + (src_order,))
+        else:
+            default_runs.append((patched_src_defaults, (src_order,)))
+        run_of_source_order[src_order] = len(default_runs) - 1
+
+    num_runs = len(default_runs)
+    t_lo = norm.target_slice.start_index
+    t_hi = norm.target_slice.end_index_exclusive
+    transitions = norm.transition_target_indices
+
+    if num_runs == 1:
+        if transitions:
+            raise PlanValidationError(
+                PlanRejectionReason.AMBIGUOUS_PROVENANCE,
+                "transition_target_indices are not allowed when all selected "
+                "segments share identical post-patch defaults.",
+            )
+        partition_specs: list[tuple[UUID, SegmentSlice, EffectiveSegmentDefaults]] = [
+            (target_seg_id, norm.target_slice, default_runs[0][0])
+        ]
+    else:
+        if len(transitions) != num_runs - 1:
+            raise PlanValidationError(
+                PlanRejectionReason.AMBIGUOUS_PROVENANCE,
+                f"Conflicting post-patch defaults across {num_runs} selected "
+                "segment runs require explicit transition_target_indices; "
+                "refusing to silently flatten defaults.",
+            )
+        survivor_counts_by_run: dict[int, int] = {r: 0 for r in range(num_runs)}
+        for m_slot in mapping.preserved_slots:
+            assert m_slot.source_order is not None
+            survivor_counts_by_run[run_of_source_order[m_slot.source_order]] += 1
+        for run_idx, count in survivor_counts_by_run.items():
+            if count == 0:
+                raise PlanValidationError(
+                    PlanRejectionReason.AMBIGUOUS_PROVENANCE,
+                    f"Disappearing default transition: default run {run_idx} has "
+                    "no surviving occurrences in target mapping.",
+                )
+        prev_bound = t_lo
+        for bound in transitions:
+            if bound <= prev_bound or bound >= t_hi:
+                raise PlanValidationError(
+                    PlanRejectionReason.AMBIGUOUS_PROVENANCE,
+                    "transition_target_indices must strictly increase inside "
+                    "target_slice to form nonempty partitions.",
+                )
+            prev_bound = bound
+
+        bounds = (t_lo, *transitions, t_hi)
+        partition_specs = []
+        for run_idx, (run_defaults, _) in enumerate(default_runs):
+            part_slice = SegmentSlice(bounds[run_idx], bounds[run_idx + 1])
+            part_id = _derive_id("struct-part", target_seg_id, run_idx)
+            partition_specs.append((part_id, part_slice, run_defaults))
+
+        for m_slot in mapping.preserved_slots:
+            assert m_slot.source_order is not None
+            expected_run = run_of_source_order[m_slot.source_order]
+            if m_slot.target_index not in partition_specs[expected_run][1]:
+                raise PlanValidationError(
+                    PlanRejectionReason.AMBIGUOUS_PROVENANCE,
+                    "Contradictory transition boundary: surviving occurrence falls "
+                    "outside its default run's target partition.",
+                )
+
+    dormant_by_target_idx = (
+        {slot.target_index: slot for slot in multipath_preview.dormant_restored_slots}
+        if multipath_preview is not None
+        else {}
     )
-    target_segment = RecurrenceSegment(
-        segment_id=target_seg_id,
-        rule=norm.target_rule,
-        slice=norm.target_slice,
-        source=None,
-    )
-    new_active_segments = tuple(unaffected_active) + (
-        PlannedSegment(
-            target_segment, patched_target_defaults, norm.target_is_open_ended
-        ),
-    )
+    mapped_by_target_idx = {slot.target_index: slot for slot in mapping.target_slots}
+
+    # Build target PlannedSegment(s) with complete persisted slot_provenances
+    built_target_segments: list[PlannedSegment] = []
+    preserved_surviving_ids: set[UUID] = set()
+    active_surviving_ids: list[UUID] = []
+    newly_created_count = 0
+
+    for part_idx, (part_seg_id, part_slice, part_defaults) in enumerate(
+        partition_specs
+    ):
+        part_provs: list[OccurrenceProvenance] = []
+        for t_idx in range(part_slice.start_index, part_slice.end_index_exclusive):
+            m_slot = mapped_by_target_idx[t_idx]
+            part_coord = OccurrenceCoordinate(part_seg_id, t_idx)
+
+            if m_slot.source_coordinate is not None:
+                assert m_slot.source_order is not None
+                _, src_planned, _ = selected_planned_slices[m_slot.source_order]
+                src_prov = src_planned.provenance_at(m_slot.source_coordinate.index)
+                chained_prov = OccurrenceProvenance(
+                    origin_coordinate=src_prov.origin_coordinate,
+                    origin_nominal_date=src_prov.origin_nominal_date,
+                    occurrence_id=src_prov.occurrence_id,
+                    provenance_steps=(
+                        ProvenanceStep(part_coord, in_scope=True),
+                        *src_prov.provenance_steps,
+                    ),
+                    current_coordinate=part_coord,
+                )
+                part_provs.append(chained_prov)
+                preserved_surviving_ids.add(src_prov.occurrence_id)
+                if _is_active_slot(
+                    state,
+                    src_planned,
+                    m_slot.source_coordinate.index,
+                    states_map,
+                ):
+                    active_surviving_ids.append(src_prov.occurrence_id)
+            elif t_idx in dormant_by_target_idx:
+                d_slot = dormant_by_target_idx[t_idx]
+                dormant_prov = OccurrenceProvenance(
+                    origin_coordinate=d_slot.origin_coordinate,
+                    origin_nominal_date=d_slot.origin_nominal_date,
+                    occurrence_id=d_slot.occurrence_id,
+                    provenance_steps=(
+                        ProvenanceStep(part_coord, in_scope=True),
+                        ProvenanceStep(d_slot.origin_coordinate, in_scope=True),
+                    ),
+                    current_coordinate=part_coord,
+                )
+                part_provs.append(dormant_prov)
+                preserved_surviving_ids.add(d_slot.occurrence_id)
+                exc_d = evaluate_occurrence_exclusion(
+                    dormant_prov, state.exclusion_ranges
+                )
+                existing_d = states_map.get(d_slot.occurrence_id)
+                if exc_d.disposition == OccurrenceDisposition.ACTIVE and (
+                    existing_d is None
+                    or existing_d.disposition == LifecycleDisposition.ACTIVE
+                ):
+                    active_surviving_ids.append(d_slot.occurrence_id)
+            else:
+                new_occ_id = derive_occurrence_identity(
+                    part_seg_id, m_slot.nominal_date
+                )
+                part_provs.append(
+                    OccurrenceProvenance(
+                        origin_coordinate=part_coord,
+                        origin_nominal_date=m_slot.nominal_date,
+                        occurrence_id=new_occ_id,
+                        provenance_steps=(ProvenanceStep(part_coord, in_scope=True),),
+                        current_coordinate=part_coord,
+                    )
+                )
+                newly_created_count += 1
+
+        part_segment = RecurrenceSegment(
+            segment_id=part_seg_id,
+            rule=norm.target_rule,
+            slice=part_slice,
+            source=None,
+        )
+        built_target_segments.append(
+            PlannedSegment(
+                segment=part_segment,
+                defaults=part_defaults,
+                is_open_ended=(
+                    norm.target_is_open_ended and part_idx == len(partition_specs) - 1
+                ),
+                slot_provenances=tuple(part_provs),
+            )
+        )
+
+    new_active_segments = tuple(unaffected_active) + tuple(built_target_segments)
     new_retired_segments = state.retired_segments + tuple(
         seg.segment for _, seg, _ in selected_planned_slices
     )
@@ -1271,7 +1671,6 @@ def _compute_mutation_transition(
         raise SimulatedCommitFailureError(failure_stage)
 
     # Identify removed active slots and apply V07's time-dependent preservation matrix
-    surviving_ids = {slot.occurrence_id for slot in mapping.preserved_slots}
     removed_slots_by_seg: list[
         tuple[EffectiveSegmentDefaults, list[OccurrenceSlotIdentity]]
     ] = []
@@ -1281,7 +1680,7 @@ def _compute_mutation_transition(
             if not _is_active_slot(state, seg, i, states_map):
                 continue
             slot = _build_slot_identity(seg, p_idx, i)
-            if slot.occurrence_id not in surviving_ids:
+            if slot.occurrence_id not in preserved_surviving_ids:
                 seg_removed.append(slot)
         if seg_removed:
             removed_slots_by_seg.append((seg.defaults, seg_removed))
@@ -1311,6 +1710,9 @@ def _compute_mutation_transition(
         protected_detached_ids.extend(outcome.detached_occurrence_ids)
         invalidated_future_ids.extend(outcome.discarded_future_pending_ids)
 
+    # Atomically relocate last_coordinate on surviving persisted active states
+    _relocate_active_segment_states(new_active_segments, working_states)
+
     if failure_stage == FailureStage.AFTER_STATE_RECONCILIATION:
         raise SimulatedCommitFailureError(failure_stage)
     if failure_stage == FailureStage.BEFORE_VERSION_BUMP:
@@ -1320,9 +1722,9 @@ def _compute_mutation_transition(
     for seg in unaffected_active:
         for i in range(seg.slice.start_index, seg.slice.end_index_exclusive):
             if _is_active_slot(state, seg, i, states_map):
-                preserved_unaffected.append(resolve_occurrence_identity(seg.segment, i))
+                preserved_unaffected.append(seg.provenance_at(i).occurrence_id)
 
-    preserved_survivors = tuple(slot.occurrence_id for slot in mapping.preserved_slots)
+    preserved_survivors = tuple(active_surviving_ids)
     unbounded = norm.target_is_open_ended or any(
         seg.is_open_ended for _, seg, _ in selected_planned_slices
     )
@@ -1332,7 +1734,7 @@ def _compute_mutation_transition(
             len(preserved_survivors)
             + len(protected_detached_ids)
             + len(invalidated_future_ids)
-            + len(mapping.new_slots)
+            + newly_created_count
         ),
         is_unbounded_affected=unbounded,
         preserved_occurrence_ids=tuple(preserved_unaffected) + preserved_survivors,
@@ -1342,7 +1744,7 @@ def _compute_mutation_transition(
         removed_overdue_ids=(),
         removed_completed_ids=(),
         excluded_occurrence_ids=(),
-        newly_created_slot_count=len(mapping.new_slots),
+        newly_created_slot_count=newly_created_count,
         added_exclusion_ranges=(),
         deletes_entire_lineage=False,
     )
@@ -1514,6 +1916,16 @@ class AtomicWorkspaceCell:
     @property
     def current(self) -> RecurrenceWorkspaceState:
         return self._state
+
+    def read_occurrences(
+        self,
+        *,
+        as_of: datetime | None = None,
+        display_timezone: str = "UTC",
+    ) -> tuple[ResolvedOccurrence, ...]:
+        return read_workspace_occurrences(
+            self._state, as_of=as_of, display_timezone=display_timezone
+        )
 
     def preview(
         self,

@@ -594,7 +594,8 @@ def test_structural_rule_change_distinguishes_temporarily_absent_from_excluded()
         == LifecycleDisposition.TEMPORARILY_ABSENT
     )
 
-    # Step 2: Restore Daily Mon-Fri (SEG_STRUCT_2)
+    # Step 2: Restore Daily Mon-Fri (SEG_STRUCT_2), chaining surviving Step 1 steps
+    step1_coord_by_idx = {0: 0, 4: 1}
     restored_provs = tuple(
         OccurrenceProvenance(
             origin_coordinate=OccurrenceCoordinate(SEG_ROOT, idx),
@@ -602,6 +603,16 @@ def test_structural_rule_change_distinguishes_temporarily_absent_from_excluded()
             occurrence_id=occ_ids[idx],
             provenance_steps=(
                 ProvenanceStep(OccurrenceCoordinate(SEG_STRUCT_2, idx), in_scope=True),
+                *(
+                    (
+                        ProvenanceStep(
+                            OccurrenceCoordinate(SEG_STRUCT_1, step1_coord_by_idx[idx]),
+                            in_scope=True,
+                        ),
+                    )
+                    if idx in step1_coord_by_idx
+                    else ()
+                ),
                 ProvenanceStep(OccurrenceCoordinate(SEG_ROOT, idx), in_scope=True),
             ),
             current_coordinate=OccurrenceCoordinate(SEG_STRUCT_2, idx),
@@ -754,3 +765,178 @@ def test_immutability_and_validation_guards() -> None:
     )
     with pytest.raises(ValueError, match="copy source edge"):
         build_independent_slot_provenance(copied, 0)
+
+
+def test_v06_structural_change_persists_provenance_across_reads_edits_and_deletes() -> (
+    None
+):
+    # Issue #111 regression test:
+    # Daily Mon-Fri -> Mon/Wed/Fri with completed Wednesday.
+    # Subsequent workspace read, delete_this, delete_this_and_following,
+    # stop_repeating, and a second structural edit MUST all resolve the
+    # independently derived SEG_ROOT UUIDv5 identities and retain completion/exclusions.
+    expected_mon = derive_occurrence_identity(SEG_ROOT, date(2027, 1, 4))
+    expected_wed = derive_occurrence_identity(SEG_ROOT, date(2027, 1, 6))
+    expected_fri = derive_occurrence_identity(SEG_ROOT, date(2027, 1, 8))
+
+    workspace, _ = _make_daily_workspace(
+        count=5,
+        slot_metadata=(
+            TrackedSlotMetadata(
+                expected_wed, status=SlotStatus.COMPLETED, title="Completed Wed"
+            ),
+        ),
+    )
+
+    mwf_rule = RecurrenceRule(
+        Frequency.WEEKLY, MON_JAN_4, 1, weekdays=(0, 2, 4), max_occurrences=3
+    )
+    mwf_provs = (
+        OccurrenceProvenance(
+            origin_coordinate=OccurrenceCoordinate(SEG_ROOT, 0),
+            origin_nominal_date=date(2027, 1, 4),
+            occurrence_id=expected_mon,
+            provenance_steps=(
+                ProvenanceStep(OccurrenceCoordinate(SEG_STRUCT_1, 0), in_scope=True),
+                ProvenanceStep(OccurrenceCoordinate(SEG_ROOT, 0), in_scope=True),
+            ),
+            current_coordinate=OccurrenceCoordinate(SEG_STRUCT_1, 0),
+        ),
+        OccurrenceProvenance(
+            origin_coordinate=OccurrenceCoordinate(SEG_ROOT, 2),
+            origin_nominal_date=date(2027, 1, 6),
+            occurrence_id=expected_wed,
+            provenance_steps=(
+                ProvenanceStep(OccurrenceCoordinate(SEG_STRUCT_1, 1), in_scope=True),
+                ProvenanceStep(OccurrenceCoordinate(SEG_ROOT, 2), in_scope=True),
+            ),
+            current_coordinate=OccurrenceCoordinate(SEG_STRUCT_1, 1),
+        ),
+        OccurrenceProvenance(
+            origin_coordinate=OccurrenceCoordinate(SEG_ROOT, 4),
+            origin_nominal_date=date(2027, 1, 8),
+            occurrence_id=expected_fri,
+            provenance_steps=(
+                ProvenanceStep(OccurrenceCoordinate(SEG_STRUCT_1, 2), in_scope=True),
+                ProvenanceStep(OccurrenceCoordinate(SEG_ROOT, 4), in_scope=True),
+            ),
+            current_coordinate=OccurrenceCoordinate(SEG_STRUCT_1, 2),
+        ),
+    )
+
+    step1 = apply_structural_rule_change(
+        workspace,
+        target_segment_id=SEG_STRUCT_1,
+        target_rule=mwf_rule,
+        target_slice=SegmentSlice(0, 3),
+        target_provenances=mwf_provs,
+    )
+
+    # 1. Normal workspace read after structural edit resolves preserved SEG_ROOT UUIDs
+    read_after_step1 = evaluate_active_occurrences(step1.workspace)
+    assert [ev.occurrence_id for ev in read_after_step1] == [
+        expected_mon,
+        expected_wed,
+        expected_fri,
+    ]
+    assert read_after_step1[1].status == SlotStatus.COMPLETED
+    assert read_after_step1[1].origin_coordinate == OccurrenceCoordinate(SEG_ROOT, 2)
+
+    # 2. Deleting Fri with delete_this excludes preserved expected_fri
+    after_del_fri = delete_this(step1.workspace, OccurrenceCoordinate(SEG_STRUCT_1, 2))
+    assert after_del_fri.excluded_occurrence_ids == (expected_fri,)
+    assert after_del_fri.preserved_occurrence_ids == (expected_mon, expected_wed)
+
+    # 3. delete_this_and_following at Wed splits SEG_STRUCT_1 -> SEG_RETAINED [0, 1)
+    #    while preserving expected_mon's SEG_ROOT provenance on the retained slice!
+    after_del_tail = delete_this_and_following(
+        step1.workspace,
+        OccurrenceCoordinate(SEG_STRUCT_1, 1),
+        retained_segment_id=SEG_RETAINED,
+    )
+    assert after_del_tail.preserved_occurrence_ids == (expected_mon,)
+    assert after_del_tail.removed_completed_ids == (expected_wed,)
+    retained_read = evaluate_active_occurrences(after_del_tail.workspace)
+    assert [ev.occurrence_id for ev in retained_read] == [expected_mon]
+    assert retained_read[0].origin_coordinate == OccurrenceCoordinate(SEG_ROOT, 0)
+
+    # 4. stop_repeating at Mon detaches completed Wed with its preserved SEG_ROOT UUID!
+    after_stop = stop_repeating(
+        step1.workspace,
+        OccurrenceCoordinate(SEG_STRUCT_1, 0),
+        retained_segment_id=SEG_RETAINED_2,
+        detached_task_ids={expected_wed: TASK_DETACH_1},
+    )
+    assert after_stop.preserved_occurrence_ids == (expected_mon,)
+    assert [t.origin_occurrence_id for t in after_stop.newly_detached_tasks] == [
+        expected_wed
+    ]
+
+    # 5. Second structural edit (after deleting Fri) chains provenance and keeps
+    #    Fri permanently excluded and Wed completed!
+    step2_provs = (
+        OccurrenceProvenance(
+            origin_coordinate=OccurrenceCoordinate(SEG_ROOT, 2),
+            origin_nominal_date=date(2027, 1, 6),
+            occurrence_id=expected_wed,
+            provenance_steps=(
+                ProvenanceStep(OccurrenceCoordinate(SEG_STRUCT_2, 0), in_scope=True),
+                ProvenanceStep(OccurrenceCoordinate(SEG_STRUCT_1, 1), in_scope=True),
+                ProvenanceStep(OccurrenceCoordinate(SEG_ROOT, 2), in_scope=True),
+            ),
+            current_coordinate=OccurrenceCoordinate(SEG_STRUCT_2, 0),
+        ),
+        OccurrenceProvenance(
+            origin_coordinate=OccurrenceCoordinate(SEG_ROOT, 4),
+            origin_nominal_date=date(2027, 1, 8),
+            occurrence_id=expected_fri,
+            provenance_steps=(
+                ProvenanceStep(OccurrenceCoordinate(SEG_STRUCT_2, 1), in_scope=True),
+                ProvenanceStep(OccurrenceCoordinate(SEG_STRUCT_1, 2), in_scope=True),
+                ProvenanceStep(OccurrenceCoordinate(SEG_ROOT, 4), in_scope=True),
+            ),
+            current_coordinate=OccurrenceCoordinate(SEG_STRUCT_2, 1),
+        ),
+    )
+    wf_rule = RecurrenceRule(
+        Frequency.WEEKLY, date(2027, 1, 6), 1, weekdays=(2, 4), max_occurrences=2
+    )
+    step2 = apply_structural_rule_change(
+        after_del_fri.workspace,
+        target_segment_id=SEG_STRUCT_2,
+        target_rule=wf_rule,
+        target_slice=SegmentSlice(0, 2),
+        target_provenances=step2_provs,
+    )
+    read_after_step2 = evaluate_active_occurrences(step2.workspace)
+    assert [
+        (ev.occurrence_id, ev.disposition, ev.status) for ev in read_after_step2
+    ] == [
+        (expected_wed, LifecycleDisposition.ACTIVE, SlotStatus.COMPLETED),
+        (expected_fri, LifecycleDisposition.PERMANENTLY_EXCLUDED, None),
+    ]
+
+    # 6. Missing intermediate ancestor step in second structural edit is rejected!
+    missing_ancestor_prov = (
+        OccurrenceProvenance(
+            origin_coordinate=OccurrenceCoordinate(SEG_ROOT, 2),
+            origin_nominal_date=date(2027, 1, 6),
+            occurrence_id=expected_wed,
+            provenance_steps=(
+                ProvenanceStep(OccurrenceCoordinate(SEG_STRUCT_2, 0), in_scope=True),
+                # Intentionally omits (SEG_STRUCT_1, 1)!
+                ProvenanceStep(OccurrenceCoordinate(SEG_ROOT, 2), in_scope=True),
+            ),
+            current_coordinate=OccurrenceCoordinate(SEG_STRUCT_2, 0),
+        ),
+    )
+    with pytest.raises(ValueError, match="Missing ancestor provenance evidence"):
+        apply_structural_rule_change(
+            step1.workspace,
+            target_segment_id=SEG_STRUCT_2,
+            target_rule=RecurrenceRule(
+                Frequency.WEEKLY, date(2027, 1, 6), 1, weekdays=(2,), max_occurrences=1
+            ),
+            target_slice=SegmentSlice(0, 1),
+            target_provenances=missing_ancestor_prov,
+        )

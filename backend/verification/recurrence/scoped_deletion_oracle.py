@@ -8,6 +8,7 @@ from verification.recurrence.exclusion_range_oracle import (
     ExclusionRange,
     OccurrenceDisposition,
     OccurrenceProvenance,
+    ProvenanceStep,
     build_copy_segment_provenance,
     evaluate_exclusion_batch,
     evaluate_occurrence_exclusion,
@@ -143,6 +144,7 @@ class StoppedCoordinateRange:
 class TrackedSegment:
     segment: RecurrenceSegment
     is_open_ended: bool = False
+    slot_provenances: tuple[OccurrenceProvenance, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.segment, RecurrenceSegment):
@@ -157,6 +159,41 @@ class TrackedSegment:
                 "is_open_ended may only be True when the segment rule has no "
                 "end_date or max_occurrences."
             )
+        if not isinstance(self.slot_provenances, tuple) or not all(
+            isinstance(prov, OccurrenceProvenance) for prov in self.slot_provenances
+        ):
+            raise ValueError(
+                "slot_provenances must be a tuple of OccurrenceProvenance."
+            )
+        if self.slot_provenances:
+            if len(self.slot_provenances) != len(self.segment.slice):
+                raise ValueError(
+                    "slot_provenances must provide exactly one provenance entry "
+                    "per index in segment.slice."
+                )
+            seen_ids: set[UUID] = set()
+            for expected_idx, prov in zip(
+                range(
+                    self.segment.slice.start_index,
+                    self.segment.slice.end_index_exclusive,
+                ),
+                self.slot_provenances,
+                strict=True,
+            ):
+                if prov.current_coordinate != OccurrenceCoordinate(
+                    self.segment.segment_id, expected_idx
+                ):
+                    raise ValueError(
+                        "Each slot_provenances entry must match its "
+                        "(segment_id, index) coordinate."
+                    )
+                # Validate canonical UUIDv5 and non-contradictory provenance steps
+                evaluate_occurrence_exclusion(prov, ())
+                if prov.occurrence_id in seen_ids:
+                    raise ValueError(
+                        "Duplicate occurrence_id in segment slot_provenances."
+                    )
+                seen_ids.add(prov.occurrence_id)
 
     @property
     def segment_id(self) -> UUID:
@@ -165,6 +202,16 @@ class TrackedSegment:
     @property
     def slice(self) -> SegmentSlice:
         return self.segment.slice
+
+    def provenance_at(self, index: int) -> OccurrenceProvenance:
+        resolved_index = _validate_non_negative_int(index, "index")
+        if resolved_index not in self.slice:
+            raise ValueError("index must lie within segment.slice.")
+        if self.slot_provenances:
+            return self.slot_provenances[resolved_index - self.slice.start_index]
+        return build_copy_segment_provenance(
+            self.segment, resolved_index, is_present=True
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -503,13 +550,48 @@ def _locate_active_coordinate(
     raise ValueError("selected_coordinate does not reference an active segment.")
 
 
+def _slice_tracked_segment_for_copy(
+    parent: TrackedSegment,
+    child_segment: RecurrenceSegment,
+    *,
+    is_open_ended: bool = False,
+) -> TrackedSegment:
+    """Carry preserved structural provenance onto a copied child segment slice."""
+    if not parent.slot_provenances:
+        return TrackedSegment(segment=child_segment, is_open_ended=is_open_ended)
+
+    child_provs: list[OccurrenceProvenance] = []
+    for idx in range(
+        child_segment.slice.start_index, child_segment.slice.end_index_exclusive
+    ):
+        parent_prov = parent.provenance_at(idx)
+        child_coord = OccurrenceCoordinate(child_segment.segment_id, idx)
+        child_provs.append(
+            OccurrenceProvenance(
+                origin_coordinate=parent_prov.origin_coordinate,
+                origin_nominal_date=parent_prov.origin_nominal_date,
+                occurrence_id=parent_prov.occurrence_id,
+                provenance_steps=(
+                    ProvenanceStep(child_coord, in_scope=True),
+                    *parent_prov.provenance_steps,
+                ),
+                current_coordinate=child_coord,
+            )
+        )
+    return TrackedSegment(
+        segment=child_segment,
+        is_open_ended=is_open_ended,
+        slot_provenances=tuple(child_provs),
+    )
+
+
 def _active_entries(
     lineage: ScopedLineageState,
 ) -> tuple[tuple[int, TrackedSegment, int, OccurrenceProvenance], ...]:
     entries: list[tuple[int, TrackedSegment, int, OccurrenceProvenance]] = []
     for seg_pos, tracked in enumerate(lineage.active_segments):
         for idx in range(tracked.slice.start_index, tracked.slice.end_index_exclusive):
-            prov = build_copy_segment_provenance(tracked.segment, idx, is_present=True)
+            prov = tracked.provenance_at(idx)
             entries.append((seg_pos, tracked, idx, prov))
     return tuple(entries)
 
@@ -665,9 +747,7 @@ def delete_this(
 
     lineage = workspace.lineage
     _, tracked = _locate_active_coordinate(lineage, selected_coordinate)
-    selected_prov = build_copy_segment_provenance(
-        tracked.segment, selected_coordinate.index, is_present=True
-    )
+    selected_prov = tracked.provenance_at(selected_coordinate.index)
     selected_eval = evaluate_occurrence_lifecycle(workspace, selected_prov)
     if selected_eval.disposition != LifecycleDisposition.ACTIVE:
         raise ValueError(
@@ -747,7 +827,7 @@ def delete_this_and_following(
     sel_idx = selected_coordinate.index
     sel_seg = target_tracked.segment
 
-    selected_prov = build_copy_segment_provenance(sel_seg, sel_idx, is_present=True)
+    selected_prov = target_tracked.provenance_at(sel_idx)
     selected_eval = evaluate_occurrence_lifecycle(workspace, selected_prov)
     if selected_eval.disposition != LifecycleDisposition.ACTIVE:
         raise ValueError(
@@ -802,7 +882,11 @@ def delete_this_and_following(
             slice=earlier_slice,
             source=CopySourceEdge(source_segment=sel_seg, source_slice=earlier_slice),
         )
-        new_active.append(TrackedSegment(segment=retained_seg, is_open_ended=False))
+        new_active.append(
+            _slice_tracked_segment_for_copy(
+                target_tracked, retained_seg, is_open_ended=False
+            )
+        )
 
     new_retired.append(sel_seg)
     added_ranges.append(
@@ -935,7 +1019,7 @@ def stop_repeating(
     sel_idx = selected_coordinate.index
     sel_seg = target_tracked.segment
 
-    selected_prov = build_copy_segment_provenance(sel_seg, sel_idx, is_present=True)
+    selected_prov = target_tracked.provenance_at(sel_idx)
     selected_eval = evaluate_occurrence_lifecycle(workspace, selected_prov)
     if selected_eval.disposition != LifecycleDisposition.ACTIVE:
         raise ValueError(
@@ -1029,7 +1113,11 @@ def stop_repeating(
             slice=retained_slice,
             source=CopySourceEdge(source_segment=sel_seg, source_slice=retained_slice),
         )
-        new_active.append(TrackedSegment(segment=retained_seg, is_open_ended=False))
+        new_active.append(
+            _slice_tracked_segment_for_copy(
+                target_tracked, retained_seg, is_open_ended=False
+            )
+        )
         new_retired.append(sel_seg)
         new_stopped_ranges.append(
             StoppedCoordinateRange(
@@ -1125,9 +1213,7 @@ def move_to_inbox(
 
     lineage = workspace.lineage
     _, tracked = _locate_active_coordinate(lineage, selected_coordinate)
-    selected_prov = build_copy_segment_provenance(
-        tracked.segment, selected_coordinate.index, is_present=True
-    )
+    selected_prov = tracked.provenance_at(selected_coordinate.index)
     selected_eval = evaluate_occurrence_lifecycle(workspace, selected_prov)
     if selected_eval.disposition != LifecycleDisposition.ACTIVE:
         raise ValueError("Selected occurrence is not active and cannot move to Inbox.")
@@ -1230,16 +1316,6 @@ def apply_structural_rule_change(
             "target_segment_id cannot reuse a UUID already in the lineage."
         )
 
-    target_segment = RecurrenceSegment(
-        segment_id=target_segment_id,
-        rule=target_rule,
-        slice=target_slice,
-        source=None,
-    )
-    tracked_target = TrackedSegment(
-        segment=target_segment, is_open_ended=target_is_open_ended
-    )
-
     if isinstance(target_provenances, (str, bytes)):
         raise ValueError("target_provenances must be an iterable.")
     target_provs = tuple(target_provenances)
@@ -1247,6 +1323,11 @@ def apply_structural_rule_change(
         raise ValueError(
             "target_provenances must provide one provenance entry per target slot."
         )
+
+    pre_evals = evaluate_active_occurrences(workspace)
+    prior_prov_by_id = {ev.occurrence_id: ev.provenance for ev in pre_evals}
+
+    seen_target_ids: set[UUID] = set()
     for expected_idx, prov in zip(
         range(target_slice.start_index, target_slice.end_index_exclusive),
         target_provs,
@@ -1258,9 +1339,43 @@ def apply_structural_rule_change(
             raise ValueError(
                 "Each target provenance must match its target_segment_id and index."
             )
+        evaluate_occurrence_exclusion(prov, ())
+        if prov.occurrence_id in seen_target_ids:
+            raise ValueError(
+                "Ambiguous target_provenances: duplicate occurrence_id across slots."
+            )
+        seen_target_ids.add(prov.occurrence_id)
 
-    surviving_ids = {prov.occurrence_id for prov in target_provs}
-    pre_evals = evaluate_active_occurrences(workspace)
+        prior_prov = prior_prov_by_id.get(prov.occurrence_id)
+        if prior_prov is not None:
+            if (
+                prov.origin_coordinate != prior_prov.origin_coordinate
+                or prov.origin_nominal_date != prior_prov.origin_nominal_date
+            ):
+                raise ValueError(
+                    "Contradictory target provenance: preserved occurrence_id "
+                    "does not match prior birth coordinate or nominal date."
+                )
+            target_eligible = set(prov.eligible_coordinates)
+            if not set(prior_prov.eligible_coordinates).issubset(target_eligible):
+                raise ValueError(
+                    "Missing ancestor provenance evidence: surviving target slot "
+                    "must retain prior eligible provenance coordinates."
+                )
+
+    target_segment = RecurrenceSegment(
+        segment_id=target_segment_id,
+        rule=target_rule,
+        slice=target_slice,
+        source=None,
+    )
+    tracked_target = TrackedSegment(
+        segment=target_segment,
+        is_open_ended=target_is_open_ended,
+        slot_provenances=target_provs,
+    )
+
+    surviving_ids = seen_target_ids
     meta_by_id = lineage.metadata_by_id
     task_id_map = detached_task_ids or {}
     existing_task_ids = {task.task_id for task in workspace.detached_tasks}
