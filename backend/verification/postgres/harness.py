@@ -267,6 +267,7 @@ class PostgresVerificationHarness:
                     (blocked_pid,),
                 )
                 row = cur.fetchone()
+            self._admin_conn.rollback()
             if row is not None and row[0] == "Lock":
                 return True
             time.sleep(poll_interval_seconds)

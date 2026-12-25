@@ -15,6 +15,7 @@ from psycopg import sql
 
 from verification.postgres.django_session_fences import (
     SESSION_COOKIE_NAME,
+    InjectedSessionIssuanceError,
     SessionAuthenticationError,
     SessionExpiredError,
     create_user_with_security,
@@ -23,6 +24,7 @@ from verification.postgres.django_session_fences import (
     logout_current_session,
     open_isolated_django_session_environment,
     refresh_session_activity_monotonically,
+    revoke_all_sessions_and_rotate_password,
 )
 from verification.postgres.harness import open_postgres_verification_harness
 
@@ -539,5 +541,321 @@ def test_delayed_django_middleware_saves_cannot_restore_revoked_auth(
                     now=T0 + timedelta(minutes=2),
                 )
             assert _task_state(harness.conn_a, s, task_id) == ("Middleware test", 1)
+        assert harness.public_table_count() == 0
+    assert list(apps.get_models()) == []
+
+
+def test_atomic_session_issuance_races_with_password_revocation_both_orderings(
+    django_db_blocker: Any,
+) -> None:
+    """Live PostgreSQL regression test for #141 eliminating the issuance lock gap:
+    1. Login holds exclusive account_security FOR UPDATE across SessionStore.create()
+       + authenticated_sessions insert -> concurrent password revocation blocks,
+       waits until login commits, then bumps epoch 1 -> 2 and revokes the just-issued
+       session too (ZERO stale sessions left behind!).
+    2. Password revocation holds exclusive account_security FOR UPDATE first ->
+       concurrent login with the old password blocks, wakes after password change
+       commits, revalidates under lock, and fails closed with ZERO sessions created!
+    """
+    pw_old = "native-session-old-pass-2027!"
+    pw_new = "native-session-new-pass-2027!"
+    with django_db_blocker.unblock(), open_postgres_verification_harness() as harness:
+        with open_isolated_django_session_environment(harness) as s:
+            from django.contrib.sessions.backends.db import SessionStore
+
+            create_user_with_security(
+                harness.conn_a,
+                s,
+                user_id=USER_1,
+                email="eve@example.com",
+                now=T0,
+                raw_password=pw_old,
+            )
+            task_id = _uuid(50)
+            _insert_task(
+                harness.conn_a, s, task_id=task_id, user_id=USER_1, title="Atomic"
+            )
+
+            # Ordering 1: Issuance holds exclusive account_security fence FIRST.
+            login_locked = Event()
+            release_login = Event()
+            pid_b = harness.backend_pid(harness.conn_b)
+
+            def _hold_login_fence(observed_epoch: int) -> None:
+                assert observed_epoch == 1
+                login_locked.set()
+                assert release_login.wait(timeout=3.0)
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                fut_login = pool.submit(
+                    issue_django_authenticated_session,
+                    None,
+                    s,
+                    user_id=USER_1,
+                    now=T0,
+                    raw_password=pw_old,
+                    after_exclusive_fence_hook=_hold_login_fence,
+                    close_thread_connection=True,
+                )
+                assert login_locked.wait(timeout=3.0)
+
+                fut_revoke = pool.submit(
+                    revoke_all_sessions_and_rotate_password,
+                    harness.conn_b,
+                    s,
+                    user_id=USER_1,
+                    new_password=pw_new,
+                    now=T0 + timedelta(seconds=1),
+                )
+                # Password revocation genuinely blocks on Django's FOR UPDATE lock!
+                assert harness.wait_until_lock_waiting(pid_b, timeout_seconds=3.0)
+
+                release_login.set()
+                issued = fut_login.result(timeout=3.0)
+                new_epoch, deleted_count = fut_revoke.result(timeout=3.0)
+
+            assert issued.issued_auth_epoch == 1
+            assert new_epoch == 2
+            # Revocation saw and deleted the newly issued session atomically!
+            assert deleted_count == 1
+            assert SessionStore().exists(issued.session_key) is False
+            with harness.conn_a.cursor() as cur:
+                cur.execute(
+                    sql.SQL("SELECT COUNT(*) FROM {}.authenticated_sessions").format(
+                        sql.Identifier(s)
+                    )
+                )
+                assert cur.fetchone() == (0,)
+            harness.conn_a.commit()
+
+            # Ordering 2: Revocation holds exclusive fence FIRST -> concurrent
+            # login using stale password pw_new blocks, wakes after change to pw_3,
+            # and fails closed creating ZERO native/mapping rows!
+            pw_3 = "native-session-third-pass-2027!"
+            rev_locked = Event()
+            release_rev = Event()
+
+            def _hold_rev_fence(observed_epoch: int) -> None:
+                assert observed_epoch == 2
+                rev_locked.set()
+                assert release_rev.wait(timeout=3.0)
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                fut_rev2 = pool.submit(
+                    revoke_all_sessions_and_rotate_password,
+                    harness.conn_b,
+                    s,
+                    user_id=USER_1,
+                    new_password=pw_3,
+                    now=T0 + timedelta(seconds=5),
+                    after_exclusive_fence_hook=_hold_rev_fence,
+                )
+                assert rev_locked.wait(timeout=3.0)
+
+                login_pid_holder: list[int] = []
+                login_pid_ready = Event()
+
+                def _record_login_pid(pid: int) -> None:
+                    login_pid_holder.append(pid)
+                    login_pid_ready.set()
+
+                fut_stale_login = pool.submit(
+                    issue_django_authenticated_session,
+                    None,
+                    s,
+                    user_id=USER_1,
+                    now=T0 + timedelta(seconds=5),
+                    raw_password=pw_new,
+                    before_lock_pid_hook=_record_login_pid,
+                    close_thread_connection=True,
+                )
+                assert login_pid_ready.wait(timeout=3.0)
+                assert harness.wait_until_lock_waiting(
+                    login_pid_holder[0], timeout_seconds=3.0
+                )
+
+                release_rev.set()
+                ep3, _ = fut_rev2.result(timeout=3.0)
+                with pytest.raises(SessionAuthenticationError):
+                    fut_stale_login.result(timeout=3.0)
+
+            assert ep3 == 3
+            with harness.conn_a.cursor() as cur:
+                cur.execute(
+                    sql.SQL("SELECT COUNT(*) FROM {}.django_session").format(
+                        sql.Identifier(s)
+                    )
+                )
+                assert cur.fetchone() == (0,)
+                cur.execute(
+                    sql.SQL("SELECT COUNT(*) FROM {}.authenticated_sessions").format(
+                        sql.Identifier(s)
+                    )
+                )
+                assert cur.fetchone() == (0,)
+            harness.conn_a.commit()
+
+            # Fresh login with current password pw_3 succeeds bound to epoch 3!
+            fresh = issue_django_authenticated_session(
+                None,
+                s,
+                user_id=USER_1,
+                now=T0 + timedelta(seconds=10),
+                raw_password=pw_3,
+            )
+            assert fresh.issued_auth_epoch == 3
+            assert (
+                execute_authorized_task_mutation(
+                    harness.conn_b,
+                    s,
+                    session_key=fresh.session_key,
+                    task_id=task_id,
+                    new_title="Authorized at epoch 3",
+                    now=T0 + timedelta(seconds=11),
+                )
+                == 2
+            )
+        assert harness.public_table_count() == 0
+    assert list(apps.get_models()) == []
+
+
+def test_native_django_session_expiry_rollback_and_orphan_prevention(
+    django_db_blocker: Any,
+) -> None:
+    """Verify #141 native expiration, delayed refresh, rollback & orphan guards:
+    - Native django_session.expire_date <= now rejects BOTH auth AND delayed
+      activity refresh (never extends expired native session!).
+    - Injected pre-commit failure during fresh issuance OR cycle_key() rotation
+      rolls back BOTH django_session and authenticated_sessions atomically and
+      preserves the pre-login anonymous session key.
+    - Deleting native django_session leaves ZERO orphaned authenticated_sessions.
+    """
+    with django_db_blocker.unblock(), open_postgres_verification_harness() as harness:
+        with open_isolated_django_session_environment(harness) as s:
+            from django.contrib.sessions.backends.db import SessionStore
+
+            create_user_with_security(
+                harness.conn_a, s, user_id=USER_1, email="frank@example.com", now=T0
+            )
+            task_id = _uuid(60)
+            _insert_task(
+                harness.conn_a, s, task_id=task_id, user_id=USER_1, title="NativeExp"
+            )
+
+            # 1. Native django_session.expire_date enforced independently of
+            #    authenticated_sessions deadlines!
+            sess = issue_django_authenticated_session(None, s, user_id=USER_1, now=T0)
+            # Shorten native django_session.expire_date to T0 + 1 hour
+            native_cutoff = T0 + timedelta(hours=1)
+            with harness.conn_a.cursor() as cur:
+                cur.execute(
+                    sql.SQL(
+                        "UPDATE {}.django_session SET expire_date = %s "
+                        "WHERE session_key = %s"
+                    ).format(sql.Identifier(s)),
+                    (native_cutoff, sess.session_key),
+                )
+            harness.conn_a.commit()
+
+            # At native_cutoff (idle/absolute still days away!), auth fails closed!
+            with pytest.raises(SessionExpiredError, match="Native Django session"):
+                execute_authorized_task_mutation(
+                    harness.conn_b,
+                    s,
+                    session_key=sess.session_key,
+                    task_id=task_id,
+                    new_title="Expired native row",
+                    now=native_cutoff,
+                )
+            # Delayed activity refresh MUST NOT extend expired native session!
+            assert (
+                refresh_session_activity_monotonically(
+                    harness.conn_b,
+                    s,
+                    session_key=sess.session_key,
+                    activity_time=native_cutoff,
+                )
+                is False
+            )
+            with harness.conn_a.cursor() as cur:
+                cur.execute(
+                    sql.SQL(
+                        "SELECT expire_date FROM {}.django_session "
+                        "WHERE session_key = %s"
+                    ).format(sql.Identifier(s)),
+                    (sess.session_key,),
+                )
+                assert cur.fetchone() == (native_cutoff,)
+            harness.conn_a.commit()
+
+            # 2. Deleting native django_session cascades mapping -> 0 orphans!
+            SessionStore().delete(sess.session_key)
+            with harness.conn_a.cursor() as cur:
+                cur.execute(
+                    sql.SQL(
+                        "SELECT COUNT(*) FROM {}.authenticated_sessions "
+                        "WHERE session_key = %s"
+                    ).format(sql.Identifier(s)),
+                    (sess.session_key,),
+                )
+                assert cur.fetchone() == (0,)
+            harness.conn_a.commit()
+
+            # 3. Atomic rollback on fresh issuance failure -> 0 native, 0 mapping!
+            with pytest.raises(InjectedSessionIssuanceError):
+                issue_django_authenticated_session(
+                    None,
+                    s,
+                    user_id=USER_1,
+                    now=T0,
+                    fail_before_commit=True,
+                )
+            with harness.conn_a.cursor() as cur:
+                cur.execute(
+                    sql.SQL("SELECT COUNT(*) FROM {}.django_session").format(
+                        sql.Identifier(s)
+                    )
+                )
+                assert cur.fetchone() == (0,)
+                cur.execute(
+                    sql.SQL("SELECT COUNT(*) FROM {}.authenticated_sessions").format(
+                        sql.Identifier(s)
+                    )
+                )
+                assert cur.fetchone() == (0,)
+            harness.conn_a.commit()
+
+            # 4. Atomic rollback on rotation (cycle_key) failure -> no new key,
+            #    no mapping, and original pre-auth anonymous key remains intact!
+            anon = SessionStore()
+            anon["anon_marker"] = "keep-me"
+            anon.create()
+            anon_key = anon.session_key
+            assert anon_key is not None
+
+            with pytest.raises(InjectedSessionIssuanceError):
+                issue_django_authenticated_session(
+                    None,
+                    s,
+                    user_id=USER_1,
+                    now=T0,
+                    prior_session_store=anon,
+                    fail_before_commit=True,
+                )
+            assert SessionStore().exists(anon_key) is True
+            with harness.conn_a.cursor() as cur:
+                cur.execute(
+                    sql.SQL("SELECT COUNT(*) FROM {}.django_session").format(
+                        sql.Identifier(s)
+                    )
+                )
+                assert cur.fetchone() == (1,)
+                cur.execute(
+                    sql.SQL("SELECT COUNT(*) FROM {}.authenticated_sessions").format(
+                        sql.Identifier(s)
+                    )
+                )
+                assert cur.fetchone() == (0,)
+            harness.conn_a.commit()
         assert harness.public_table_count() == 0
     assert list(apps.get_models()) == []
