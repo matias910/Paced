@@ -99,6 +99,7 @@ class DormantAncestrySplitPreview:
     ancestor_split_index: int
     left: SplitChildAncestryScope
     right: SplitChildAncestryScope
+    source_ancestry_ids: frozenset[UUID] = frozenset()
 
     @property
     def children(
@@ -159,9 +160,8 @@ def preview_split_dormant_ancestry(
     if not isinstance(right_segment_id, UUID):
         raise ValueError("right_segment_id must be a UUID.")
 
-    used_descriptor_ids = _segment_ancestry_ids(source_segment) | {
-        intermediate_segment_id
-    }
+    source_ancestry_ids = frozenset(_segment_ancestry_ids(source_segment))
+    used_descriptor_ids = source_ancestry_ids | {intermediate_segment_id}
     if left_segment_id in used_descriptor_ids:
         raise ValueError(
             "left_segment_id cannot reuse a source, ancestor, or intermediate "
@@ -286,4 +286,5 @@ def preview_split_dormant_ancestry(
         ancestor_split_index=resolved_a_split,
         left=left_scope,
         right=right_scope,
+        source_ancestry_ids=source_ancestry_ids,
     )
