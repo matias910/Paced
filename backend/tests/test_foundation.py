@@ -1,9 +1,11 @@
-"""Infrastructure checks, not feature or security acceptance tests."""
+"""Infrastructure checks for Phase 06.2 backend foundations."""
 
 import importlib
 
 import pytest
 from django.apps import apps
+from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.core.exceptions import ImproperlyConfigured
 from django.db import connection
 from django.urls import get_resolver
@@ -12,8 +14,14 @@ from rest_framework.test import APIRequestFactory
 from config.settings.environment import local_database
 
 
-def test_no_application_models_or_routes():
-    assert not list(apps.get_models())
+def test_configured_account_models_and_no_product_routes():
+    assert settings.AUTH_USER_MODEL == "accounts.User"
+    assert get_user_model()._meta.db_table == "users"
+
+    account_models = {
+        model.__name__ for model in apps.get_app_config("accounts").get_models()
+    }
+    assert account_models == {"User", "AccountSecurity"}
     assert not get_resolver().url_patterns
 
 
@@ -42,13 +50,19 @@ def test_production_settings_fail_closed():
         importlib.import_module("config.settings.production")
 
 
-def test_disposable_postgres_connection(django_db_blocker):
-    # Intentionally do not use a schema-creating test fixture or migrations.
-    with django_db_blocker.unblock(), connection.cursor() as cursor:
+@pytest.mark.django_db
+def test_disposable_postgres_connection():
+    with connection.cursor() as cursor:
         cursor.execute("SELECT current_database(), 1")
-        assert cursor.fetchone() == ("paced_test", 1)
+        db_name, probe = cursor.fetchone()
+        assert db_name in {"paced_test", "test_paced_test"}
+        assert probe == 1
         cursor.execute(
-            "SELECT COUNT(*) FROM information_schema.tables "
-            "WHERE table_schema = 'public'"
+            """
+            SELECT table_name
+            FROM information_schema.tables
+            WHERE table_schema = 'public'
+            """
         )
-        assert cursor.fetchone() == (0,)
+        public_tables = {row[0] for row in cursor.fetchall()}
+        assert {"users", "account_security", "django_session"}.issubset(public_tables)

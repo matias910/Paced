@@ -81,6 +81,7 @@ def test_native_django_sessions_rotation_scoped_logout_orphan_and_revoked_epoch(
     - Orphan native django_session row (no authenticated_sessions mapping) rejected.
     - Revoked account_security auth_epoch rejects previously valid session.
     """
+    baseline_models = list(apps.get_models())
     with django_db_blocker.unblock(), open_postgres_verification_harness() as harness:
         with open_isolated_django_session_environment(harness) as s:
             from django.contrib.sessions.backends.db import SessionStore
@@ -209,8 +210,8 @@ def test_native_django_sessions_rotation_scoped_logout_orphan_and_revoked_epoch(
                     now=T0 + timedelta(minutes=6),
                 )
 
-        assert harness.public_table_count() == 0
-    assert list(apps.get_models()) == []
+        assert harness.public_schema_unchanged()
+    assert list(apps.get_models()) == baseline_models
 
 
 def test_concurrent_logout_and_authorized_domain_mutations(
@@ -482,6 +483,7 @@ def test_delayed_django_middleware_saves_cannot_restore_revoked_auth(
        the server-side authorization fence STILL rejects it fail-closed because
        the `authenticated_sessions` mapping is gone!
     """
+    baseline_models = list(apps.get_models())
     with django_db_blocker.unblock(), open_postgres_verification_harness() as harness:
         with open_isolated_django_session_environment(harness) as s:
             from django.contrib.sessions.backends.db import SessionStore
@@ -541,8 +543,8 @@ def test_delayed_django_middleware_saves_cannot_restore_revoked_auth(
                     now=T0 + timedelta(minutes=2),
                 )
             assert _task_state(harness.conn_a, s, task_id) == ("Middleware test", 1)
-        assert harness.public_table_count() == 0
-    assert list(apps.get_models()) == []
+        assert harness.public_schema_unchanged()
+    assert list(apps.get_models()) == baseline_models
 
 
 def test_atomic_session_issuance_races_with_password_revocation_both_orderings(
@@ -557,6 +559,7 @@ def test_atomic_session_issuance_races_with_password_revocation_both_orderings(
        concurrent login with the old password blocks, wakes after password change
        commits, revalidates under lock, and fails closed with ZERO sessions created!
     """
+    baseline_models = list(apps.get_models())
     pw_old = "native-session-old-pass-2027!"
     pw_new = "native-session-new-pass-2027!"
     with django_db_blocker.unblock(), open_postgres_verification_harness() as harness:
@@ -715,8 +718,8 @@ def test_atomic_session_issuance_races_with_password_revocation_both_orderings(
                 )
                 == 2
             )
-        assert harness.public_table_count() == 0
-    assert list(apps.get_models()) == []
+        assert harness.public_schema_unchanged()
+    assert list(apps.get_models()) == baseline_models
 
 
 def test_native_django_session_expiry_rollback_and_orphan_prevention(
@@ -730,6 +733,7 @@ def test_native_django_session_expiry_rollback_and_orphan_prevention(
       preserves the pre-login anonymous session key.
     - Deleting native django_session leaves ZERO orphaned authenticated_sessions.
     """
+    baseline_models = list(apps.get_models())
     with django_db_blocker.unblock(), open_postgres_verification_harness() as harness:
         with open_isolated_django_session_environment(harness) as s:
             from django.contrib.sessions.backends.db import SessionStore
@@ -857,5 +861,5 @@ def test_native_django_session_expiry_rollback_and_orphan_prevention(
                 )
                 assert cur.fetchone() == (0,)
             harness.conn_a.commit()
-        assert harness.public_table_count() == 0
-    assert list(apps.get_models()) == []
+        assert harness.public_schema_unchanged()
+    assert list(apps.get_models()) == baseline_models

@@ -533,4 +533,4 @@ def test_cursor_invalidation_owner_expiry_tamper_filters_sort_and_versions() -> 
                 now=NOW + timedelta(seconds=30),
                 cursor_token=p1_reissued.next_cursor,
             )
-        assert harness.public_table_count() == 0
+        assert harness.public_schema_unchanged()

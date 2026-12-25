@@ -547,4 +547,4 @@ def test_encrypted_outbox_integrity_expired_suppression_and_cancellation() -> No
                 new_password=PW_NEW,
                 now=T0 + timedelta(minutes=15, seconds=25),
             )
-        assert harness.public_table_count() == 0
+        assert harness.public_schema_unchanged()

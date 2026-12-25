@@ -19,6 +19,7 @@ from django.conf import settings
 from psycopg import sql
 
 ALLOWED_TEST_DB_NAME = "paced_test"
+ALLOWED_TEST_DB_NAMES = frozenset({"paced_test", "test_paced_test"})
 ALLOWED_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
 REQUIRED_POSTGRES_ENGINE = "django.db.backends.postgresql"
 ISOLATED_SCHEMA_PATTERN = re.compile(r"^verify_[0-9a-f]{16}$")
@@ -91,7 +92,7 @@ def validate_disposable_postgres_target(
         )
 
     dbname = db_config.get("NAME")
-    if dbname != ALLOWED_TEST_DB_NAME:
+    if dbname not in ALLOWED_TEST_DB_NAMES:
         raise UnsafeDatabaseTargetError(
             f"Verification harness requires disposable database "
             f"'{ALLOWED_TEST_DB_NAME}'; refusing '{dbname}'."
@@ -150,7 +151,7 @@ def _open_scoped_connection(
         with conn.cursor() as cur:
             cur.execute("SELECT current_database()")
             row = cur.fetchone()
-            if row is None or row[0] != ALLOWED_TEST_DB_NAME:
+            if row is None or row[0] not in ALLOWED_TEST_DB_NAMES:
                 raise UnsafeDatabaseTargetError(
                     f"Connected to unexpected database '{row[0] if row else None}'; "
                     "aborting immediately."
@@ -191,6 +192,8 @@ class PostgresVerificationHarness:
         self.conn_a = conn_a
         self.conn_b = conn_b
         self._closed = False
+        self.initial_public_tables: frozenset[str] = self.public_table_names()
+        self.initial_public_table_count: int = len(self.initial_public_tables)
 
     def backend_pid(self, conn: psycopg.Connection[Any]) -> int:
         with conn.cursor() as cur:
@@ -273,18 +276,22 @@ class PostgresVerificationHarness:
             time.sleep(poll_interval_seconds)
         return False
 
-    def public_table_count(self) -> int:
+    def public_table_names(self) -> frozenset[str]:
         with self._admin_conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT COUNT(*)
+                SELECT table_name
                 FROM information_schema.tables
                 WHERE table_schema = 'public'
                 """
             )
-            row = cur.fetchone()
-            assert row is not None
-            return int(row[0])
+            return frozenset(str(row[0]) for row in cur.fetchall())
+
+    def public_table_count(self) -> int:
+        return len(self.public_table_names())
+
+    def public_schema_unchanged(self) -> bool:
+        return self.public_table_names() == self.initial_public_tables
 
     def schema_exists(self, schema_name: str | None = None) -> bool:
         target = schema_name or self.schema_name
@@ -357,7 +364,7 @@ def open_postgres_verification_harness(
         with admin_conn.cursor() as cur:
             cur.execute("SELECT current_database()")
             row = cur.fetchone()
-            if row is None or row[0] != ALLOWED_TEST_DB_NAME:
+            if row is None or row[0] not in ALLOWED_TEST_DB_NAMES:
                 raise UnsafeDatabaseTargetError(
                     f"Connected to unexpected database '{row[0] if row else None}'."
                 )

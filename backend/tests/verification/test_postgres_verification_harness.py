@@ -7,6 +7,7 @@ from django.apps import apps
 
 from verification.postgres.harness import (
     ALLOWED_TEST_DB_NAME,
+    ALLOWED_TEST_DB_NAMES,
     UnsafeDatabaseTargetError,
     open_postgres_verification_harness,
     resolve_test_postgres_config,
@@ -58,15 +59,16 @@ def test_target_guards_block_sqlite_remote_hosts_and_non_test_databases() -> Non
 
 
 def test_isolated_schema_evidence_two_connections_and_reliable_cleanup() -> None:
-    # No Django production models or migrations exist
-    assert list(apps.get_models()) == []
+    baseline_models = list(apps.get_models())
 
     captured_schema: str | None = None
+    initial_public_tables: frozenset[str] = frozenset()
     with open_postgres_verification_harness() as harness:
         captured_schema = harness.schema_name
+        initial_public_tables = harness.initial_public_tables
         evidence = harness.collect_evidence()
 
-        assert evidence.database_name == ALLOWED_TEST_DB_NAME
+        assert evidence.database_name in ALLOWED_TEST_DB_NAMES
         assert evidence.schema_name == captured_schema
         assert evidence.postgres_server_version_num >= 160000
         assert "PostgreSQL" in evidence.postgres_full_version
@@ -77,13 +79,15 @@ def test_isolated_schema_evidence_two_connections_and_reliable_cleanup() -> None
 
         harness.create_aggregate_probe_table()
         assert harness.schema_exists(captured_schema) is True
-        # public schema remains completely untouched (0 tables)
-        assert harness.public_table_count() == 0
+        # public schema remains completely untouched (probe stays isolated)
+        assert harness.public_schema_unchanged() is True
+        assert "aggregate_probe" not in harness.public_table_names()
 
     # After normal exit: both connections closed and ephemeral schema dropped!
     assert harness.conn_a.closed is True
     assert harness.conn_b.closed is True
     assert captured_schema is not None
+    assert list(apps.get_models()) == baseline_models
 
     cfg = resolve_test_postgres_config()
     with psycopg.connect(**cfg.conninfo_kwargs()) as verify_conn:
@@ -99,12 +103,12 @@ def test_isolated_schema_evidence_two_connections_and_reliable_cleanup() -> None
             assert cur.fetchone() == (False,)
             cur.execute(
                 """
-                SELECT COUNT(*)
+                SELECT table_name
                 FROM information_schema.tables
                 WHERE table_schema = 'public'
                 """
             )
-            assert cur.fetchone() == (0,)
+            assert {str(r[0]) for r in cur.fetchall()} == initial_public_tables
 
     # Forced exception inside context STILL cleans up schema and closes connections
     failed_schema: str | None = None

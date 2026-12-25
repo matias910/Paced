@@ -74,7 +74,7 @@ def test_fr04_two_zone_all_day_race_and_virtual_occurrence_claim(
         tables = list_schema_tables(harness.conn_a, s)
         assert set(tables) == set(UNIFIED_19_CANDIDATE_TABLES)
         assert len(tables) == 19
-        assert harness.public_table_count() == 0
+        assert harness.public_schema_unchanged()
 
         register_account(
             harness.conn_a,
@@ -1164,7 +1164,7 @@ def test_concurrent_skip_locked_cleanup_domain_mutation_revocation_and_account_p
         assert u2_after["tasks"] == 1
         assert u2_after["reminder_observations"] == 1
         assert u2_after["reminder_delivery_claims"] == 1
-        assert harness.public_table_count() == 0
+        assert harness.public_schema_unchanged()
 
 
 def test_virtual_occurrence_date_provenance_ambiguity_and_depth_fail_closed(

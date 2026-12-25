@@ -531,4 +531,4 @@ def test_concurrent_writes_login_and_recovery_cannot_bypass_revocation_or_deleti
         assert final["users"] == ()
         assert final["authenticated_sessions"] == ()
         assert final["django_session"] == ()
-        assert harness.public_table_count() == 0
+        assert harness.public_schema_unchanged()

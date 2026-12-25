@@ -753,4 +753,4 @@ def test_pg_deep_and_wide_histories_with_explain_analyze_buffers() -> None:
         assert "Recursive Union" in metrics.plan_node_types
         assert metrics.shared_hit_blocks + metrics.shared_read_blocks > 0
         # Zero permanent occurrence rows were materialized anywhere!
-        assert harness.public_table_count() == 0
+        assert harness.public_schema_unchanged()
