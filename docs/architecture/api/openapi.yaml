@@ -1,10 +1,12 @@
 openapi: 3.1.0
 info:
-  title: Paced V1 API — Phase 05.6 security contract candidate
-  version: 0.5.6
-  description: Design-only REST domain and authentication contract with approved DB-backed session/CSRF
-    topology. Reminder delivery protocol deferred (05.9), recurrence G1–G3 unresolved, deploy/security
-    verification required. Do not generate production server or migrations.
+  title: Paced V1 API — Phase 06.1 Pre-Freeze Contract Candidate
+  version: 0.6.1-candidate
+  description: Design-only REST domain and authentication contract (41 operations) reconciled with
+    Phase 06.1 PF-01–PF-04 evidence, FR01–FR05, and PD-01/PD-02 (Option A). Reminder delivery HTTP
+    routes remain explicitly staged outside this 41-operation baseline pending Phase 06.5 wire
+    reconciliation. Gates G1–G4 remain open pending V24; do not generate production server or
+    migrations.
 servers:
 - url: /api/v1
 tags:
@@ -292,9 +294,11 @@ paths:
       tags:
       - Recurrence
       summary: Convert independent task to recurrence
-      description: Atomic conversion on confirmed Save, preserving approved effective co-edits and status/schedule
-        semantics. Exact completed conversion policy requires review before implementation; no second
-        independent task left behind.
+      description: Atomic conversion on confirmed Save for a pending standalone task, preserving
+        approved effective co-edits and schedule semantics with no second independent task left behind.
+        Per approved FR02, direct conversion of a completed standalone task is rejected with 400
+        VALIDATION_ERROR; the caller must explicitly reopen the task first via POST
+        /tasks/{task_id}/reopen/.
       responses:
         '200':
           description: Successful result
@@ -332,8 +336,6 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/ConvertToSeries'
-      x-review-gate: Completed conversion identity/status policy to reconcile with approved UX before
-        implementation.
       security: *id001
   /categories/:
     get:
@@ -456,8 +458,10 @@ paths:
       tags:
       - Categories
       summary: Delete category, retain tasks Uncategorized
-      description: Call after UI confirmation. Atomically clear category references, retain explicit-null
-        mask; increment affected versions.
+      description: Call after UI confirmation. Per approved PD-02 Option A, atomically clear category
+        references on all owned tasks, segments, and occurrence states (including completed tasks and
+        completed occurrences) so they become Uncategorized while retaining explicit-null override
+        masks; increment affected versions.
       responses:
         '204':
           description: No response body
@@ -1172,8 +1176,11 @@ paths:
       summary: Resolve bounded Tasks view
       description: First page returns all eligible non-paginated activities plus first page of completed
         recurring activities. Continuations only return completed recurring slices with global positions.
-        Cursor binds filters/order/as_of/coherent result revision; 409 if snapshot can no longer be guaranteed.
-        Sort/group/filter before pagination.
+        The signed opaque next_cursor (passed via query parameter cursor, 15-minute TTL) is the single
+        authoritative continuation and projection-revision token binding owner, normalized filters
+        (including category=uncategorized), sort/direction, timezone, as_of, and full projection
+        revision; returns 409 CURSOR_STALE if expired, mismatched, or projection drifted. ActivitiesPage.snapshot
+        is a read-only opaque revision correlation identifier only. Sort/group/filter before pagination.
       responses:
         '200':
           description: Successful result
@@ -2326,7 +2333,12 @@ components:
       properties:
         as_of: *id006
         display_timezone: *id021
-        snapshot: *id020
+        snapshot:
+          allOf:
+          - *id020
+          description: Read-only opaque projection revision correlation identifier (not sent back on
+            continuation requests; signed next_cursor is the single authoritative continuation/revision
+            token).
         results:
           type: array
           items:
@@ -2335,6 +2347,8 @@ components:
           oneOf:
           - *id020
           - type: 'null'
+          description: Single authoritative signed opaque continuation and revision token (15-minute
+            TTL) for fetching the next completed recurring slice via ?cursor=...; null when exhausted.
       required:
       - as_of
       - display_timezone
@@ -2888,6 +2902,24 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
+          examples:
+            validationError:
+              summary: Field validation failure
+              value:
+                code: VALIDATION_ERROR
+                message: The task contains invalid fields.
+                details:
+                  schedule.due_at:
+                  - End time must be after start time.
+            fr02CompletedConvertRejected:
+              summary: FR02 completed standalone conversion rejected
+              value:
+                code: VALIDATION_ERROR
+                message: Completed standalone tasks must be explicitly reopened before converting to
+                  a recurring series.
+                details:
+                  status:
+                  - Reopen the completed task before converting it to a recurring series.
       headers:
         Cache-Control:
           schema:
@@ -2917,11 +2949,46 @@ components:
             type: string
             const: no-store
     Error409:
-      description: Conflict, stale version/locator/plan/cursor or ambiguous recurrence mapping
+      description: Conflict, stale version/locator/plan/cursor, idempotency reuse, stopped series or
+        ambiguous recurrence mapping
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
+          examples:
+            versionConflict:
+              summary: Optimistic aggregate version mismatch
+              value:
+                code: VERSION_CONFLICT
+                message: Resource version is stale; refresh and review before retrying.
+                details:
+                  current_version: '6'
+            planStale:
+              summary: Lock-time preview impact drift or plan expiry
+              value:
+                code: PLAN_STALE
+                message: Previewed impact changed before commit; generate a fresh preview.
+            cursorStale:
+              summary: Pagination cursor expired or projection drifted
+              value:
+                code: CURSOR_STALE
+                message: Activity list changed or cursor expired; restart pagination from page 1.
+            idempotencyKeyReused:
+              summary: Idempotency-Key reused with different request fingerprint
+              value:
+                code: IDEMPOTENCY_KEY_REUSED
+                message: This Idempotency-Key was already used for a different request payload.
+            seriesStopped:
+              summary: PD-01 Option A stopped series cannot extend or resume
+              value:
+                code: SERIES_STOPPED
+                message: A stopped recurring series cannot be resumed or extended; create a new series
+                  instead.
+            recurrenceMappingAmbiguous:
+              summary: FR01 fail-closed ambiguous structural mapping
+              value:
+                code: RECURRENCE_MAPPING_AMBIGUOUS
+                message: Structural change has ambiguous occurrence mapping; narrow scope or revise rule.
       headers:
         Cache-Control:
           schema:
@@ -2933,6 +3000,14 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
+          examples:
+            rateLimitExceeded:
+              summary: Atomic Rank 0 auth rate budget exceeded
+              value:
+                code: RATE_LIMIT_EXCEEDED
+                message: Too many requests; retry after the indicated backoff window.
+                details:
+                  retry_after_seconds: 60
       headers:
         Retry-After:
           description: Integer seconds until eligible to retry when known; no automatic replay of sensitive
@@ -2989,11 +3064,10 @@ components:
       in: header
       name: X-Reset-Grant
       description: Short-lived recovery reset-only credential; cannot authorize any private domain request.
-x-design-status: candidate
+x-design-status: pre-freeze-candidate
 x-deferred:
-- Reminder delivery eligibility/claims (05.9)
-- Recurrence identity mapping G1–G3
-- Completed standalone to recurring conversion edge case
-- Cursor/fingerprint implementation and idempotency retention
-- Hosting proxy/cookie forwarding, security configuration verification and email provider (05.10)
-- Reminder delivery and claims (05.9); no closed-app delivery
+- Reminder delivery HTTP routes (upcoming/observe/claim) staged for Phase 06.5 OpenAPI integration (storage tables verified in PF-03)
+- Independent V24 gate approval and schema freeze decision (G1–G4 remain open)
+- Production Argon2id/AEAD/KMS configuration and DRF auth endpoints (Phase 06.2, staged DF-01)
+- Stress-tier PostgreSQL benchmarking and DRF workspace/recurrence contract tests (Phase 06.3–06.4, staged DF-02)
+- Browser Notification API / Playwright E2E and hosting reverse-proxy/email provider verification (Phase 06.5 / Pre-Deploy, staged DF-03/DF-04)

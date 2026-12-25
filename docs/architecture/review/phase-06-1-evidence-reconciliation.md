@@ -1,11 +1,11 @@
 # Phase 06.1 — Verification Evidence Reconciliation & Pre-Freeze Candidate (V23)
 
 - **Issue:** [#147](https://github.com/matias910/Paced/issues/147) (V23)
-- **Scope:** Auditable consolidation of Phase 06.1 verification evidence (`V01–V22`, merged corrections `#111`, `#117`, `#129`, `#141`, and pre-freeze follow-ups `PF-01` `#149`, `PF-02` `#151`, `PF-03` `#152`) against Phase 05 approved architecture and `G1–G4` exit criteria.
-- **Audited baseline revision:** `c13929a` (`main`, post-PR [#146](https://github.com/matias910/Paced/pull/146)); updated with `PF-01` (`5e86dac`), `PF-02` (`410ac77`), and `PF-03` ([#152](https://github.com/matias910/Paced/issues/152), branch `test/152-reminder-delivery-persistence`)
+- **Scope:** Auditable consolidation of Phase 06.1 verification evidence (`V01–V22`, merged corrections `#111`, `#117`, `#129`, `#141`, and pre-freeze follow-ups `PF-01` `#149`, `PF-02` `#151`, `PF-03` `#152`, `PF-04` `#153`) against Phase 05 approved architecture and `G1–G4` exit criteria.
+- **Audited baseline revision:** `c13929a` (`main`, post-PR [#146](https://github.com/matias910/Paced/pull/146)); updated with `PF-01` (`5e86dac`), `PF-02` (`410ac77`), `PF-03` (`b5bc6a0`), and `PF-04` ([#153](https://github.com/matias910/Paced/issues/153), branch `docs/153-prefreeze-contract-reconciliation`)
 - **Date:** 2026-12-25
 - **Owner:** Matías Zapata Rojas (reconciliation authored with AI assistance; independent review required in V24)
-- **Gate disposition:** **G1, G2, G3, and G4 REMAIN OPEN.** This document is **NOT** a gate approval, **NOT** a schema freeze, and **NOT** authorization to create production Django models, migrations, endpoints, or live infrastructure. Separate V24 review after remaining mandatory pre-freeze follow-up (`PF-04`) is required.
+- **Gate disposition:** **G1, G2, G3, and G4 REMAIN OPEN.** This document is **NOT** a gate approval, **NOT** a schema freeze, and **NOT** authorization to create production Django models, migrations, endpoints, or live infrastructure. Separate independent V24 gate review is required to approve gates, confirm staged later-phase deferrals (`DF-01`–`DF-04`), and authorize schema freeze.
 
 ---
 
@@ -114,7 +114,8 @@ DJANGO_SETTINGS_MODULE=config.settings.test \
 | V22 — Atomic authentication rate limiting | `c13929a` | `test_postgres_auth_rate_buckets.py` | 3 | Real PostgreSQL 18.3 + Django CSRF | PASS (10-connection barrier race; code naming `RATE_LIMIT_EXCEEDED` in `PF-02`) |
 | `PF-01` (`#149`) — Lock-time preview recomputation under root lock | `5e86dac` | `test_postgres_preview_lock_recomputation.py`, `preview_lock_recomputation.py` | 2 | Real PostgreSQL 18.3 + V08 oracle | PASS (merged PR `#150`, pending V24; T1→T2 future→active & future→overdue drift rejects `PLAN_STALE` under `FOR UPDATE` with same version, 0 writes/effects) |
 | `PF-02` (`#151`) — Unified 17-table candidate schema, Rank 0–6 lock order & `PD-01`/`PD-02` | `410ac77` | `test_postgres_integrated_persistence.py`, `integrated_persistence.py` | 4 | Real PostgreSQL 18.3 + Django 5.2 `SessionStore` | PASS (merged PR `#154`, pending V24; single 17-table schema with ISO 1..7 weekdays, 3-way `end_type`, dual-XOR `reminders`, `1..128` idempotency key, `RATE_LIMIT_EXCEEDED`, Rank 0 separation, `PD-01=A`/`PD-02=A`, `clearsessions`, and 17-table destruction) |
-| `PF-03` (`#152`) — Reminder observations, FR04 account-wide claims & bounded IANA/DST retention | `test/152-reminder-delivery-persistence` | `test_postgres_reminder_delivery_persistence.py`, `reminder_delivery_persistence.py` | 4 | Real PostgreSQL 18.3 + Django 5.2 + exhaustive IANA tzdata | PASS (pending V24; extends PF-02 unified schema to 19 tables; 2-zone FR04 unique claim race, virtual occurrence claim, A->B->A semantic gen, 26h UTC+14..UTC-12 + DST gap/fold bound + 24h post-last-eligibility retention, `SKIP LOCKED` cleanup vs renewal, claim vs domain mutation/revocation, and 19-table account purge; browser/OS delivery remains staged in `DF-03`) |
+| `PF-03` (`#152`) — Reminder observations, FR04 account-wide claims & bounded IANA/DST retention | `b5bc6a0` | `test_postgres_reminder_delivery_persistence.py`, `reminder_delivery_persistence.py` | 4 | Real PostgreSQL 18.3 + Django 5.2 + exhaustive IANA tzdata | PASS (merged PR `#155`, pending V24; extends PF-02 unified schema to 19 tables; 2-zone FR04 unique claim race, virtual occurrence claim, A->B->A semantic gen, 26h UTC+14..UTC-12 + DST gap/fold bound + 24h post-last-eligibility retention, `SKIP LOCKED` cleanup vs renewal, claim vs domain mutation/revocation, and 19-table account purge; browser/OS delivery remains staged in `DF-03`) |
+| `PF-04` (`#153`) — Pre-freeze persistence, OpenAPI & contract reconciliation | `docs/153-prefreeze-contract-reconciliation` | `openapi.yaml`, `api-error-catalog.md`, `database-constraints.md`, `final-decision-register.md`, `reminder-api-proposal.md`, `phase-06-1-evidence-reconciliation.md` | — | OpenAPI 3.1.0 + JSON Schema Draft 2020-12 fixture validation + link audit | PASS (pending V24; all 41 operations, error examples, FR02/PD-01/PD-02, canonical `#129` schema, `next_cursor` vs `snapshot`, and reminder route staging reconciled; `G1–G4` remain OPEN) |
 
 ---
 
@@ -223,9 +224,9 @@ All four gates remain **OPEN** pending V24 review and resolution of mandatory pr
 | ID | Decision | Pre-Freeze Verification Status | Follow-Up |
 | --- | --- | --- | --- |
 | `FR01` | Fail-closed ambiguous recurrence edits | PASS in pure Python + PG provenance + PG lock-time preview recomputation (`PF-01` `#149`) | V24 gate review |
-| `FR02` | Reject direct conversion of completed standalone task; require explicit reopen first | **UNVERIFIED in code & stale in `openapi.yaml`** | `PF-04` (OpenAPI reconciliation) + Phase 06.4 DRF conversion tests |
-| `FR03` | Authoritative backend search, filter, grouping, sort & completed pagination | PASS in PostgreSQL (`test_postgres_effective_workspace_queries.py`, `test_postgres_cursor_consistency.py`) | `PF-04` (`snapshot` vs `cursor` / `category=uncategorized` check) + Phase 06.4 DRF tests |
-| `FR04` | First valid account-wide all-day reminder claim across eligible device zones | **PASS in PostgreSQL (`PF-03` `#152`, pending V24)** | `PF-04` (reminder route freeze/defer review) + Phase 06.5 browser tests (`DF-03`) |
+| `FR02` | Reject direct conversion of completed standalone task; require explicit reopen first | **RECONCILED in `openapi.yaml` & `api-error-catalog.md` (`PF-04`)** | Phase 06.4 DRF conversion tests (`DF-02`, pending V24) |
+| `FR03` | Authoritative backend search, filter, grouping, sort & completed pagination | PASS in PostgreSQL (`V14`, `V17`) + reconciled in `openapi.yaml` (`PF-04`) | Phase 06.4 DRF tests (`DF-02`, pending V24) |
+| `FR04` | First valid account-wide all-day reminder claim across eligible device zones | **PASS in PostgreSQL (`PF-03` `#152`) + route staging recorded (`PF-04`)** | V24 schema freeze decision + Phase 06.5 browser tests (`DF-03`) |
 | `FR05` | Bounded transition: verification prototypes only, no models/migrations/freeze | **ENFORCED** (`apps.get_models() == []`, 0 `public` tables, G1–G4 open) | Separate V24 gate decision |
 
 ### 4.4 Security Scenarios (`SA-01` – `SA-44`)
@@ -240,19 +241,20 @@ All four gates remain **OPEN** pending V24 review and resolution of mandatory pr
 
 ## 5. Candidate Schema, Constraints, Locks, TTLs & OpenAPI Reconciliation
 
-### 5.1 Schema & Constraint Discrepancies Across Disposable Prototypes (Must Reconcile in `PF-02`)
-Independently tested disposable schemas across `V12–V22` are **not** yet one unified schema. The following concrete mismatches were found during code audit:
+### 5.1 Schema & Constraint Discrepancies — Reconciled (`PF-02` / `PF-03` / `PF-04`)
+All discrepancies identified across the 12 isolated `V12–V22` prototypes have been reconciled inside ONE unified 19-table PostgreSQL 18.3 candidate schema (`PF-02` + `PF-03`) and aligned with [database-constraints.md](../database/database-constraints.md) (`PF-04`):
 
-| Area | Approved Candidate Spec | Disposable Prototype Implementation | Required Reconciliation (`PF-02`) |
+| Area | Reconciled Candidate Contract (`PF-02`–`PF-04`) | Verification Evidence | Status |
 | --- | --- | --- | --- |
-| Weekly `weekdays` integer encoding | ISO `1..7` (`1=Mon..7=Sun`) (`database-constraints.md` §3, `api-architecture.md` §2) | `provenance_queries.py` & `workspace_queries.py` used Python `0..6` (`EXTRACT(ISODOW)-1`) | Standardize SQL functions, constraints (`1..7`, distinct, sorted), and Python adapters to ISO `1..7` before freeze. |
-| Explicit anchor edge representation | `recurrence_segments.(anchor_source_segment_id, anchor_source_index)` + `recurrence_segment_sources.match_mode IN ('copy', 'date')` (`database-constraints.md` §3) | `provenance_queries.py` & `#129` used `recurrence_segment_sources.match_mode IN ('copy', 'date', 'explicit_anchor')` + `target_start_index`/`target_end_index_exclusive` + SQL `nominal_date_for_index` | Choose ONE canonical representation (recommended: keep unified `recurrence_segment_sources` with `explicit_anchor` & `target_*` bounds proven in `#129`, and update `database-constraints.md` explicitly in V24). |
-| Segment termination columns | `end_type IN ('never', 'date', 'count')`, `end_date`, `end_count (1..999)`, `first_occurrence_date` (`database-constraints.md` §3) | `workspace_queries.py` used nullable `end_date` + `max_occurrences` without `end_type` or `first_occurrence_date` | Adopt the approved 3-way `end_type` CHECK and `first_occurrence_date` in the unified candidate schema. |
-| Completed occurrence category snapshot | `database-constraints.md` §3 specifies schedule snapshots only + `override_category_id` + `reminder_mode` | `category_races.py` (V18) added `snapshot_category_id` on completed `occurrence_states` | Resolve via product/architecture decision `PD-02` before schema freeze. |
-| `reminders` dual-XOR & `occurrence_states.reminder_mode` | `num_nonnulls(task_id, segment_id, occurrence_id) = 1` and timing XOR (`offset_minutes IN (0,5,15,30,60,1440)` XOR `local_reminder_time`), plus `reminder_mode IN ('inherit','off','custom')` | V15/V20 created simplified `reminders(series_id, offset_minutes)` without dual-XOR or `reminder_mode` | Include full dual-XOR `reminders` table & `reminder_mode` constraint in unified `PF-02` verification schema. |
-| `Idempotency-Key` max length | `openapi.yaml` specifies `maxLength: 128` | `idempotency_replay.py` (V16) allowed `1..255` | Tighten validation to `1..128` to match OpenAPI contract. |
-| Rate-limit error code | `api-error-catalog.md` specifies `RATE_LIMIT_EXCEEDED` (`429`) | `auth_rate_buckets.py` (V22) used `RATE_LIMITED` | Align to `RATE_LIMIT_EXCEEDED` in `PF-02` and production DRF handlers. |
-| Reminder technical tables | `reminder_observations` + `reminder_delivery_claims` (`reminder-technical-model.md`) | Not present in any `V01–V22` prototype | Add & verify in `PF-03` (including FR04 retention bounds & account deletion). |
+| Weekly `weekdays` encoding | ISO `1..7` (`1=Mon..7=Sun`), 1D, non-empty, distinct, ascending via immutable SQL check | `test_postgres_integrated_persistence.py` (`PF-02`) | **RECONCILED** |
+| Explicit anchor representation | Canonical `recurrence_segment_sources` with `match_mode IN ('copy','date','explicit_anchor')` + `target_start_index`/`target_end_index_exclusive` (`database-constraints.md` updated in `PF-04`) | `#129` + `PF-02` | **RECONCILED** |
+| Segment termination columns | 3-way `end_type IN ('never','date','count')`, `first_occurrence_date`, `end_date >= first_occurrence_date`, `end_count BETWEEN 1 AND 999` | `PF-02` | **RECONCILED** |
+| Stopped series policy (`PD-01 = A`) | `recurring_series.(is_stopped, stopped_at)` guard; extending/resuming rejected with `409 SERIES_STOPPED` | `PF-02` + `final-decision-register.md` | **RECONCILED** |
+| Completed category delete (`PD-02 = A`) | Schedule-only snapshots on `occurrence_states` (no `snapshot_category_id`); category delete clears to `NULL` (Uncategorized), keeps `'category'` mask | `PF-02` + `final-decision-register.md` | **RECONCILED** |
+| `reminders` dual-XOR & `reminder_mode` | `num_nonnulls(task_id, segment_id, occurrence_id)=1`, timing XOR, same-owner composite FKs, `reminder_mode IN ('inherit','off','custom')` | `PF-02` | **RECONCILED** |
+| `Idempotency-Key` max length | Strictly `1..128` chars matching `openapi.yaml` | `PF-02` | **RECONCILED** |
+| Rate-limit error code | `429 RATE_LIMIT_EXCEEDED` matching `api-error-catalog.md` & `openapi.yaml` | `PF-02` + `PF-04` | **RECONCILED** |
+| Reminder technical tables | `reminder_observations` + `reminder_delivery_claims` integrated into unified 19-table schema (FR04 26h + 60s + 24h bound & 19-table purge) | `PF-03` | **RECONCILED** |
 
 ### 5.2 Global Lock-Order Reconciliation (`backend-transaction-strategy.md` §2)
 | Rank | Resource | Lock Mode | Verified Pairwise In | Unverified Composition Gap |
@@ -278,16 +280,15 @@ Independently tested disposable schemas across `V12–V22` are **not** yet one u
 | Auth rate buckets | `15m` / `1h` fixed window, bounded temporary `blocked_until` (`<= 15m`) | Rank 0 atomic check; automatic next-window recovery (`V22`) | Batched `SKIP LOCKED` purge | Verified |
 | Reminder observations & claims | `60s` grace; `24h` post-last-possible-eligibility retention (`FR04`: up to `26h` global IANA span + `60s` grace + `24h`) | Server-side DB CHECK + exhaustive IANA tzdata bound (`PF-03`) | Batched `SKIP LOCKED` cleanup after `last_possible_eligibility_utc + 24h` | **Verified (`PF-03`)** |
 
-### 5.4 OpenAPI 3.1.0 & Documentation Validation Results
-Validated `docs/architecture/api/openapi.yaml` via `PyYAML` on `c13929a` (**unchanged in V23**, per `api-architecture.md` §7):
-- **Syntactic parse:** PASS (`openapi: 3.1.0`, `37` paths, `41` operations).
-- **Auth status code consistency (`API07`/`AUTH`):** PASS — `0` operations define `401`; all protected/auth error responses use `403` (`AUTHENTICATION_REQUIRED` / `CSRF_FAILED` / `INVALID_CREDENTIALS` / `FORBIDDEN`).
-- **FR03 `GET /activities/` query parameters:** Present (`timezone`, `search`, `category`, `priority`, `effort`, `status`, `start_date`, `end_date`, `sort`, `direction`, `cursor`, `page_size`) and `ActivitiesPage` defines `as_of`, `display_timezone`, `snapshot`, `results` (`OrderedActivity`), `next_cursor`.
-- **Concrete discrepancies requiring pre-freeze OpenAPI reconciliation (`PF-04`):**
-  1. `POST /tasks/{task_id}/convert-to-series/` description still reads *"Exact completed conversion policy requires review before implementation"*, lagging approved **`FR02`** (must explicitly reject direct conversion of a completed standalone task with `400 VALIDATION_ERROR` and require explicit reopen first).
-  2. `openapi.yaml` defines generic `Error409`/`Error400` without example coverage for `CURSOR_STALE` (`0` occurrences) or `IDEMPOTENCY_KEY_REUSED` (`0` occurrences), both mandated by `api-error-catalog.md`.
-  3. Confirm wire representation of `ActivitiesPage.snapshot` vs V17's single signed `next_cursor` token (avoid redundant/conflicting revision tokens).
-  4. The 3 proposed reminder delivery routes (`docs/architecture/reminders/reminder-api-proposal.md`) remain outside the 41-operation OpenAPI candidate pending `PF-03` & V24 freeze decision.
+### 5.4 OpenAPI 3.1.0 & Documentation Validation Results (`PF-04`)
+Validated `docs/architecture/api/openapi.yaml` (`0.6.1-candidate`) via PyYAML + JSON Schema Draft 2020-12 (`Draft202012Validator`, `FormatChecker`) against all `$ref` targets, error examples, and `docs/architecture/api/api-example-fixtures.json`:
+- **Structure & operation count:** PASS (`openapi: 3.1.0`, `37` paths, `41` unique operations preserved, `0` broken `$ref` pointers, all `api-example-fixtures.json` request/response/parameter cases valid). Note: `openapi-spec-validator` is not installed in the local foundation image, so validation ran via PyYAML + `jsonschema` Draft 2020-12 structural/reference/fixture checks.
+- **Auth status code consistency (`API07`/`AUTH`):** PASS — `0` operations define `401`; all protected/auth error responses use `403`.
+- **Reconciled in `PF-04` (`#153`):**
+  1. `POST /tasks/{task_id}/convert-to-series/` now explicitly enforces approved **`FR02`** (`400 VALIDATION_ERROR` on completed standalone task; explicit reopen first; stale `x-review-gate` removed).
+  2. `Error400`, `Error409`, and `Error429` now carry concrete schema-validated examples for `VALIDATION_ERROR` (incl. FR02), `VERSION_CONFLICT`, `PLAN_STALE`, `CURSOR_STALE`, `IDEMPOTENCY_KEY_REUSED`, `SERIES_STOPPED` (`PD-01`), `RECURRENCE_MAPPING_AMBIGUOUS` (`FR01`), and `RATE_LIMIT_EXCEEDED`.
+  3. `GET /activities/` & `ActivitiesPage` define ONE authoritative continuation/revision token: signed `next_cursor` (`?cursor=...`, 15-min TTL, `409 CURSOR_STALE` on drift/expiry); `snapshot` is explicitly read-only correlation metadata; `category=uncategorized` confirmed.
+  4. The 3 proposed reminder routes ([reminder-api-proposal.md](../reminders/reminder-api-proposal.md)) remain explicitly staged outside the 41-operation V1 baseline with a documented V24 recommendation: freeze the 19-table schema (including `reminder_observations` & `reminder_delivery_claims`) in V24 and integrate the 3 HTTP routes in Phase 06.5 once client/wire details are finalized.
 
 ---
 
@@ -335,7 +336,7 @@ The following verification fixtures in `backend/verification/` are **strictly no
 | `PF-01` (`#149`) | G1, G4 | **PostgreSQL time-dependent preview recomputation under root lock** — **VERIFIED (pending review & V24)** | Backend / AI | Matías | Verified on branch `test/149-preview-lock-recomputation` (base `b8b021a`) via `backend/tests/verification/test_postgres_preview_lock_recomputation.py` (`2/2` passed, `5/5` repeat stress runs, full suite `733/733` passed on PostgreSQL `18.3`). Reuses V08 oracle under real `recurring_series FOR UPDATE` contention (`pg_stat_activity`), rejecting future→active & future→overdue drift at unchanged version `5` with `PLAN_STALE`, 0 writes/effects; control commits (`5 -> 6` once + detached active task), concurrent `VERSION_CONFLICT`, and pre-commit rollback all pass. |
 | `PF-02` (`#151`) | G3, G4 | **Unified integrated PostgreSQL candidate schema & Rank 0–6 lock-order proof** — **VERIFIED (pending V24)** | Backend / AI | Matías | Verified on branch `test/151-integrated-persistence-protocols` (base `5e86dac`) via `backend/tests/verification/test_postgres_integrated_persistence.py` (`4/4` passed, `3/3` repeat stress runs, full suite `737/737` passed on PostgreSQL `18.3`). Single 17-table schema with ISO `1..7` weekdays, 3-way `end_type`, dual-XOR `reminders`, `1..128` idempotency key, `RATE_LIMIT_EXCEEDED`, `PD-01=A`/`PD-02=A`, Rank 0 separation (`pg_locks`), Rank 1–6 races, `clearsessions` cascade, rollback, and 17-table account destruction. `PF-03` extends this schema with reminder technical tables. |
 | `PF-03` (`#152`) | G4, FR04 | **PostgreSQL reminder observation, FR04 multi-zone all-day claim & retention proof** — **VERIFIED (pending V24)** | Backend / AI | Matías | Verified on branch `test/152-reminder-delivery-persistence` (base `410ac77`) via `backend/tests/verification/test_postgres_reminder_delivery_persistence.py` (`4/4` passed, `3/3` repeat stress runs, full suite `741/741` passed on PostgreSQL `18.3`). Extends PF-02 unified schema to 19 tables; proves 2-zone FR04 single-grant race, virtual occurrences, A→B→A semantic generation invalidation, exhaustive IANA tzdata (`>400` zones) + DST gap/fold 26h bound + 24h post-last-eligibility retention, `SKIP LOCKED` cleanup vs renewal, claim vs domain mutation/revocation, and 19-table account purge. Browser UI/Notification API delivery remains staged in `DF-03`. |
-| `PF-04` | API | **Pre-freeze OpenAPI & contract reconciliation diff** | Backend / AI | Matías | Explicit reviewed update (or approved diff) to `openapi.yaml` & `database-constraints.md`: align `POST /tasks/{task_id}/convert-to-series/` with approved `FR02`, add `CURSOR_STALE` / `IDEMPOTENCY_KEY_REUSED` / `RATE_LIMIT_EXCEEDED` error examples, reconcile `ActivitiesPage.snapshot` vs signed `next_cursor`, and record whether the 3 candidate reminder routes freeze with V1 schema. |
+| `PF-04` (`#153`) | API, DB | **Pre-freeze OpenAPI & contract reconciliation** — **VERIFIED (pending V24)** | Backend / AI | Matías | Reconciled `openapi.yaml` (`0.6.1-candidate`, 41 operations preserved), `api-error-catalog.md`, `database-constraints.md`, `final-decision-register.md`, `reminder-api-proposal.md`, and this evidence matrix on branch `docs/153-prefreeze-contract-reconciliation` (base `b5bc6a0`). Validated OpenAPI 3.1.0 structure, `$ref` integrity, error examples, all `api-example-fixtures.json` cases via `jsonschema` Draft 2020-12, and relative Markdown links. |
 
 ### 8.2 Product-Owner Decisions (Approved 2026-12-25)
 | ID | Gate | Question | Owner | Decision & Verification Status |
@@ -343,7 +344,7 @@ The following verification fixtures in `backend/verification/` are **strictly no
 | `PD-01` | G2 | **`G2-STOP-EXTENSION` policy:** Extending/re-enabling a stopped series across formerly removed pending slots. | Product Owner (Matías) | **APPROVED: Option A (2026-12-25)** — Stopped recurring series cannot resume or extend; create a new series instead. Verified in `PF-02` (`test_postgres_integrated_persistence.py`, `SERIES_STOPPED`). Reconciled in docs in `PF-04`. |
 | `PD-02` | G2, G4 | **Completed occurrence/task category retention on category deletion:** Behavior when a category referenced by a completed task or completed occurrence is hard-deleted. | Product Owner (Matías) | **APPROVED: Option A (2026-12-25)** — Task/occurrence becomes Uncategorized (`category_id`/`override_category_id = NULL`, explicit `'category'` mask preserved, zero dangling FKs, no historical text column). Verified in `PF-02` (`test_postgres_integrated_persistence.py`). Reconciled in docs in `PF-04`. |
 
-### 8.3 Approved Later-Phase Deferrals (NOT Pre-Freeze Blockers)
+### 8.3 Staged Later-Phase Deferrals (Proposed — Require Explicit V24 Approval, NOT Assumed Approved)
 | ID | Target Phase | Scope | Acceptance Reference |
 | --- | --- | --- | --- |
 | `DF-01` | Phase 06.2 (Auth & Security Implementation) | Install & benchmark `argon2-cffi` (`Argon2PasswordHasher`), install vetted AEAD (`cryptography`), wire external secret management & key rotation, and run full DRF `enforce_csrf_checks=True` auth/registration/timing tests (`SA-01`–`SA-07`, `SA-13`, `SA-15`). | `security-test-scenarios.md` |
@@ -355,6 +356,6 @@ The following verification fixtures in `backend/verification/` are **strictly no
 
 ## 9. V23 Verdict & Next Step
 
-- **V23 Deliverable Verdict:** Evidence from `V01–V22` (`731`), `PF-01` (`+2`), `PF-02` (`+4`), and `PF-03` (`+4`) totals **`741` passing tests** on PostgreSQL `18.3` / Django `5.2.19`, with `PD-01 = Option A` and `PD-02 = Option A` approved by the product owner on 2026-12-25.
-- **Gate Status:** **G1, G2, G3, and G4 REMAIN OPEN.** Issues `#3`, `#4`, and `#5` remain open. No production models, migrations, endpoints, or schema freeze are authorized yet.
-- **Next Action:** Complete final pre-freeze documentation/contract reconciliation `PF-04` (`#153`), then proceed to **V24 (Final Gate Review & Schema Freeze Decision)**.
+- **V23 + PF-01–PF-04 Deliverable Verdict:** Evidence from `V01–V22` (`731`), `PF-01` (`+2`), `PF-02` (`+4`), `PF-03` (`+4`), and `PF-04` (contract & OpenAPI reconciliation) totals **`741` passing tests** on PostgreSQL `18.3` / Django `5.2.19`, with `PD-01 = Option A` and `PD-02 = Option A` explicitly approved by the product owner on 2026-12-25 and zero remaining mandatory pre-freeze technical blockers.
+- **Gate Status:** **G1, G2, G3, and G4 REMAIN OPEN.** Issues `#3`, `#4`, and `#5` remain open. No production models, migrations, endpoints, or schema freeze are authorized yet. Later-phase deferrals `DF-01`–`DF-04` remain staged pending explicit V24 approval.
+- **Next Action:** Proceed to **V24 (Independent Final Gate Review & Schema Freeze Decision)** to evaluate `G1–G4`, approve or amend staged deferrals (`DF-01`–`DF-04`), and decide on formal schema freeze.
