@@ -1,18 +1,31 @@
 """Server-side authenticated session issuance, validation, renewal, and revocation.
 
 Implements Paced's approved PostgreSQL lock protocol on top of Django's native
-database session backend (`django_session`) and `authenticated_sessions`:
+database session backend (`django_session`) and `authenticated_sessions`.
 
-- Authorization:           Rank 1 `account_security` FOR SHARE
-                           -> Rank 2 `authenticated_sessions` FOR SHARE
-- Activity renewal:        Rank 1 `account_security` FOR SHARE
-                           -> Rank 2 `authenticated_sessions` FOR UPDATE
-- Current-session logout:  Rank 1 `account_security` FOR SHARE
-                           -> Rank 2 `authenticated_sessions` FOR UPDATE
-- Session issuance:        Rank 1 `account_security` FOR UPDATE
-                           -> native `SessionStore.create()` + metadata insert
-- Account-wide revocation: Rank 1 `account_security` FOR UPDATE
-                           -> Rank 2 `authenticated_sessions` FOR UPDATE
+Canonical lock order across all session lifecycle and native cleanup paths:
+  Rank 1: `account_security`
+  Rank 2a: `django_session` (locked BEFORE metadata so every lifecycle operation
+           matches PostgreSQL's `ON DELETE CASCADE` order during `clearsessions`
+           or raw native deletion: `django_session` -> `authenticated_sessions`)
+  Rank 2b: `authenticated_sessions`
+
+Lock modes by operation:
+- Authorization:           Rank 1 FOR SHARE  -> Rank 2a FOR SHARE  -> Rank 2b FOR SHARE
+- Activity renewal:        Rank 1 FOR SHARE  -> Rank 2a FOR UPDATE -> Rank 2b FOR UPDATE
+- Current-session logout:  Rank 1 FOR SHARE  -> Rank 2a FOR UPDATE -> Rank 2b FOR UPDATE
+- Session issuance:        Rank 1 FOR UPDATE -> native `SessionStore` + metadata
+- Account-wide revocation: Rank 1 FOR UPDATE -> Rank 2a FOR UPDATE (sorted ASC)
+                                             -> Rank 2b FOR UPDATE (sorted ASC)
+- Native cleanup (`clearsessions`):
+                           Rank 2a `django_session` DELETE
+                           -> PostgreSQL `ON DELETE CASCADE` to `authenticated_sessions`
+
+Note: `AuthenticatedSession.session` uses `on_delete=models.DO_NOTHING` with a
+migration-managed PostgreSQL `ON DELETE CASCADE` FK so Django's `clearsessions`
+(`Session.objects.filter(...).delete()`) executes a single `DELETE FROM django_session`
+and lets PostgreSQL cascade in Rank 2a -> Rank 2b order instead of Django's ORM
+collector deleting `authenticated_sessions` first in reverse order.
 """
 
 from __future__ import annotations
@@ -168,12 +181,24 @@ def _lock_and_validate_session(
     session_lock_mode: str,
     now_fn: Callable[[], datetime],
 ) -> tuple[AuthorizedSession, datetime]:
-    """Acquire Rank 1 (`account_security` FOR SHARE) then Rank 2
-    (`authenticated_sessions` FOR SHARE or FOR UPDATE), capture fresh server
-    UTC time under locks, and validate all authorization and expiry invariants.
+    """Acquire locks in canonical order:
+      Rank 1:  `account_security` (`FOR SHARE`)
+      Rank 2a: `django_session` (`FOR SHARE` or `FOR UPDATE`)
+      Rank 2b: `authenticated_sessions` (`FOR SHARE` or `FOR UPDATE`)
+
+    Re-reads authoritative native session and metadata rows after waiting on
+    locks, captures fresh server UTC time after all locks are held, and
+    validates all authorization and expiry invariants.
     """
     if not isinstance(session_key, str) or not session_key.strip():
         raise SessionAuthenticationError("Session key is missing or invalid.")
+
+    if session_lock_mode == "FOR UPDATE":
+        rank2_lock_sql = "FOR UPDATE"
+    elif session_lock_mode == "FOR SHARE":
+        rank2_lock_sql = "FOR SHARE"
+    else:
+        raise ValueError(f"Unsupported session lock mode: {session_lock_mode!r}")
 
     with connection.cursor() as cur:
         cur.execute(
@@ -204,24 +229,32 @@ def _lock_and_validate_session(
         password_hash = str(account_row[1])
         current_epoch = int(account_row[2])
 
-        # Rank 2: Lock session metadata row and join native django_session.
-        if session_lock_mode == "FOR UPDATE":
-            lock_sql = "FOR UPDATE OF sess"
-        elif session_lock_mode == "FOR SHARE":
-            lock_sql = "FOR SHARE OF sess"
-        else:
-            raise ValueError(f"Unsupported session lock mode: {session_lock_mode!r}")
-
+        # Rank 2a: Lock native django_session row FIRST (matches ON DELETE CASCADE).
         cur.execute(
             f"""
-            SELECT sess.id, sess.user_id, sess.issued_auth_epoch,
-                   sess.issued_at, sess.last_activity_at,
-                   sess.idle_expires_at, sess.absolute_expires_at,
-                   ds.expire_date, ds.session_data
-            FROM authenticated_sessions sess
-            JOIN django_session ds ON ds.session_key = sess.session_key
-            WHERE sess.session_key = %s AND sess.user_id = %s
-            {lock_sql}
+            SELECT expire_date, session_data
+            FROM django_session
+            WHERE session_key = %s
+            {rank2_lock_sql}
+            """,
+            (session_key,),
+        )
+        native_row = cur.fetchone()
+        if native_row is None:
+            raise SessionAuthenticationError(
+                "Native session was removed before authorization completed."
+            )
+        native_expire_date, encoded_session_data = native_row
+
+        # Rank 2b: Lock authenticated_sessions metadata row SECOND.
+        cur.execute(
+            f"""
+            SELECT id, user_id, issued_auth_epoch,
+                   issued_at, last_activity_at,
+                   idle_expires_at, absolute_expires_at
+            FROM authenticated_sessions
+            WHERE session_key = %s AND user_id = %s
+            {rank2_lock_sql}
             """,
             (session_key, candidate_user_id),
         )
@@ -239,17 +272,14 @@ def _lock_and_validate_session(
         last_activity_at,
         idle_expires_at,
         absolute_expires_at,
-        native_expire_date,
-        encoded_session_data,
     ) = sess_row
 
-    # Capture fresh server UTC time strictly AFTER acquiring both locks.
+    # Capture fresh server UTC time strictly AFTER acquiring all locks.
     now = _require_utc_now(now_fn)
 
     if int(issued_epoch) != current_epoch:
         raise SessionAuthenticationError(
-            f"Session auth_epoch {issued_epoch} revoked by current "
-            f"account_security epoch {current_epoch}."
+            "Session auth_epoch revoked by current account_security epoch."
         )
 
     _validate_native_session_payload(
@@ -287,8 +317,9 @@ def issue_authenticated_session(
     password: str,
     now_fn: Callable[[], datetime] = timezone.now,
 ) -> IssuedSession:
-    """Verify credentials, acquire exclusive account-security lock, and
-    atomically create a native Django session + `AuthenticatedSession` row.
+    """Verify credentials (strictly read-only before Rank 1), acquire exclusive
+    account-security lock, revalidate under lock, and atomically create a native
+    Django session + `AuthenticatedSession` row.
     """
     try:
         canonical_email = canonicalize_email(email)
@@ -304,9 +335,14 @@ def issue_authenticated_session(
     ):
         raise SessionAuthenticationError("Invalid credentials.")
 
-    # Perform Argon2id verification outside the exclusive DB lock, then
-    # revalidate active status and password hash under Rank 1 FOR UPDATE.
-    candidate = User.objects.filter(email=canonical_email).first()
+    # Strictly read-only preliminary Argon2id verification outside the exclusive
+    # DB lock (no automatic password rehash write), then revalidate active status
+    # and password hash under Rank 1 FOR UPDATE.
+    candidate = (
+        User.objects.only("id", "password", "is_active")
+        .filter(email=canonical_email)
+        .first()
+    )
     if candidate is None or not candidate.is_active:
         raise SessionAuthenticationError("Invalid credentials.")
     if not verify_account_password(user=candidate, raw_password=password):
@@ -335,7 +371,7 @@ def issue_authenticated_session(
             locked_password_hash = str(row[2])
             current_epoch = int(row[3])
 
-        # If credentials rotated while waiting for the lock, reverify under lock.
+        # If credentials rotated while waiting for the lock, reverify read-only.
         if locked_password_hash != preliminary_password_hash:
             if not check_password(password, locked_password_hash):
                 raise SessionAuthenticationError(
@@ -390,8 +426,9 @@ def authorized_session(
     session_key: str,
     now_fn: Callable[[], datetime] = timezone.now,
 ) -> Iterator[AuthorizedSession]:
-    """Validate `session_key` and hold shared account + session locks until the
-    protected work inside the `with` block completes and commits.
+    """Validate `session_key` and hold Rank 1 (`account_security` FOR SHARE),
+    Rank 2a (`django_session` FOR SHARE), and Rank 2b (`authenticated_sessions`
+    FOR SHARE) locks until protected work finishes and commits.
     """
     with transaction.atomic():
         auth_ctx, _ = _lock_and_validate_session(
@@ -417,11 +454,13 @@ def renew_session_activity(
     session_key: str,
     now_fn: Callable[[], datetime] = timezone.now,
 ) -> AuthorizedSession | None:
-    """Monotonically renew session activity under Rank 1 (FOR SHARE) + Rank 2
-    (FOR UPDATE). Never revives an expired, revoked, or inactive session.
+    """Monotonically renew session activity under:
+      Rank 1 (`account_security` FOR SHARE)
+      -> Rank 2a (`django_session` FOR UPDATE)
+      -> Rank 2b (`authenticated_sessions` FOR UPDATE).
 
-    Returns the updated `AuthorizedSession` if renewed, or `None` if the
-    session is absent, inactive, revoked, or already expired.
+    Never revives an expired, revoked, or deleted session. Returns the updated
+    `AuthorizedSession` if renewed, or `None` otherwise.
     """
     with transaction.atomic():
         try:
@@ -442,20 +481,20 @@ def renew_session_activity(
         with connection.cursor() as cur:
             cur.execute(
                 """
+                UPDATE django_session
+                SET expire_date = %s
+                WHERE session_key = %s
+                """,
+                (new_idle_expires_at, session_key),
+            )
+            cur.execute(
+                """
                 UPDATE authenticated_sessions
                 SET last_activity_at = %s,
                     idle_expires_at = %s
                 WHERE id = %s
                 """,
                 (new_last_activity, new_idle_expires_at, auth_ctx.session_id),
-            )
-            cur.execute(
-                """
-                UPDATE django_session
-                SET expire_date = %s
-                WHERE session_key = %s
-                """,
-                (new_idle_expires_at, session_key),
             )
 
     return AuthorizedSession(
@@ -471,12 +510,15 @@ def renew_session_activity(
 
 
 def logout_current_session(*, session_key: str) -> bool:
-    """Destroy ONLY the specified session under Rank 1 (FOR SHARE) + Rank 2
-    (FOR UPDATE), deleting both `authenticated_sessions` and native
-    `django_session` atomically while leaving sibling sessions untouched.
+    """Destroy ONLY the specified session under:
+      Rank 1 (`account_security` FOR SHARE)
+      -> Rank 2a (`django_session` FOR UPDATE)
+      -> Rank 2b (`authenticated_sessions` FOR UPDATE).
 
-    Returns `True` if an authenticated session existed and was destroyed,
-    otherwise `False`.
+    Deletes `django_session` so PostgreSQL `ON DELETE CASCADE` removes the
+    mapped `authenticated_sessions` row atomically while leaving sibling
+    sessions untouched. Returns `True` if an authenticated session existed and
+    was destroyed, otherwise `False`.
     """
     if not isinstance(session_key, str) or not session_key.strip():
         return False
@@ -508,7 +550,19 @@ def logout_current_session(*, session_key: str) -> bool:
                 (candidate_user_id,),
             )
 
-            # Rank 2: Exclusive target session lock.
+            # Rank 2a: Lock native django_session FIRST.
+            cur.execute(
+                """
+                SELECT session_key
+                FROM django_session
+                WHERE session_key = %s
+                FOR UPDATE
+                """,
+                (session_key,),
+            )
+            native_present = cur.fetchone() is not None
+
+            # Rank 2b: Lock authenticated_sessions metadata SECOND.
             cur.execute(
                 """
                 SELECT id
@@ -518,21 +572,28 @@ def logout_current_session(*, session_key: str) -> bool:
                 """,
                 (session_key, candidate_user_id),
             )
-            if cur.fetchone() is None:
+            metadata_present = cur.fetchone() is not None
+
+            if not metadata_present:
+                if native_present:
+                    cur.execute(
+                        "DELETE FROM django_session WHERE session_key = %s",
+                        (session_key,),
+                    )
+                return False
+
+            # Deleting django_session cascades authenticated_sessions in Rank 2a -> 2b
+            # order via PostgreSQL ON DELETE CASCADE.
+            if native_present:
                 cur.execute(
                     "DELETE FROM django_session WHERE session_key = %s",
                     (session_key,),
                 )
-                return False
-
-            cur.execute(
-                "DELETE FROM authenticated_sessions WHERE session_key = %s",
-                (session_key,),
-            )
-            cur.execute(
-                "DELETE FROM django_session WHERE session_key = %s",
-                (session_key,),
-            )
+            else:
+                cur.execute(
+                    "DELETE FROM authenticated_sessions WHERE session_key = %s",
+                    (session_key,),
+                )
             return True
 
 
@@ -543,11 +604,14 @@ def revoke_all_user_sessions(
 ) -> RevocationResult:
     """Advance `account_security.auth_epoch` and atomically destroy ALL
     authenticated sessions (and their native `django_session` rows) for
-    `user_id` under Rank 1 (FOR UPDATE) + Rank 2 (FOR UPDATE).
+    `user_id` under canonical lock order:
+      Rank 1:  `account_security` (`FOR UPDATE`)
+      Rank 2a: `django_session` (`ORDER BY session_key ASC FOR UPDATE`)
+      Rank 2b: `authenticated_sessions` (`ORDER BY session_key ASC FOR UPDATE`)
     """
     with transaction.atomic():
         with connection.cursor() as cur:
-            # Rank 1: Exclusive account-security fence.
+            # Rank 1: Exclusive account-security fence (prevents new issuance).
             cur.execute(
                 """
                 SELECT sec.auth_epoch
@@ -576,7 +640,39 @@ def revoke_all_user_sessions(
             assert ep_row is not None
             new_epoch = int(ep_row[0])
 
-            # Rank 2: Deterministic exclusive lock on all owned session rows.
+            # Discover candidate session keys without locking metadata yet.
+            # Rank 1 FOR UPDATE guarantees no new sessions can be issued for user_id.
+            cur.execute(
+                """
+                SELECT session_key
+                FROM authenticated_sessions
+                WHERE user_id = %s
+                ORDER BY session_key ASC
+                """,
+                (user_id,),
+            )
+            candidate_keys = [str(row[0]) for row in cur.fetchall()]
+            if not candidate_keys:
+                return RevocationResult(
+                    user_id=user_id,
+                    new_auth_epoch=new_epoch,
+                    revoked_session_count=0,
+                )
+
+            # Rank 2a: Lock native django_session rows FIRST in deterministic order.
+            cur.execute(
+                """
+                SELECT session_key
+                FROM django_session
+                WHERE session_key = ANY(%s::varchar[])
+                ORDER BY session_key ASC
+                FOR UPDATE
+                """,
+                (candidate_keys,),
+            )
+            locked_native_keys = [str(row[0]) for row in cur.fetchall()]
+
+            # Rank 2b: Lock surviving authenticated_sessions rows SECOND.
             cur.execute(
                 """
                 SELECT session_key
@@ -587,19 +683,22 @@ def revoke_all_user_sessions(
                 """,
                 (user_id,),
             )
-            keys = [str(row[0]) for row in cur.fetchall()]
-            if keys:
+            locked_meta_keys = [str(row[0]) for row in cur.fetchall()]
+
+            # Delete native rows first (cascades mapped rows via ON DELETE CASCADE).
+            if locked_native_keys:
+                cur.execute(
+                    "DELETE FROM django_session WHERE session_key = ANY(%s::varchar[])",
+                    (locked_native_keys,),
+                )
+            if locked_meta_keys:
                 cur.execute(
                     "DELETE FROM authenticated_sessions WHERE user_id = %s",
                     (user_id,),
-                )
-                cur.execute(
-                    "DELETE FROM django_session WHERE session_key = ANY(%s::varchar[])",
-                    (keys,),
                 )
 
     return RevocationResult(
         user_id=user_id,
         new_auth_epoch=new_epoch,
-        revoked_session_count=len(keys),
+        revoked_session_count=len(locked_meta_keys),
     )
