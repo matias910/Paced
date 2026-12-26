@@ -1,4 +1,6 @@
-"""Local development only."""
+"""Local development only (explicit loopback HTTP cookie override)."""
+
+import os
 
 from .base import *  # noqa: F403
 from .environment import local_database, required
@@ -7,3 +9,11 @@ SECRET_KEY = required("PACED_SECRET_KEY")
 DEBUG = True
 ALLOWED_HOSTS = ["localhost", "127.0.0.1", "[::1]"]
 DATABASES = local_database("paced_dev")
+
+# Browsers reject `__Host-` cookies without HTTPS. Local loopback HTTP uses
+# explicit non-prefixed cookie names unless PACED_DEV_SECURE_COOKIES=1.
+if os.environ.get("PACED_DEV_SECURE_COOKIES", "").lower() not in {"1", "true", "yes"}:
+    SESSION_COOKIE_NAME = "paced_dev_session"
+    SESSION_COOKIE_SECURE = False
+    CSRF_COOKIE_NAME = "paced_dev_csrf"
+    CSRF_COOKIE_SECURE = False

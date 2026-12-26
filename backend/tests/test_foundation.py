@@ -14,7 +14,7 @@ from rest_framework.test import APIRequestFactory
 from config.settings.environment import local_database
 
 
-def test_configured_account_models_and_no_product_routes():
+def test_configured_account_models_and_csrf_route_only():
     assert settings.AUTH_USER_MODEL == "accounts.User"
     assert get_user_model()._meta.db_table == "users"
 
@@ -22,7 +22,13 @@ def test_configured_account_models_and_no_product_routes():
         model.__name__ for model in apps.get_app_config("accounts").get_models()
     }
     assert account_models == {"User", "AccountSecurity", "AuthenticatedSession"}
-    assert not get_resolver().url_patterns
+
+    resolver = get_resolver()
+    match = resolver.resolve("/api/v1/auth/csrf/")
+    assert match.url_name == "auth-csrf"
+    # Only the public CSRF bootstrap route is mounted in A03a.
+    assert len(resolver.url_patterns) == 1
+    assert len(resolver.url_patterns[0].url_patterns) == 1
 
 
 def test_drf_request_factory_available():

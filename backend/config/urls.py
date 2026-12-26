@@ -1,3 +1,7 @@
-"""No product routes until the verification gates are cleared."""
+"""Root URL configuration for Paced backend."""
 
-urlpatterns = []
+from django.urls import include, path
+
+urlpatterns = [
+    path("api/v1/", include("apps.accounts.api.urls")),
+]

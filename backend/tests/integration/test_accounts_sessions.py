@@ -548,9 +548,11 @@ def test_delayed_django_middleware_writes_cannot_restore_revoked_access() -> Non
         now_fn=_fixed_clock(T0),
     )
 
+    from django.conf import settings
+
     factory = RequestFactory()
     request = factory.post("/api/v1/protected/")
-    request.COOKIES["sessionid"] = issued.session_key
+    request.COOKIES[settings.SESSION_COOKIE_NAME] = issued.session_key
 
     def _view(req: Any) -> HttpResponse:
         assert req.session[SESSION_KEY] == str(alice.user.id)

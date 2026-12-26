@@ -8,6 +8,7 @@ from uuid import UUID
 
 import psycopg
 import pytest
+from django.conf import settings
 from django.middleware.csrf import get_token
 from django.test import RequestFactory
 from psycopg import sql
@@ -282,7 +283,7 @@ def test_csrf_auth_boundary_and_zero_credentials_in_logs_or_storage() -> None:
                 data={"email": secret_email, "password": secret_password},
                 HTTP_X_CSRFTOKEN=masked_token,
             )
-            good_post.COOKIES["csrftoken"] = csrf_cookie_val
+            good_post.COOKIES[settings.CSRF_COOKIE_NAME] = csrf_cookie_val
             good_resp = evaluate_csrf_and_auth_boundary(
                 good_post, require_authenticated=False, is_authenticated=False
             )
@@ -294,7 +295,7 @@ def test_csrf_auth_boundary_and_zero_credentials_in_logs_or_storage() -> None:
                 "/api/v1/tasks/",
                 HTTP_X_CSRFTOKEN=masked_token,
             )
-            unauth_post.COOKIES["csrftoken"] = csrf_cookie_val
+            unauth_post.COOKIES[settings.CSRF_COOKIE_NAME] = csrf_cookie_val
             unauth_resp = evaluate_csrf_and_auth_boundary(
                 unauth_post, require_authenticated=True, is_authenticated=False
             )
