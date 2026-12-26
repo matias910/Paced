@@ -6,7 +6,10 @@ Key design invariants:
 - Coordinated key rotation via optional `PACED_RATE_LIMIT_PREVIOUS_KEYS`:
   writes always use the active key while evaluations sum active + previous-key
   buckets within the current fixed UTC window so rotating keys mid-window never
-  resets an active rate budget.
+  resets an active rate budget. Operational requirement: key rotation requires
+  a coordinated worker cutover (never mix old-only and new-active workers
+  simultaneously) and previous keys must be retained until all relevant active
+  windows have expired.
 - Strictly domain-separated 32-byte HMAC-SHA256 digests; no raw email, raw IP,
   or credential values are persisted or logged.
 - Short, independently committed Rank 0 transactions
@@ -120,6 +123,7 @@ class RateBucketRequest:
 class RateReservationResult:
     counts_by_scope: dict[RateScopeKind, int]
     window_end: datetime
+    bucket_ids_by_scope: dict[RateScopeKind, UUID]
 
 
 # Approved initial authentication rate-limit policies (security-architecture.md §6)
@@ -383,6 +387,7 @@ def reserve_rate_budget(
         exceeded_retry_after: int | None = None
         window_expired_while_waiting = False
         counts_by_scope: dict[RateScopeKind, int] = {}
+        bucket_ids_by_scope: dict[RateScopeKind, UUID] = {}
         earliest_window_end: datetime | None = None
 
         with transaction.atomic(durable=True):
@@ -559,6 +564,7 @@ def reserve_rate_budget(
                                 (row_id,),
                             )
                             counts_by_scope[policy.scope_kind] = effective_count + 1
+                            bucket_ids_by_scope[policy.scope_kind] = row_id
                             if (
                                 earliest_window_end is None
                                 or row_window_end < earliest_window_end
@@ -574,9 +580,54 @@ def reserve_rate_budget(
         return RateReservationResult(
             counts_by_scope=counts_by_scope,
             window_end=earliest_window_end,
+            bucket_ids_by_scope=bucket_ids_by_scope,
         )
 
     raise RateLimitExceededError(retry_after_seconds=1)
+
+
+def settle_rate_bucket_reservation(*, bucket_id: UUID) -> bool:
+    """Refund a single request's own conservative Rank 0 reservation once
+    (e.g. after a successful login, so the 5/15m target failure budget only
+    accumulates failed login attempts while IP 30/15m remains charged).
+
+    Guarantees:
+    - Runs in its own independent, durable Rank 0 transaction (never nested).
+    - Decrements ONLY the exact `bucket_id` by 1 (`WHERE count > 0`), never
+      erasing other concurrent requests' counts or failed attempts.
+    - Does not clear any finite existing `blocked_until` backoff (conservative;
+      no permanent lockout).
+    - On crash or unknown outcome before settlement, the reservation remains
+      conservatively consumed.
+    """
+    if connection.in_atomic_block:
+        raise RateLimitNestingError(
+            "Rank 0 rate settlement must run outside any outer transaction."
+        )
+
+    with transaction.atomic(durable=True):
+        with connection.cursor() as cur:
+            cur.execute(
+                """
+                SELECT count
+                FROM auth_rate_buckets
+                WHERE id = %s
+                FOR UPDATE
+                """,
+                (bucket_id,),
+            )
+            row = cur.fetchone()
+            if row is None or int(row[0]) <= 0:
+                return False
+            cur.execute(
+                """
+                UPDATE auth_rate_buckets
+                SET count = count - 1
+                WHERE id = %s AND count > 0
+                """,
+                (bucket_id,),
+            )
+            return cur.rowcount == 1
 
 
 def purge_expired_rate_buckets(
