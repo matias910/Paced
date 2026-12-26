@@ -21,7 +21,7 @@ def test_configured_account_models_and_no_product_routes():
     account_models = {
         model.__name__ for model in apps.get_app_config("accounts").get_models()
     }
-    assert account_models == {"User", "AccountSecurity"}
+    assert account_models == {"User", "AccountSecurity", "AuthenticatedSession"}
     assert not get_resolver().url_patterns
 
 
@@ -65,4 +65,9 @@ def test_disposable_postgres_connection():
             """
         )
         public_tables = {row[0] for row in cursor.fetchall()}
-        assert {"users", "account_security", "django_session"}.issubset(public_tables)
+        assert {
+            "users",
+            "account_security",
+            "authenticated_sessions",
+            "django_session",
+        }.issubset(public_tables)
