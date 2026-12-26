@@ -148,3 +148,97 @@ class AuthenticatedSession(models.Model):
             f"AuthenticatedSession(id={self.id}, user_id={self.user_id}, "
             f"epoch={self.issued_auth_epoch})"
         )
+
+
+RATE_BUCKET_ALLOWED_OPERATIONS = (
+    "login",
+    "registration",
+    "recovery_request",
+    "recovery_verify",
+    "recovery_reset",
+    "change_password",
+    "delete_account",
+)
+RATE_BUCKET_ALLOWED_SCOPE_KINDS = (
+    "email_digest",
+    "ip_digest",
+    "account",
+    "grant",
+    "challenge",
+)
+
+
+class AuthRateBucket(models.Model):
+    """Rank 0 transactional authentication rate-limit bucket (`auth_rate_buckets`).
+
+    Stores only 32-byte domain-separated keyed HMAC-SHA256 digests (`scope_digest`),
+    never raw emails, IP addresses, or credentials.
+    """
+
+    ALLOWED_OPERATIONS = RATE_BUCKET_ALLOWED_OPERATIONS
+    ALLOWED_SCOPE_KINDS = RATE_BUCKET_ALLOWED_SCOPE_KINDS
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="auth_rate_buckets",
+        db_index=False,
+    )
+    operation = models.CharField(max_length=40)
+    scope_kind = models.CharField(max_length=16)
+    scope_digest = models.BinaryField()
+    window_start = models.DateTimeField()
+    window_end = models.DateTimeField()
+    count = models.IntegerField(default=0)
+    blocked_until = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "auth_rate_buckets"
+        indexes = [
+            models.Index(
+                fields=["window_end", "blocked_until"],
+                name="auth_rate_buckets_expiry_idx",
+            ),
+            models.Index(fields=["user"], name="auth_rate_buckets_user_idx"),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["operation", "scope_kind", "scope_digest", "window_start"],
+                name="auth_rate_buckets_key_uq",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(operation__in=RATE_BUCKET_ALLOWED_OPERATIONS),
+                name="auth_rate_buckets_operation_chk",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(scope_kind__in=RATE_BUCKET_ALLOWED_SCOPE_KINDS),
+                name="auth_rate_buckets_scope_kind_chk",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(window_end__gt=models.F("window_start")),
+                name="auth_rate_buckets_window_bounds_chk",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(count__gte=0),
+                name="auth_rate_buckets_count_nonneg_chk",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(blocked_until__isnull=True)
+                    | (
+                        models.Q(blocked_until__gt=models.F("window_start"))
+                        & models.Q(blocked_until__lte=models.F("window_end"))
+                    )
+                ),
+                name="auth_rate_buckets_blocked_bounds_chk",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return (
+            f"AuthRateBucket(operation={self.operation}, "
+            f"scope_kind={self.scope_kind}, count={self.count})"
+        )

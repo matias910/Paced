@@ -17,3 +17,6 @@ if os.environ.get("PACED_DEV_SECURE_COOKIES", "").lower() not in {"1", "true", "
     SESSION_COOKIE_SECURE = False
     CSRF_COOKIE_NAME = "paced_dev_csrf"
     CSRF_COOKIE_SECURE = False
+
+PACED_RATE_LIMIT_KEY = os.environ.get("PACED_RATE_LIMIT_KEY", "")
+PACED_RATE_LIMIT_KEY_ID = os.environ.get("PACED_RATE_LIMIT_KEY_ID", "dev-v1")
