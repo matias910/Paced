@@ -92,6 +92,20 @@ def validate_new_password(password: str) -> str:
     return password
 
 
+EMAIL_UNIQUE_CONSTRAINT_NAMES = frozenset({"users_email_ci_uq", "users_email_key"})
+
+
+def is_email_uniqueness_violation(exc: IntegrityError) -> bool:
+    """Return True only when `exc` is specifically a `users` email uniqueness error."""
+    cause = getattr(exc, "__cause__", None)
+    diag = getattr(cause, "diag", None)
+    constraint_name = getattr(diag, "constraint_name", None)
+    if isinstance(constraint_name, str):
+        return constraint_name in EMAIL_UNIQUE_CONSTRAINT_NAMES
+    message = str(exc)
+    return any(name in message for name in EMAIL_UNIQUE_CONSTRAINT_NAMES)
+
+
 def create_account(
     *,
     email: str,
@@ -121,9 +135,11 @@ def create_account(
         try:
             user.save(using=using)
         except IntegrityError as exc:
-            raise DuplicateEmailError(
-                "An account with this email already exists."
-            ) from exc
+            if is_email_uniqueness_violation(exc):
+                raise DuplicateEmailError(
+                    "An account with this email already exists."
+                ) from exc
+            raise
 
         security_manager = (
             AccountSecurity.objects
