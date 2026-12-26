@@ -97,7 +97,7 @@ class AuthenticatedSession(models.Model):
         "sessions.Session",
         to_field="session_key",
         db_column="session_key",
-        on_delete=models.CASCADE,
+        on_delete=models.DO_NOTHING,
         db_constraint=False,
         related_name="authenticated_session",
     )

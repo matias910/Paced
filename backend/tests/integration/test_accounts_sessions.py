@@ -27,6 +27,7 @@ from typing import Any
 
 import pytest
 from django.contrib.auth import BACKEND_SESSION_KEY, HASH_SESSION_KEY, SESSION_KEY
+from django.contrib.auth.hashers import Argon2PasswordHasher, make_password
 from django.contrib.sessions.backends.db import SessionStore
 from django.contrib.sessions.exceptions import SessionInterrupted
 from django.contrib.sessions.middleware import SessionMiddleware
@@ -35,9 +36,11 @@ from django.core.management import call_command
 from django.db import IntegrityError, close_old_connections, connection, transaction
 from django.http import HttpResponse
 from django.test import RequestFactory
+from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 
 from apps.accounts.models import AccountSecurity, AuthenticatedSession, User
-from apps.accounts.services import create_account
+from apps.accounts.services import create_account, verify_account_password
 from apps.accounts.sessions import (
     ABSOLUTE_SESSION_TTL,
     AUTH_EPOCH_SESSION_KEY,
@@ -218,7 +221,16 @@ def test_native_session_fk_postgres_on_delete_cascade_and_clearsessions() -> Non
         now_fn=_fixed_clock(future),
     )
 
-    call_command("clearsessions")
+    with CaptureQueriesContext(connection) as captured:
+        call_command("clearsessions")
+
+    # With on_delete=DO_NOTHING + PostgreSQL ON DELETE CASCADE, clearsessions
+    # deletes ONLY from django_session (never reverse-order ORM delete of
+    # authenticated_sessions first), letting PostgreSQL cascade Rank 2a -> 2b.
+    assert not any(
+        "DELETE FROM" in q["sql"] and "authenticated_sessions" in q["sql"]
+        for q in captured
+    )
 
     assert not Session.objects.filter(session_key=s_expired.session_key).exists()
     assert not AuthenticatedSession.objects.filter(id=s_expired.session_id).exists()
@@ -642,6 +654,14 @@ def test_concurrent_authorization_vs_logout() -> None:
                         """,
                         (sess_2.user_id,),
                     )
+                    # Canonical Rank 2a -> 2b order matching logout_current_session.
+                    cur.execute(
+                        """
+                        SELECT session_key FROM django_session
+                        WHERE session_key = %s FOR UPDATE
+                        """,
+                        (sess_2.session_key,),
+                    )
                     cur.execute(
                         """
                         SELECT id FROM authenticated_sessions
@@ -651,10 +671,6 @@ def test_concurrent_authorization_vs_logout() -> None:
                     )
                     logout_locked.set()
                     assert release_logout.wait(timeout=3.0)
-                    cur.execute(
-                        "DELETE FROM authenticated_sessions WHERE session_key = %s",
-                        (sess_2.session_key,),
-                    )
                     cur.execute(
                         "DELETE FROM django_session WHERE session_key = %s",
                         (sess_2.session_key,),
@@ -898,3 +914,370 @@ def test_concurrent_issuance_vs_account_wide_revocation_both_orderings() -> None
     )
     assert validated.auth_epoch == 3
     assert validated.user_id == created.user.id
+
+
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_clearsessions_and_native_deletion_vs_renewal_both_orderings() -> (
+    None
+):
+    """A02-F1 (#163): Verify Rank 2a (`django_session`) -> Rank 2b
+    (`authenticated_sessions`) eliminates deadlock between renewal and
+    `clearsessions` / native deletion in both lock orderings.
+    """
+    create_account(email="race-cleanup-renew@example.com", password=VALID_PASSWORD)
+
+    # Ordering 1: Renewal acquires Rank 2a `django_session` FOR UPDATE first ->
+    # actual `call_command("clearsessions")` blocks on `django_session`, wakes
+    # after renewal extends expire_date past NOW(), and preserves the renewed session!
+    real_now = timezone.now()
+    issued_past = real_now - timedelta(days=7, minutes=5)
+    sess_1 = issue_authenticated_session(
+        email="race-cleanup-renew@example.com",
+        password=VALID_PASSWORD,
+        now_fn=_fixed_clock(issued_past),
+    )
+    renew_locked = threading.Event()
+    release_renew = threading.Event()
+    renew_time = issued_past + timedelta(days=6, hours=23)
+
+    def _pause_in_renew() -> datetime:
+        renew_locked.set()
+        assert release_renew.wait(timeout=3.0)
+        return renew_time
+
+    def _worker_renew():
+        try:
+            return renew_session_activity(
+                session_key=sess_1.session_key,
+                now_fn=_pause_in_renew,
+            )
+        finally:
+            close_old_connections()
+
+    def _worker_clearsessions() -> None:
+        try:
+            call_command("clearsessions")
+        finally:
+            close_old_connections()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        fut_renew = pool.submit(_worker_renew)
+        assert renew_locked.wait(timeout=3.0)
+
+        fut_clear = pool.submit(_worker_clearsessions)
+        assert _wait_for_lock_waiter(timeout_seconds=3.0) is True
+
+        release_renew.set()
+        renewed = fut_renew.result(timeout=3.0)
+        fut_clear.result(timeout=3.0)
+
+    assert renewed is not None
+    assert renewed.idle_expires_at == renew_time + IDLE_SESSION_TTL
+    assert Session.objects.filter(session_key=sess_1.session_key).exists()
+    assert AuthenticatedSession.objects.filter(id=sess_1.session_id).exists()
+
+    # Ordering 2: Native deletion holds `django_session` first (cascading
+    # `authenticated_sessions`) -> renewal blocks on Rank 2a `django_session`,
+    # wakes after deletion commits, and returns None without reviving anything!
+    sess_2 = issue_authenticated_session(
+        email="race-cleanup-renew@example.com",
+        password=VALID_PASSWORD,
+        now_fn=_fixed_clock(T0),
+    )
+    delete_locked = threading.Event()
+    release_delete = threading.Event()
+
+    def _worker_native_delete() -> None:
+        try:
+            with transaction.atomic():
+                with connection.cursor() as cur:
+                    cur.execute(
+                        "DELETE FROM django_session WHERE session_key = %s",
+                        (sess_2.session_key,),
+                    )
+                    delete_locked.set()
+                    assert release_delete.wait(timeout=3.0)
+        finally:
+            close_old_connections()
+
+    def _worker_blocked_renew():
+        try:
+            return renew_session_activity(
+                session_key=sess_2.session_key,
+                now_fn=_fixed_clock(T0 + timedelta(hours=1)),
+            )
+        finally:
+            close_old_connections()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        fut_del = pool.submit(_worker_native_delete)
+        assert delete_locked.wait(timeout=3.0)
+
+        fut_ren2 = pool.submit(_worker_blocked_renew)
+        assert _wait_for_lock_waiter(timeout_seconds=3.0) is True
+
+        release_delete.set()
+        fut_del.result(timeout=3.0)
+        assert fut_ren2.result(timeout=3.0) is None
+
+    assert not Session.objects.filter(session_key=sess_2.session_key).exists()
+    assert not AuthenticatedSession.objects.filter(id=sess_2.session_id).exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_cleanup_vs_revocation_and_renewal_vs_logout() -> None:
+    """A02-F1 (#163): Verify cleanup vs account-wide revocation and renewal vs
+    current-session logout serialize cleanly with zero deadlocks.
+    """
+    created = create_account(
+        email="race-cleanup-revoke@example.com",
+        password=VALID_PASSWORD,
+    )
+
+    # 1. Native deletion holds `django_session` first -> `revoke_all_user_sessions`
+    #    blocks on Rank 2a `django_session`, wakes cleanly after deletion commits,
+    #    advances auth_epoch, and leaves 0 sessions.
+    s_clean = issue_authenticated_session(
+        email="race-cleanup-revoke@example.com",
+        password=VALID_PASSWORD,
+        now_fn=_fixed_clock(T0),
+    )
+    del_locked = threading.Event()
+    release_del = threading.Event()
+
+    def _worker_del() -> None:
+        try:
+            with transaction.atomic():
+                with connection.cursor() as cur:
+                    cur.execute(
+                        "DELETE FROM django_session WHERE session_key = %s",
+                        (s_clean.session_key,),
+                    )
+                    del_locked.set()
+                    assert release_del.wait(timeout=3.0)
+        finally:
+            close_old_connections()
+
+    def _worker_rev():
+        try:
+            return revoke_all_user_sessions(
+                user_id=created.user.id,
+                now_fn=_fixed_clock(T0 + timedelta(minutes=1)),
+            )
+        finally:
+            close_old_connections()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        fut_del = pool.submit(_worker_del)
+        assert del_locked.wait(timeout=3.0)
+
+        fut_rev = pool.submit(_worker_rev)
+        assert _wait_for_lock_waiter(timeout_seconds=3.0) is True
+
+        release_del.set()
+        fut_del.result(timeout=3.0)
+        rev_res = fut_rev.result(timeout=3.0)
+
+    assert rev_res.new_auth_epoch == 2
+    assert rev_res.revoked_session_count == 0
+    assert Session.objects.count() == 0
+    assert AuthenticatedSession.objects.count() == 0
+
+    # 2. Barrier-synchronized `clearsessions` vs `revoke_all_user_sessions` across
+    #    multiple expired sessions completes cleanly with zero deadlocks.
+    expired_time = timezone.now() - timedelta(days=10)
+    for _ in range(4):
+        issue_authenticated_session(
+            email="race-cleanup-revoke@example.com",
+            password=VALID_PASSWORD,
+            now_fn=_fixed_clock(expired_time),
+        )
+    barrier = threading.Barrier(2)
+
+    def _barrier_clear() -> None:
+        try:
+            barrier.wait(timeout=3.0)
+            call_command("clearsessions")
+        finally:
+            close_old_connections()
+
+    def _barrier_revoke():
+        try:
+            barrier.wait(timeout=3.0)
+            return revoke_all_user_sessions(user_id=created.user.id)
+        finally:
+            close_old_connections()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_clear = pool.submit(_barrier_clear)
+        f_rev = pool.submit(_barrier_revoke)
+        f_clear.result(timeout=5.0)
+        res_b = f_rev.result(timeout=5.0)
+
+    assert res_b.new_auth_epoch == 3
+    assert Session.objects.count() == 0
+    assert AuthenticatedSession.objects.count() == 0
+
+    # 3. Renewal vs current-session logout: renewal holds Rank 2a/2b FOR UPDATE ->
+    #    logout blocks on Rank 2a `django_session` FOR UPDATE, commits deletion cleanly.
+    s_rl = issue_authenticated_session(
+        email="race-cleanup-revoke@example.com",
+        password=VALID_PASSWORD,
+        now_fn=_fixed_clock(T0),
+    )
+    rl_locked = threading.Event()
+    release_rl = threading.Event()
+
+    def _pause_rl() -> datetime:
+        rl_locked.set()
+        assert release_rl.wait(timeout=3.0)
+        return T0 + timedelta(days=1)
+
+    def _worker_rl_renew():
+        try:
+            return renew_session_activity(
+                session_key=s_rl.session_key,
+                now_fn=_pause_rl,
+            )
+        finally:
+            close_old_connections()
+
+    def _worker_rl_logout() -> bool:
+        try:
+            return logout_current_session(session_key=s_rl.session_key)
+        finally:
+            close_old_connections()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_ren = pool.submit(_worker_rl_renew)
+        assert rl_locked.wait(timeout=3.0)
+
+        f_lo = pool.submit(_worker_rl_logout)
+        assert _wait_for_lock_waiter(timeout_seconds=3.0) is True
+
+        release_rl.set()
+        assert f_ren.result(timeout=3.0) is not None
+        assert f_lo.result(timeout=3.0) is True
+
+    assert Session.objects.count() == 0
+    assert AuthenticatedSession.objects.count() == 0
+
+
+class _EarlierArgon2Hasher(Argon2PasswordHasher):
+    """Valid OWASP-minimum Argon2id parameter set (19 MiB, t=2, p=1) weaker than
+    Django 5.2's default (100 MiB, t=2, p=8) so `must_update()` is True.
+    """
+
+    time_cost = 2
+    memory_cost = 19 * 1024
+    parallelism = 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_readonly_pre_fence_verification_and_concurrent_password_replacement() -> None:
+    """A02-F1 (#163):
+    1. Preliminary credential verification is strictly read-only even when the
+       stored hash uses an earlier Argon2id parameter set (`must_update() == True`).
+    2. Under a concurrent password replacement + epoch bump holding Rank 1
+       exclusive lock, stale-password issuance fails closed, leaves the new
+       password hash untouched (never overwritten by an unguarded rehash), and
+       creates zero sessions. Valid new credentials succeed at the new epoch.
+    """
+    pw_old = "legacy-argon2-old-password-2027!"
+    pw_new = "rotated-strong-new-password-2027!"
+
+    created = create_account(email="rehash-race@example.com", password=pw_old)
+    legacy_hasher = _EarlierArgon2Hasher()
+    legacy_hash = legacy_hasher.encode(pw_old, legacy_hasher.salt())
+    assert Argon2PasswordHasher().must_update(legacy_hash) is True
+
+    User.objects.filter(id=created.user.id).update(password=legacy_hash)
+    created.user.refresh_from_db()
+
+    # 1. `verify_account_password` executes ZERO SQL queries and never mutates hash.
+    with CaptureQueriesContext(connection) as queries:
+        assert verify_account_password(user=created.user, raw_password=pw_old) is True
+    assert len(queries) == 0
+    assert created.user.password == legacy_hash
+    assert User.objects.get(id=created.user.id).password == legacy_hash
+
+    # 2. Concurrent password replacement under Rank 1 FOR UPDATE vs stale issuance.
+    new_hash = make_password(pw_new)
+    change_locked = threading.Event()
+    release_change = threading.Event()
+
+    def _worker_password_change() -> None:
+        try:
+            with transaction.atomic():
+                with connection.cursor() as cur:
+                    cur.execute(
+                        """
+                        SELECT sec.auth_epoch
+                        FROM account_security sec
+                        JOIN users u ON u.id = sec.user_id
+                        WHERE sec.user_id = %s
+                        FOR UPDATE OF sec, u
+                        """,
+                        (created.user.id,),
+                    )
+                    assert cur.fetchone() == (1,)
+                    change_locked.set()
+                    assert release_change.wait(timeout=3.0)
+                    cur.execute(
+                        "UPDATE users SET password = %s WHERE id = %s",
+                        (new_hash, created.user.id),
+                    )
+                    cur.execute(
+                        """
+                        UPDATE account_security
+                        SET auth_epoch = auth_epoch + 1, updated_at = %s
+                        WHERE user_id = %s
+                        """,
+                        (T0, created.user.id),
+                    )
+        finally:
+            close_old_connections()
+
+    def _worker_stale_issuance():
+        try:
+            return issue_authenticated_session(
+                email="rehash-race@example.com",
+                password=pw_old,
+                now_fn=_fixed_clock(T0 + timedelta(seconds=1)),
+            )
+        finally:
+            close_old_connections()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        fut_change = pool.submit(_worker_password_change)
+        assert change_locked.wait(timeout=3.0)
+
+        fut_stale = pool.submit(_worker_stale_issuance)
+        assert _wait_for_lock_waiter(timeout_seconds=3.0) is True
+
+        release_change.set()
+        fut_change.result(timeout=3.0)
+        with pytest.raises(SessionAuthenticationError):
+            fut_stale.result(timeout=3.0)
+
+    # New password hash is untouched (NOT overwritten by legacy rehash!) and
+    # ZERO sessions were created for the stale credentials.
+    assert User.objects.get(id=created.user.id).password == new_hash
+    assert AccountSecurity.objects.get(user_id=created.user.id).auth_epoch == 2
+    assert Session.objects.count() == 0
+    assert AuthenticatedSession.objects.count() == 0
+
+    # Positive control: new credentials succeed and bind to auth_epoch == 2.
+    fresh = issue_authenticated_session(
+        email="rehash-race@example.com",
+        password=pw_new,
+        now_fn=_fixed_clock(T0 + timedelta(seconds=2)),
+    )
+    assert fresh.issued_auth_epoch == 2
+    assert (
+        validate_session(
+            session_key=fresh.session_key,
+            now_fn=_fixed_clock(T0 + timedelta(seconds=3)),
+        ).auth_epoch
+        == 2
+    )

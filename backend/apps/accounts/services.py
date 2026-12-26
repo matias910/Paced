@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from django.contrib.auth.hashers import check_password
 from django.core.exceptions import ValidationError
 from django.core.validators import EmailValidator
 from django.db import IntegrityError, transaction
@@ -138,10 +139,12 @@ def create_account(
 
 
 def verify_account_password(*, user: User, raw_password: str) -> bool:
-    """Verify a raw password against `user` using Django's password verification.
+    """Strictly read-only password verification via Django's password hashers.
 
-    Never trims or normalizes `raw_password`. Rejects oversized or invalid
-    inputs before invoking Argon2id verification.
+    Never trims or normalizes `raw_password`, never mutates `user.password`,
+    and never triggers an automatic database rehash write (preventing unguarded
+    pre-fence overwrites during concurrent password rotation). Rejects
+    oversized or invalid inputs before invoking Argon2id verification.
     """
     if not isinstance(raw_password, str):
         return False
@@ -149,4 +152,6 @@ def verify_account_password(*, user: User, raw_password: str) -> bool:
         return False
     if len(raw_password) > PASSWORD_MAX_LENGTH:
         return False
-    return user.check_password(raw_password)
+    if not user.password:
+        return False
+    return check_password(raw_password, user.password)
