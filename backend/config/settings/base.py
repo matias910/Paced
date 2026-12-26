@@ -71,6 +71,12 @@ REST_FRAMEWORK = {
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
+# Independent HMAC key for Rank 0 authentication rate-limit digests.
+# Must be supplied externally (>= 32 bytes, never equal to SECRET_KEY).
+PACED_RATE_LIMIT_KEY = ""
+PACED_RATE_LIMIT_KEY_ID = ""
+PACED_RATE_LIMIT_PREVIOUS_KEYS: dict[str, str] = {}
+
 LANGUAGE_CODE = "en-us"
 TIME_ZONE = "UTC"
 USE_TZ = True

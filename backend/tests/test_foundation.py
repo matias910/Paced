@@ -21,7 +21,12 @@ def test_configured_account_models_and_csrf_route_only():
     account_models = {
         model.__name__ for model in apps.get_app_config("accounts").get_models()
     }
-    assert account_models == {"User", "AccountSecurity", "AuthenticatedSession"}
+    assert account_models == {
+        "User",
+        "AccountSecurity",
+        "AuthenticatedSession",
+        "AuthRateBucket",
+    }
 
     resolver = get_resolver()
     match = resolver.resolve("/api/v1/auth/csrf/")
@@ -75,5 +80,6 @@ def test_disposable_postgres_connection():
             "users",
             "account_security",
             "authenticated_sessions",
+            "auth_rate_buckets",
             "django_session",
         }.issubset(public_tables)
