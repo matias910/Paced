@@ -1,0 +1,605 @@
+"""Server-side authenticated session issuance, validation, renewal, and revocation.
+
+Implements Paced's approved PostgreSQL lock protocol on top of Django's native
+database session backend (`django_session`) and `authenticated_sessions`:
+
+- Authorization:           Rank 1 `account_security` FOR SHARE
+                           -> Rank 2 `authenticated_sessions` FOR SHARE
+- Activity renewal:        Rank 1 `account_security` FOR SHARE
+                           -> Rank 2 `authenticated_sessions` FOR UPDATE
+- Current-session logout:  Rank 1 `account_security` FOR SHARE
+                           -> Rank 2 `authenticated_sessions` FOR UPDATE
+- Session issuance:        Rank 1 `account_security` FOR UPDATE
+                           -> native `SessionStore.create()` + metadata insert
+- Account-wide revocation: Rank 1 `account_security` FOR UPDATE
+                           -> Rank 2 `authenticated_sessions` FOR UPDATE
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from datetime import timezone as dt_timezone
+from typing import Any
+from uuid import UUID
+
+from django.conf import settings
+from django.contrib.auth import (
+    BACKEND_SESSION_KEY,
+    HASH_SESSION_KEY,
+    SESSION_KEY,
+)
+from django.contrib.auth.hashers import check_password
+from django.contrib.sessions.backends.db import SessionStore
+from django.db import connection, transaction
+from django.utils import timezone
+from django.utils.crypto import constant_time_compare
+
+from apps.accounts.models import AuthenticatedSession, User
+from apps.accounts.services import (
+    PASSWORD_MAX_LENGTH,
+    AccountError,
+    AccountValidationError,
+    canonicalize_email,
+    verify_account_password,
+)
+
+IDLE_SESSION_TTL = timedelta(days=7)
+ABSOLUTE_SESSION_TTL = timedelta(days=30)
+AUTH_EPOCH_SESSION_KEY = "_paced_auth_epoch"
+
+
+class SessionError(AccountError):
+    """Base error for server-side session lifecycle failures."""
+
+
+class SessionAuthenticationError(SessionError):
+    """Raised when credentials, account status, mapping, epoch, or payload fail."""
+
+
+class SessionExpiredError(SessionAuthenticationError):
+    """Raised when idle (7d), absolute (30d), or native session expiry elapsed."""
+
+
+@dataclass(frozen=True, slots=True)
+class IssuedSession:
+    """Result of atomic native session and `AuthenticatedSession` creation."""
+
+    session_id: UUID
+    user_id: UUID
+    session_key: str
+    issued_auth_epoch: int
+    issued_at: datetime
+    last_activity_at: datetime
+    idle_expires_at: datetime
+    absolute_expires_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class AuthorizedSession:
+    """Validated session principal held under active PostgreSQL authorization locks."""
+
+    session_id: UUID
+    user_id: UUID
+    session_key: str
+    auth_epoch: int
+    issued_at: datetime
+    last_activity_at: datetime
+    idle_expires_at: datetime
+    absolute_expires_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class RevocationResult:
+    """Result of atomic account-wide epoch advancement and session destruction."""
+
+    user_id: UUID
+    new_auth_epoch: int
+    revoked_session_count: int
+
+
+def _require_utc_now(now_fn: Callable[[], datetime]) -> datetime:
+    now = now_fn()
+    if now.tzinfo is None or now.utcoffset() is None:
+        raise ValueError("Server session clock must return timezone-aware UTC time.")
+    return now.astimezone(dt_timezone.utc)
+
+
+def _expected_session_auth_hash(*, user_id: UUID, password_hash: str) -> str:
+    return User(id=user_id, password=password_hash).get_session_auth_hash()
+
+
+def _validate_native_session_payload(
+    *,
+    encoded_session_data: str,
+    user_id: UUID,
+    password_hash: str,
+    current_epoch: int,
+) -> None:
+    try:
+        decoded: dict[str, Any] = SessionStore().decode(encoded_session_data)
+    except Exception as exc:
+        raise SessionAuthenticationError(
+            "Native session payload could not be decoded."
+        ) from exc
+
+    if not isinstance(decoded, dict):
+        raise SessionAuthenticationError("Native session payload is malformed.")
+
+    stored_user_id = decoded.get(SESSION_KEY)
+    if stored_user_id != str(user_id):
+        raise SessionAuthenticationError(
+            "Native session user identifier does not match session owner."
+        )
+
+    stored_backend = decoded.get(BACKEND_SESSION_KEY)
+    if (
+        not isinstance(stored_backend, str)
+        or stored_backend not in settings.AUTHENTICATION_BACKENDS
+    ):
+        raise SessionAuthenticationError(
+            "Native session authentication backend is missing or untrusted."
+        )
+
+    stored_hash = decoded.get(HASH_SESSION_KEY)
+    expected_hash = _expected_session_auth_hash(
+        user_id=user_id,
+        password_hash=password_hash,
+    )
+    if not isinstance(stored_hash, str) or not constant_time_compare(
+        stored_hash, expected_hash
+    ):
+        raise SessionAuthenticationError(
+            "Native session auth hash does not match current account credentials."
+        )
+
+    stored_epoch = decoded.get(AUTH_EPOCH_SESSION_KEY)
+    if stored_epoch != current_epoch:
+        raise SessionAuthenticationError(
+            "Native session auth epoch does not match current account epoch."
+        )
+
+
+def _lock_and_validate_session(
+    *,
+    session_key: str,
+    session_lock_mode: str,
+    now_fn: Callable[[], datetime],
+) -> tuple[AuthorizedSession, datetime]:
+    """Acquire Rank 1 (`account_security` FOR SHARE) then Rank 2
+    (`authenticated_sessions` FOR SHARE or FOR UPDATE), capture fresh server
+    UTC time under locks, and validate all authorization and expiry invariants.
+    """
+    if not isinstance(session_key, str) or not session_key.strip():
+        raise SessionAuthenticationError("Session key is missing or invalid.")
+
+    with connection.cursor() as cur:
+        cur.execute(
+            "SELECT user_id FROM authenticated_sessions WHERE session_key = %s",
+            (session_key,),
+        )
+        probe = cur.fetchone()
+        if probe is None:
+            raise SessionAuthenticationError(
+                "Missing authenticated_sessions mapping (orphan or revoked session)."
+            )
+        candidate_user_id: UUID = probe[0]
+
+        # Rank 1: Shared account-security fence.
+        cur.execute(
+            """
+            SELECT u.is_active, u.password, sec.auth_epoch
+            FROM users u
+            JOIN account_security sec ON sec.user_id = u.id
+            WHERE u.id = %s
+            FOR SHARE OF sec
+            """,
+            (candidate_user_id,),
+        )
+        account_row = cur.fetchone()
+        if account_row is None or not bool(account_row[0]):
+            raise SessionAuthenticationError("Account does not exist or is inactive.")
+        password_hash = str(account_row[1])
+        current_epoch = int(account_row[2])
+
+        # Rank 2: Lock session metadata row and join native django_session.
+        if session_lock_mode == "FOR UPDATE":
+            lock_sql = "FOR UPDATE OF sess"
+        elif session_lock_mode == "FOR SHARE":
+            lock_sql = "FOR SHARE OF sess"
+        else:
+            raise ValueError(f"Unsupported session lock mode: {session_lock_mode!r}")
+
+        cur.execute(
+            f"""
+            SELECT sess.id, sess.user_id, sess.issued_auth_epoch,
+                   sess.issued_at, sess.last_activity_at,
+                   sess.idle_expires_at, sess.absolute_expires_at,
+                   ds.expire_date, ds.session_data
+            FROM authenticated_sessions sess
+            JOIN django_session ds ON ds.session_key = sess.session_key
+            WHERE sess.session_key = %s AND sess.user_id = %s
+            {lock_sql}
+            """,
+            (session_key, candidate_user_id),
+        )
+        sess_row = cur.fetchone()
+        if sess_row is None:
+            raise SessionAuthenticationError(
+                "Session was revoked or deleted before authorization completed."
+            )
+
+    (
+        mapping_id,
+        uid,
+        issued_epoch,
+        issued_at,
+        last_activity_at,
+        idle_expires_at,
+        absolute_expires_at,
+        native_expire_date,
+        encoded_session_data,
+    ) = sess_row
+
+    # Capture fresh server UTC time strictly AFTER acquiring both locks.
+    now = _require_utc_now(now_fn)
+
+    if int(issued_epoch) != current_epoch:
+        raise SessionAuthenticationError(
+            f"Session auth_epoch {issued_epoch} revoked by current "
+            f"account_security epoch {current_epoch}."
+        )
+
+    _validate_native_session_payload(
+        encoded_session_data=str(encoded_session_data),
+        user_id=uid,
+        password_hash=password_hash,
+        current_epoch=current_epoch,
+    )
+
+    if now >= absolute_expires_at:
+        raise SessionExpiredError("Session exceeded 30-day absolute expiration.")
+    if now >= idle_expires_at:
+        raise SessionExpiredError("Session exceeded 7-day idle expiration.")
+    if now >= native_expire_date:
+        raise SessionExpiredError("Native Django session expire_date has elapsed.")
+
+    return (
+        AuthorizedSession(
+            session_id=mapping_id,
+            user_id=uid,
+            session_key=session_key,
+            auth_epoch=current_epoch,
+            issued_at=issued_at,
+            last_activity_at=last_activity_at,
+            idle_expires_at=idle_expires_at,
+            absolute_expires_at=absolute_expires_at,
+        ),
+        now,
+    )
+
+
+def issue_authenticated_session(
+    *,
+    email: str,
+    password: str,
+    now_fn: Callable[[], datetime] = timezone.now,
+) -> IssuedSession:
+    """Verify credentials, acquire exclusive account-security lock, and
+    atomically create a native Django session + `AuthenticatedSession` row.
+    """
+    try:
+        canonical_email = canonicalize_email(email)
+    except AccountValidationError as exc:
+        raise SessionAuthenticationError("Invalid credentials.") from exc
+
+    if (
+        not canonical_email
+        or not isinstance(password, str)
+        or not password
+        or "\x00" in password
+        or len(password) > PASSWORD_MAX_LENGTH
+    ):
+        raise SessionAuthenticationError("Invalid credentials.")
+
+    # Perform Argon2id verification outside the exclusive DB lock, then
+    # revalidate active status and password hash under Rank 1 FOR UPDATE.
+    candidate = User.objects.filter(email=canonical_email).first()
+    if candidate is None or not candidate.is_active:
+        raise SessionAuthenticationError("Invalid credentials.")
+    if not verify_account_password(user=candidate, raw_password=password):
+        raise SessionAuthenticationError("Invalid credentials.")
+    preliminary_password_hash = candidate.password
+
+    with transaction.atomic():
+        with connection.cursor() as cur:
+            # Rank 1: Exclusive account-security fence held until commit.
+            cur.execute(
+                """
+                SELECT u.id, u.is_active, u.password, sec.auth_epoch
+                FROM users u
+                JOIN account_security sec ON sec.user_id = u.id
+                WHERE u.id = %s
+                FOR UPDATE OF sec, u
+                """,
+                (candidate.id,),
+            )
+            row = cur.fetchone()
+            if row is None or not bool(row[1]):
+                raise SessionAuthenticationError(
+                    "Account does not exist or is inactive."
+                )
+            user_id: UUID = row[0]
+            locked_password_hash = str(row[2])
+            current_epoch = int(row[3])
+
+        # If credentials rotated while waiting for the lock, reverify under lock.
+        if locked_password_hash != preliminary_password_hash:
+            if not check_password(password, locked_password_hash):
+                raise SessionAuthenticationError(
+                    "Credentials changed before session issuance completed."
+                )
+
+        # Fresh server UTC time captured under the exclusive account lock.
+        now = _require_utc_now(now_fn)
+        absolute_expires_at = now + ABSOLUTE_SESSION_TTL
+        idle_expires_at = min(now + IDLE_SESSION_TTL, absolute_expires_at)
+
+        store = SessionStore()
+        store[SESSION_KEY] = str(user_id)
+        store[BACKEND_SESSION_KEY] = settings.AUTHENTICATION_BACKENDS[0]
+        store[HASH_SESSION_KEY] = _expected_session_auth_hash(
+            user_id=user_id,
+            password_hash=locked_password_hash,
+        )
+        store[AUTH_EPOCH_SESSION_KEY] = current_epoch
+        store.set_expiry(idle_expires_at)
+        store.create()
+
+        session_key = store.session_key
+        if not session_key:
+            raise SessionError("Django SessionStore did not assign a session key.")
+
+        metadata = AuthenticatedSession.objects.create(
+            user_id=user_id,
+            session_id=session_key,
+            issued_auth_epoch=current_epoch,
+            issued_at=now,
+            last_activity_at=now,
+            absolute_expires_at=absolute_expires_at,
+            idle_expires_at=idle_expires_at,
+        )
+
+    return IssuedSession(
+        session_id=metadata.id,
+        user_id=user_id,
+        session_key=session_key,
+        issued_auth_epoch=current_epoch,
+        issued_at=now,
+        last_activity_at=now,
+        idle_expires_at=idle_expires_at,
+        absolute_expires_at=absolute_expires_at,
+    )
+
+
+@contextmanager
+def authorized_session(
+    *,
+    session_key: str,
+    now_fn: Callable[[], datetime] = timezone.now,
+) -> Iterator[AuthorizedSession]:
+    """Validate `session_key` and hold shared account + session locks until the
+    protected work inside the `with` block completes and commits.
+    """
+    with transaction.atomic():
+        auth_ctx, _ = _lock_and_validate_session(
+            session_key=session_key,
+            session_lock_mode="FOR SHARE",
+            now_fn=now_fn,
+        )
+        yield auth_ctx
+
+
+def validate_session(
+    *,
+    session_key: str,
+    now_fn: Callable[[], datetime] = timezone.now,
+) -> AuthorizedSession:
+    """Validate `session_key` under shared locks and return its principal."""
+    with authorized_session(session_key=session_key, now_fn=now_fn) as auth_ctx:
+        return auth_ctx
+
+
+def renew_session_activity(
+    *,
+    session_key: str,
+    now_fn: Callable[[], datetime] = timezone.now,
+) -> AuthorizedSession | None:
+    """Monotonically renew session activity under Rank 1 (FOR SHARE) + Rank 2
+    (FOR UPDATE). Never revives an expired, revoked, or inactive session.
+
+    Returns the updated `AuthorizedSession` if renewed, or `None` if the
+    session is absent, inactive, revoked, or already expired.
+    """
+    with transaction.atomic():
+        try:
+            auth_ctx, now = _lock_and_validate_session(
+                session_key=session_key,
+                session_lock_mode="FOR UPDATE",
+                now_fn=now_fn,
+            )
+        except SessionAuthenticationError:
+            return None
+
+        new_last_activity = max(auth_ctx.last_activity_at, now)
+        new_idle_expires_at = min(
+            new_last_activity + IDLE_SESSION_TTL,
+            auth_ctx.absolute_expires_at,
+        )
+
+        with connection.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE authenticated_sessions
+                SET last_activity_at = %s,
+                    idle_expires_at = %s
+                WHERE id = %s
+                """,
+                (new_last_activity, new_idle_expires_at, auth_ctx.session_id),
+            )
+            cur.execute(
+                """
+                UPDATE django_session
+                SET expire_date = %s
+                WHERE session_key = %s
+                """,
+                (new_idle_expires_at, session_key),
+            )
+
+    return AuthorizedSession(
+        session_id=auth_ctx.session_id,
+        user_id=auth_ctx.user_id,
+        session_key=auth_ctx.session_key,
+        auth_epoch=auth_ctx.auth_epoch,
+        issued_at=auth_ctx.issued_at,
+        last_activity_at=new_last_activity,
+        idle_expires_at=new_idle_expires_at,
+        absolute_expires_at=auth_ctx.absolute_expires_at,
+    )
+
+
+def logout_current_session(*, session_key: str) -> bool:
+    """Destroy ONLY the specified session under Rank 1 (FOR SHARE) + Rank 2
+    (FOR UPDATE), deleting both `authenticated_sessions` and native
+    `django_session` atomically while leaving sibling sessions untouched.
+
+    Returns `True` if an authenticated session existed and was destroyed,
+    otherwise `False`.
+    """
+    if not isinstance(session_key, str) or not session_key.strip():
+        return False
+
+    with transaction.atomic():
+        with connection.cursor() as cur:
+            cur.execute(
+                "SELECT user_id FROM authenticated_sessions WHERE session_key = %s",
+                (session_key,),
+            )
+            probe = cur.fetchone()
+            if probe is None:
+                cur.execute(
+                    "DELETE FROM django_session WHERE session_key = %s",
+                    (session_key,),
+                )
+                return False
+
+            candidate_user_id: UUID = probe[0]
+
+            # Rank 1: Shared account-security fence.
+            cur.execute(
+                """
+                SELECT auth_epoch
+                FROM account_security
+                WHERE user_id = %s
+                FOR SHARE
+                """,
+                (candidate_user_id,),
+            )
+
+            # Rank 2: Exclusive target session lock.
+            cur.execute(
+                """
+                SELECT id
+                FROM authenticated_sessions
+                WHERE session_key = %s AND user_id = %s
+                FOR UPDATE
+                """,
+                (session_key, candidate_user_id),
+            )
+            if cur.fetchone() is None:
+                cur.execute(
+                    "DELETE FROM django_session WHERE session_key = %s",
+                    (session_key,),
+                )
+                return False
+
+            cur.execute(
+                "DELETE FROM authenticated_sessions WHERE session_key = %s",
+                (session_key,),
+            )
+            cur.execute(
+                "DELETE FROM django_session WHERE session_key = %s",
+                (session_key,),
+            )
+            return True
+
+
+def revoke_all_user_sessions(
+    *,
+    user_id: UUID,
+    now_fn: Callable[[], datetime] = timezone.now,
+) -> RevocationResult:
+    """Advance `account_security.auth_epoch` and atomically destroy ALL
+    authenticated sessions (and their native `django_session` rows) for
+    `user_id` under Rank 1 (FOR UPDATE) + Rank 2 (FOR UPDATE).
+    """
+    with transaction.atomic():
+        with connection.cursor() as cur:
+            # Rank 1: Exclusive account-security fence.
+            cur.execute(
+                """
+                SELECT sec.auth_epoch
+                FROM account_security sec
+                JOIN users u ON u.id = sec.user_id
+                WHERE sec.user_id = %s
+                FOR UPDATE OF sec, u
+                """,
+                (user_id,),
+            )
+            if cur.fetchone() is None:
+                raise SessionAuthenticationError("Account does not exist.")
+
+            now = _require_utc_now(now_fn)
+            cur.execute(
+                """
+                UPDATE account_security
+                SET auth_epoch = auth_epoch + 1,
+                    updated_at = %s
+                WHERE user_id = %s
+                RETURNING auth_epoch
+                """,
+                (now, user_id),
+            )
+            ep_row = cur.fetchone()
+            assert ep_row is not None
+            new_epoch = int(ep_row[0])
+
+            # Rank 2: Deterministic exclusive lock on all owned session rows.
+            cur.execute(
+                """
+                SELECT session_key
+                FROM authenticated_sessions
+                WHERE user_id = %s
+                ORDER BY session_key ASC
+                FOR UPDATE
+                """,
+                (user_id,),
+            )
+            keys = [str(row[0]) for row in cur.fetchall()]
+            if keys:
+                cur.execute(
+                    "DELETE FROM authenticated_sessions WHERE user_id = %s",
+                    (user_id,),
+                )
+                cur.execute(
+                    "DELETE FROM django_session WHERE session_key = ANY(%s::varchar[])",
+                    (keys,),
+                )
+
+    return RevocationResult(
+        user_id=user_id,
+        new_auth_epoch=new_epoch,
+        revoked_session_count=len(keys),
+    )
