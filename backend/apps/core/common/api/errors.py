@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from django.db import DatabaseError
 from django.http import Http404, HttpRequest, JsonResponse
 from rest_framework import exceptions as drf_exceptions
 from rest_framework import status
@@ -68,6 +69,51 @@ class ForbiddenAPIError(PacedAPIError):
         super().__init__(
             status_code=status.HTTP_403_FORBIDDEN,
             code="FORBIDDEN",
+            message=message,
+        )
+
+
+class RegistrationRejectedAPIError(PacedAPIError):
+    """Generic 400 REGISTRATION_REJECTED error without confirming email existence."""
+
+    def __init__(
+        self,
+        message: str = (
+            "Unable to complete registration. If you already have an account, "
+            "try logging in or recovering your password."
+        ),
+    ) -> None:
+        super().__init__(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            code="REGISTRATION_REJECTED",
+            message=message,
+        )
+
+
+class InvalidCredentialsAPIError(PacedAPIError):
+    """Generic 403 INVALID_CREDENTIALS error for login failures."""
+
+    def __init__(
+        self,
+        message: str = "Invalid email or password.",
+    ) -> None:
+        super().__init__(
+            status_code=status.HTTP_403_FORBIDDEN,
+            code="INVALID_CREDENTIALS",
+            message=message,
+        )
+
+
+class DataUnavailableAPIError(PacedAPIError):
+    """Structured 503 DATA_UNAVAILABLE error when backend service is unavailable."""
+
+    def __init__(
+        self,
+        message: str = "Service is temporarily unavailable. Please try again later.",
+    ) -> None:
+        super().__init__(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            code="DATA_UNAVAILABLE",
             message=message,
         )
 
@@ -190,6 +236,13 @@ def paced_exception_handler(
             status_code=status.HTTP_404_NOT_FOUND,
             code="RESOURCE_NOT_FOUND",
             message="The requested resource was not found.",
+        )
+
+    if isinstance(exc, DatabaseError):
+        return api_error_response(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            code="DATA_UNAVAILABLE",
+            message="Service is temporarily unavailable. Please try again later.",
         )
 
     from rest_framework.views import exception_handler as drf_exception_handler

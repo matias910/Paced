@@ -29,11 +29,10 @@ def test_configured_account_models_and_csrf_route_only():
     }
 
     resolver = get_resolver()
-    match = resolver.resolve("/api/v1/auth/csrf/")
-    assert match.url_name == "auth-csrf"
-    # Only the public CSRF bootstrap route is mounted in A03a.
-    assert len(resolver.url_patterns) == 1
-    assert len(resolver.url_patterns[0].url_patterns) == 1
+    assert resolver.resolve("/api/v1/auth/csrf/").url_name == "auth-csrf"
+    assert resolver.resolve("/api/v1/auth/register/").url_name == "auth-register"
+    mounted_names = {pattern.name for pattern in resolver.url_patterns[0].url_patterns}
+    assert mounted_names == {"auth-csrf", "auth-register"}
 
 
 def test_drf_request_factory_available():

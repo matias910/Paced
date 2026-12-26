@@ -46,16 +46,21 @@ from django.contrib.auth import (
 )
 from django.contrib.auth.hashers import check_password
 from django.contrib.sessions.backends.db import SessionStore
-from django.db import connection, transaction
+from django.db import IntegrityError, connection, transaction
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare
 
-from apps.accounts.models import AuthenticatedSession, User
+from apps.accounts.models import AccountSecurity, AuthenticatedSession, User
 from apps.accounts.services import (
+    INITIAL_AUTH_EPOCH,
     PASSWORD_MAX_LENGTH,
     AccountError,
     AccountValidationError,
+    DuplicateEmailError,
     canonicalize_email,
+    is_email_uniqueness_violation,
+    validate_email_address,
+    validate_new_password,
     verify_account_password,
 )
 
@@ -111,6 +116,192 @@ class RevocationResult:
     user_id: UUID
     new_auth_epoch: int
     revoked_session_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class RegisteredAccountSession:
+    """Result of atomic account registration, epoch creation, and session issuance."""
+
+    user: User
+    security: AccountSecurity
+    session: IssuedSession
+
+
+def _create_native_and_metadata_session_in_tx(
+    *,
+    user_id: UUID,
+    password_hash: str,
+    auth_epoch: int,
+    now: datetime,
+) -> IssuedSession:
+    """Internal helper: create native Django session + `AuthenticatedSession`
+    inside the caller's active outer transaction (never exposed as a public
+    arbitrary-user-ID issuance endpoint).
+    """
+    absolute_expires_at = now + ABSOLUTE_SESSION_TTL
+    idle_expires_at = min(now + IDLE_SESSION_TTL, absolute_expires_at)
+
+    store = SessionStore()
+    store[SESSION_KEY] = str(user_id)
+    store[BACKEND_SESSION_KEY] = settings.AUTHENTICATION_BACKENDS[0]
+    store[HASH_SESSION_KEY] = _expected_session_auth_hash(
+        user_id=user_id,
+        password_hash=password_hash,
+    )
+    store[AUTH_EPOCH_SESSION_KEY] = auth_epoch
+    store.set_expiry(idle_expires_at)
+    store.create()
+
+    session_key = store.session_key
+    if not session_key:
+        raise SessionError("Django SessionStore did not assign a session key.")
+
+    metadata = AuthenticatedSession.objects.create(
+        user_id=user_id,
+        session_id=session_key,
+        issued_auth_epoch=auth_epoch,
+        issued_at=now,
+        last_activity_at=now,
+        absolute_expires_at=absolute_expires_at,
+        idle_expires_at=idle_expires_at,
+    )
+
+    return IssuedSession(
+        session_id=metadata.id,
+        user_id=user_id,
+        session_key=session_key,
+        issued_auth_epoch=auth_epoch,
+        issued_at=now,
+        last_activity_at=now,
+        idle_expires_at=idle_expires_at,
+        absolute_expires_at=absolute_expires_at,
+    )
+
+
+def _probe_session_owner(session_key: str | None) -> UUID | None:
+    if not isinstance(session_key, str) or not session_key.strip():
+        return None
+    with connection.cursor() as cur:
+        cur.execute(
+            "SELECT user_id FROM authenticated_sessions WHERE session_key = %s",
+            (session_key,),
+        )
+        row = cur.fetchone()
+    return row[0] if row is not None else None
+
+
+def _replace_prior_browser_session_in_tx(prior_session_key: str | None) -> None:
+    """Delete a prior browser session (anonymous or authenticated) inside the
+    active outer transaction using canonical Rank 2a -> Rank 2b lock order.
+
+    Caller must already hold any required Rank 1 account_security locks.
+    On outer rollback, the prior session is preserved untouched.
+    """
+    if not isinstance(prior_session_key, str) or not prior_session_key.strip():
+        return
+    with connection.cursor() as cur:
+        # Rank 2a: lock native django_session row FIRST.
+        cur.execute(
+            """
+            SELECT session_key
+            FROM django_session
+            WHERE session_key = %s
+            FOR UPDATE
+            """,
+            (prior_session_key,),
+        )
+        native_present = cur.fetchone() is not None
+
+        # Rank 2b: lock authenticated_sessions metadata SECOND.
+        cur.execute(
+            """
+            SELECT id
+            FROM authenticated_sessions
+            WHERE session_key = %s
+            FOR UPDATE
+            """,
+            (prior_session_key,),
+        )
+        meta_present = cur.fetchone() is not None
+
+        if native_present:
+            cur.execute(
+                "DELETE FROM django_session WHERE session_key = %s",
+                (prior_session_key,),
+            )
+        elif meta_present:
+            cur.execute(
+                "DELETE FROM authenticated_sessions WHERE session_key = %s",
+                (prior_session_key,),
+            )
+
+
+def register_account_with_session(
+    *,
+    email: str,
+    password: str,
+    prior_session_key: str | None = None,
+    now_fn: Callable[[], datetime] = timezone.now,
+) -> RegisteredAccountSession:
+    """Validate inputs, hash password outside locks, and atomically create
+    `User`, `AccountSecurity(auth_epoch=1)`, native `django_session`, and
+    `AuthenticatedSession` while safely replacing any prior browser session.
+    """
+    canonical_email = validate_email_address(email)
+    raw_password = validate_new_password(password)
+
+    user = User(
+        email=canonical_email,
+        is_active=True,
+        is_staff=False,
+        is_superuser=False,
+    )
+    # Perform Argon2id hashing outside DB locks.
+    user.set_password(raw_password)
+
+    prior_owner_id = _probe_session_owner(prior_session_key)
+
+    with transaction.atomic():
+        if prior_owner_id is not None:
+            with connection.cursor() as cur:
+                # Rank 1: Shared account-security fence for prior browser owner.
+                cur.execute(
+                    """
+                    SELECT auth_epoch
+                    FROM account_security
+                    WHERE user_id = %s
+                    FOR SHARE
+                    """,
+                    (prior_owner_id,),
+                )
+
+        # Replace prior browser session in canonical Rank 2a -> Rank 2b order
+        # inside the same transaction so failure rolls back the deletion too.
+        _replace_prior_browser_session_in_tx(prior_session_key)
+
+        try:
+            user.save()
+        except IntegrityError as exc:
+            if is_email_uniqueness_violation(exc):
+                raise DuplicateEmailError(
+                    "An account with this email already exists."
+                ) from exc
+            raise
+
+        security = AccountSecurity.objects.create(
+            user=user,
+            auth_epoch=INITIAL_AUTH_EPOCH,
+        )
+
+        now = _require_utc_now(now_fn)
+        issued = _create_native_and_metadata_session_in_tx(
+            user_id=user.id,
+            password_hash=user.password,
+            auth_epoch=security.auth_epoch,
+            now=now,
+        )
+
+    return RegisteredAccountSession(user=user, security=security, session=issued)
 
 
 def _require_utc_now(now_fn: Callable[[], datetime]) -> datetime:
