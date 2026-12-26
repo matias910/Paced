@@ -44,7 +44,7 @@ from django.contrib.auth import (
     HASH_SESSION_KEY,
     SESSION_KEY,
 )
-from django.contrib.auth.hashers import check_password
+from django.contrib.auth.hashers import check_password, make_password
 from django.contrib.sessions.backends.db import SessionStore
 from django.db import IntegrityError, connection, transaction
 from django.utils import timezone
@@ -67,6 +67,18 @@ from apps.accounts.services import (
 IDLE_SESSION_TTL = timedelta(days=7)
 ABSOLUTE_SESSION_TTL = timedelta(days=30)
 AUTH_EPOCH_SESSION_KEY = "_paced_auth_epoch"
+
+_DUMMY_PASSWORD_HASH: str | None = None
+
+
+def _get_dummy_password_hash() -> str:
+    """Lazily compute a real Argon2id hash with the configured hasher for
+    constant-work timing parity on absent or inactive accounts.
+    """
+    global _DUMMY_PASSWORD_HASH
+    if _DUMMY_PASSWORD_HASH is None:
+        _DUMMY_PASSWORD_HASH = make_password("paced-dummy-timing-parity-secret!")
+    return _DUMMY_PASSWORD_HASH
 
 
 class SessionError(AccountError):
@@ -506,11 +518,15 @@ def issue_authenticated_session(
     *,
     email: str,
     password: str,
+    prior_session_key: str | None = None,
+    update_last_login: bool = True,
     now_fn: Callable[[], datetime] = timezone.now,
 ) -> IssuedSession:
-    """Verify credentials (strictly read-only before Rank 1), acquire exclusive
-    account-security lock, revalidate under lock, and atomically create a native
-    Django session + `AuthenticatedSession` row.
+    """Verify credentials (strictly read-only before Rank 1, with comparable
+    dummy Argon2id work for absent/inactive accounts), acquire deterministic
+    Rank 1 locks, revalidate under lock, replace any prior browser session in
+    Rank 2a -> 2b order, update `last_login`, and atomically create a fresh
+    native Django session + `AuthenticatedSession` row.
     """
     try:
         canonical_email = canonicalize_email(email)
@@ -527,40 +543,63 @@ def issue_authenticated_session(
         raise SessionAuthenticationError("Invalid credentials.")
 
     # Strictly read-only preliminary Argon2id verification outside the exclusive
-    # DB lock (no automatic password rehash write), then revalidate active status
-    # and password hash under Rank 1 FOR UPDATE.
+    # DB lock (no automatic password rehash write). Run comparable dummy Argon2id
+    # work on absent or inactive accounts to reduce timing-based enumeration.
     candidate = (
         User.objects.only("id", "password", "is_active")
         .filter(email=canonical_email)
         .first()
     )
     if candidate is None or not candidate.is_active:
+        check_password(password, _get_dummy_password_hash())
         raise SessionAuthenticationError("Invalid credentials.")
     if not verify_account_password(user=candidate, raw_password=password):
         raise SessionAuthenticationError("Invalid credentials.")
     preliminary_password_hash = candidate.password
 
+    prior_owner_id = _probe_session_owner(prior_session_key)
+
     with transaction.atomic():
+        # Deterministic Rank 1 lock ordering across multi-owner account switches
+        # (UUID ASC): FOR UPDATE for target account, FOR SHARE for prior owner.
+        rank1_targets: list[tuple[UUID, bool]] = [(candidate.id, True)]
+        if prior_owner_id is not None and prior_owner_id != candidate.id:
+            rank1_targets.append((prior_owner_id, False))
+        rank1_targets.sort(key=lambda item: item[0])
+
+        target_row: tuple[Any, ...] | None = None
         with connection.cursor() as cur:
-            # Rank 1: Exclusive account-security fence held until commit.
-            cur.execute(
-                """
-                SELECT u.id, u.is_active, u.password, sec.auth_epoch
-                FROM users u
-                JOIN account_security sec ON sec.user_id = u.id
-                WHERE u.id = %s
-                FOR UPDATE OF sec, u
-                """,
-                (candidate.id,),
-            )
-            row = cur.fetchone()
-            if row is None or not bool(row[1]):
+            for lock_uid, is_target in rank1_targets:
+                if is_target:
+                    cur.execute(
+                        """
+                        SELECT u.id, u.is_active, u.password, sec.auth_epoch
+                        FROM users u
+                        JOIN account_security sec ON sec.user_id = u.id
+                        WHERE u.id = %s
+                        FOR UPDATE OF sec, u
+                        """,
+                        (lock_uid,),
+                    )
+                    target_row = cur.fetchone()
+                else:
+                    cur.execute(
+                        """
+                        SELECT auth_epoch
+                        FROM account_security
+                        WHERE user_id = %s
+                        FOR SHARE
+                        """,
+                        (lock_uid,),
+                    )
+
+            if target_row is None or not bool(target_row[1]):
                 raise SessionAuthenticationError(
                     "Account does not exist or is inactive."
                 )
-            user_id: UUID = row[0]
-            locked_password_hash = str(row[2])
-            current_epoch = int(row[3])
+            user_id: UUID = target_row[0]
+            locked_password_hash = str(target_row[2])
+            current_epoch = int(target_row[3])
 
         # If credentials rotated while waiting for the lock, reverify read-only.
         if locked_password_hash != preliminary_password_hash:
@@ -569,46 +608,25 @@ def issue_authenticated_session(
                     "Credentials changed before session issuance completed."
                 )
 
+        # Replace prior browser session in canonical Rank 2a -> 2b order inside
+        # the same outer transaction so failure rolls back the replacement too.
+        _replace_prior_browser_session_in_tx(prior_session_key)
+
         # Fresh server UTC time captured under the exclusive account lock.
         now = _require_utc_now(now_fn)
-        absolute_expires_at = now + ABSOLUTE_SESSION_TTL
-        idle_expires_at = min(now + IDLE_SESSION_TTL, absolute_expires_at)
+        if update_last_login:
+            with connection.cursor() as cur:
+                cur.execute(
+                    "UPDATE users SET last_login = %s WHERE id = %s",
+                    (now, user_id),
+                )
 
-        store = SessionStore()
-        store[SESSION_KEY] = str(user_id)
-        store[BACKEND_SESSION_KEY] = settings.AUTHENTICATION_BACKENDS[0]
-        store[HASH_SESSION_KEY] = _expected_session_auth_hash(
+        return _create_native_and_metadata_session_in_tx(
             user_id=user_id,
             password_hash=locked_password_hash,
+            auth_epoch=current_epoch,
+            now=now,
         )
-        store[AUTH_EPOCH_SESSION_KEY] = current_epoch
-        store.set_expiry(idle_expires_at)
-        store.create()
-
-        session_key = store.session_key
-        if not session_key:
-            raise SessionError("Django SessionStore did not assign a session key.")
-
-        metadata = AuthenticatedSession.objects.create(
-            user_id=user_id,
-            session_id=session_key,
-            issued_auth_epoch=current_epoch,
-            issued_at=now,
-            last_activity_at=now,
-            absolute_expires_at=absolute_expires_at,
-            idle_expires_at=idle_expires_at,
-        )
-
-    return IssuedSession(
-        session_id=metadata.id,
-        user_id=user_id,
-        session_key=session_key,
-        issued_auth_epoch=current_epoch,
-        issued_at=now,
-        last_activity_at=now,
-        idle_expires_at=idle_expires_at,
-        absolute_expires_at=absolute_expires_at,
-    )
 
 
 @contextmanager

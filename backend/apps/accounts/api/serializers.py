@@ -9,6 +9,7 @@ from rest_framework import exceptions as drf_exceptions
 
 from apps.accounts.models import User
 from apps.accounts.services import (
+    PASSWORD_MAX_LENGTH,
     AccountValidationError,
     validate_email_address,
     validate_new_password,
@@ -16,10 +17,17 @@ from apps.accounts.services import (
 
 MAX_AUTH_REQUEST_BODY_BYTES = 4096
 REGISTER_ALLOWED_FIELDS = frozenset({"email", "password", "password_confirmation"})
+LOGIN_ALLOWED_FIELDS = frozenset({"email", "password"})
 
 
 @dataclass(frozen=True, slots=True)
 class ValidatedRegisterInput:
+    email: str
+    password: str
+
+
+@dataclass(frozen=True, slots=True)
+class ValidatedLoginInput:
     email: str
     password: str
 
@@ -90,6 +98,63 @@ def validate_register_payload(data: Any) -> ValidatedRegisterInput:
         raise drf_exceptions.ValidationError(errors)
 
     return ValidatedRegisterInput(
+        email=canonical_email,
+        password=validated_password,
+    )
+
+
+def validate_login_payload(data: Any) -> ValidatedLoginInput:
+    """Strictly validate OpenAPI `LoginRequest` (`email`, `password` only).
+
+    Preserves password verbatim (no trimming/normalization), rejects NUL bytes,
+    empty or >128 char passwords, non-string values, and unknown fields.
+    """
+    if not isinstance(data, dict):
+        raise drf_exceptions.ValidationError(
+            {"non_field_errors": ["Expected a JSON object."]}
+        )
+
+    unknown_fields = sorted(set(data.keys()) - LOGIN_ALLOWED_FIELDS)
+    if unknown_fields:
+        raise drf_exceptions.ValidationError(
+            {field: ["This field is not allowed."] for field in unknown_fields}
+        )
+
+    errors: dict[str, list[str]] = {}
+    raw_email = data.get("email")
+    raw_password = data.get("password")
+
+    canonical_email = ""
+    if "email" not in data:
+        errors["email"] = ["This field is required."]
+    elif not isinstance(raw_email, str):
+        errors["email"] = ["Email must be a string."]
+    else:
+        try:
+            canonical_email = validate_email_address(raw_email)
+        except AccountValidationError as exc:
+            errors["email"] = [exc.message]
+
+    validated_password = ""
+    if "password" not in data:
+        errors["password"] = ["This field is required."]
+    elif not isinstance(raw_password, str):
+        errors["password"] = ["Password must be a string."]
+    elif not raw_password:
+        errors["password"] = ["Password is required."]
+    elif "\x00" in raw_password:
+        errors["password"] = ["Password contains invalid characters."]
+    elif len(raw_password) > PASSWORD_MAX_LENGTH:
+        errors["password"] = [
+            f"Password must be at most {PASSWORD_MAX_LENGTH} characters."
+        ]
+    else:
+        validated_password = raw_password
+
+    if errors:
+        raise drf_exceptions.ValidationError(errors)
+
+    return ValidatedLoginInput(
         email=canonical_email,
         password=validated_password,
     )

@@ -1,4 +1,4 @@
-"""Accounts API views (A03a CSRF bootstrap + A04 registration)."""
+"""Accounts API views (CSRF bootstrap, registration, login, logout, account)."""
 
 from __future__ import annotations
 
@@ -14,26 +14,42 @@ from rest_framework.views import APIView
 from apps.accounts.api.serializers import (
     enforce_bounded_body,
     serialize_account,
+    validate_login_payload,
     validate_register_payload,
 )
+from apps.accounts.models import User
 from apps.accounts.rate_limits import (
+    LOGIN_EMAIL_POLICY,
+    LOGIN_IP_POLICY,
     REGISTRATION_EMAIL_POLICY,
     REGISTRATION_IP_POLICY,
     RateBucketRequest,
     RateLimitConfigurationError,
+    RateScopeKind,
     reserve_rate_budget,
+    settle_rate_bucket_reservation,
 )
 from apps.accounts.services import DuplicateEmailError
-from apps.accounts.sessions import register_account_with_session
+from apps.accounts.sessions import (
+    SessionAuthenticationError,
+    authorized_session,
+    issue_authenticated_session,
+    logout_current_session,
+    register_account_with_session,
+    renew_session_activity,
+)
 from apps.core.common.api.cookies import (
     apply_authenticated_session_cookie,
     detach_django_session_middleware,
+    expire_session_cookie,
     get_client_ip,
     rotate_csrf_for_response,
 )
 from apps.core.common.api.csrf import EnforcePublicCsrfMixin
 from apps.core.common.api.errors import (
+    AuthenticationRequiredAPIError,
     DataUnavailableAPIError,
+    InvalidCredentialsAPIError,
     RegistrationRejectedAPIError,
 )
 
@@ -112,4 +128,129 @@ class RegisterView(EnforcePublicCsrfMixin, APIView):
             session_key=registered.session.session_key,
             expires_at=registered.session.idle_expires_at,
         )
+        return response
+
+
+class LoginView(EnforcePublicCsrfMixin, APIView):
+    """POST /api/v1/auth/login/ — Authenticate with email and password."""
+
+    authentication_classes: list[Any] = []
+    permission_classes = [AllowAny]
+
+    def post(self, request: Any) -> Response:
+        enforce_bounded_body(request)
+        validated = validate_login_payload(request.data)
+
+        client_ip = get_client_ip(request)
+        rate_requests: list[RateBucketRequest] = [
+            RateBucketRequest(LOGIN_EMAIL_POLICY, validated.email),
+        ]
+        if client_ip:
+            rate_requests.append(
+                RateBucketRequest(LOGIN_IP_POLICY, client_ip),
+            )
+
+        # Rank 0: Reserve login budgets BEFORE Argon2id verification.
+        try:
+            reservation = reserve_rate_budget(rate_requests)
+        except RateLimitConfigurationError as exc:
+            raise DataUnavailableAPIError() from exc
+
+        django_request = getattr(request, "_request", request)
+        prior_session_key = django_request.COOKIES.get(settings.SESSION_COOKIE_NAME)
+
+        try:
+            issued = issue_authenticated_session(
+                email=validated.email,
+                password=validated.password,
+                prior_session_key=prior_session_key,
+                update_last_login=True,
+            )
+        except SessionAuthenticationError as exc:
+            raise InvalidCredentialsAPIError() from exc
+
+        # Settle ONLY this request's own target email reservation once so the
+        # 5/15m target failure budget tracks failed attempts while IP 30/15m
+        # remains charged.
+        email_bucket_id = reservation.bucket_ids_by_scope.get(
+            RateScopeKind.EMAIL_DIGEST
+        )
+        if email_bucket_id is not None:
+            settle_rate_bucket_reservation(bucket_id=email_bucket_id)
+
+        user = User.objects.only("id", "email").get(id=issued.user_id)
+
+        detach_django_session_middleware(request)
+        new_csrf_token = rotate_csrf_for_response(request)
+
+        response = Response(
+            {
+                "account": serialize_account(user),
+                "csrf_token": new_csrf_token,
+            },
+            status=status.HTTP_200_OK,
+            headers={"Cache-Control": "no-store"},
+        )
+        apply_authenticated_session_cookie(
+            response,
+            session_key=issued.session_key,
+            expires_at=issued.idle_expires_at,
+        )
+        return response
+
+
+class LogoutView(APIView):
+    """POST /api/v1/auth/logout/ — Revoke current session and expire cookie."""
+
+    def post(self, request: Any) -> Response:
+        auth_session = request.auth
+        if auth_session is None:
+            raise AuthenticationRequiredAPIError()
+
+        destroyed = logout_current_session(session_key=auth_session.session_key)
+        if not destroyed:
+            raise AuthenticationRequiredAPIError()
+
+        detach_django_session_middleware(request)
+        rotate_csrf_for_response(request)
+
+        response = Response(
+            status=status.HTTP_204_NO_CONTENT,
+            headers={"Cache-Control": "no-store"},
+        )
+        expire_session_cookie(response)
+        return response
+
+
+class AccountView(APIView):
+    """GET /api/v1/account/ — Return authenticated owner identity & renew session."""
+
+    def get(self, request: Any) -> Response:
+        auth_session = request.auth
+        if auth_session is None:
+            raise AuthenticationRequiredAPIError()
+
+        # Hold shared Rank 1 + Rank 2a/2b authorization locks through snapshot read.
+        try:
+            with authorized_session(session_key=auth_session.session_key) as ctx:
+                user = User.objects.only("id", "email").get(id=ctx.user_id)
+                payload = serialize_account(user)
+        except SessionAuthenticationError as exc:
+            raise AuthenticationRequiredAPIError() from exc
+
+        # Renew session activity in a separate short transaction after accepted read.
+        renewed = renew_session_activity(session_key=auth_session.session_key)
+
+        detach_django_session_middleware(request)
+        response = Response(
+            payload,
+            status=status.HTTP_200_OK,
+            headers={"Cache-Control": "no-store"},
+        )
+        if renewed is not None:
+            apply_authenticated_session_cookie(
+                response,
+                session_key=renewed.session_key,
+                expires_at=renewed.idle_expires_at,
+            )
         return response

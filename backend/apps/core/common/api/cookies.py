@@ -55,13 +55,14 @@ def rotate_csrf_for_response(request: Any) -> str:
 
 def detach_django_session_middleware(request: Any) -> None:
     """Prevent Django's `SessionMiddleware.process_response` from overwriting
-    an explicitly committed session cookie or re-saving a replaced session.
+    or deleting an explicitly committed session cookie.
     """
     django_request = getattr(request, "_request", request)
     session = getattr(django_request, "session", None)
     if session is not None:
         session.accessed = False
         session.modified = False
+    django_request.COOKIES.pop(settings.SESSION_COOKIE_NAME, None)
 
 
 def get_client_ip(request: Any) -> str:

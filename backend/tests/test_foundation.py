@@ -31,8 +31,17 @@ def test_configured_account_models_and_csrf_route_only():
     resolver = get_resolver()
     assert resolver.resolve("/api/v1/auth/csrf/").url_name == "auth-csrf"
     assert resolver.resolve("/api/v1/auth/register/").url_name == "auth-register"
+    assert resolver.resolve("/api/v1/auth/login/").url_name == "auth-login"
+    assert resolver.resolve("/api/v1/auth/logout/").url_name == "auth-logout"
+    assert resolver.resolve("/api/v1/account/").url_name == "account"
     mounted_names = {pattern.name for pattern in resolver.url_patterns[0].url_patterns}
-    assert mounted_names == {"auth-csrf", "auth-register"}
+    assert mounted_names == {
+        "auth-csrf",
+        "auth-register",
+        "auth-login",
+        "auth-logout",
+        "account",
+    }
 
 
 def test_drf_request_factory_available():
