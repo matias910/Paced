@@ -29,6 +29,7 @@ import hmac
 import ipaddress
 import logging
 import math
+import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -119,11 +120,72 @@ class RateBucketRequest:
     user_id: UUID | None = None
 
 
+class RateReservationSettlement:
+    """In-process one-use settlement handle for a single Rank 0 reservation.
+
+    Ensures a request can refund ONLY its own reservation at most once and
+    ONLY while the original bucket window is still live (`window_end > now`),
+    preventing double-refunds from erasing other requests' failed attempts.
+    """
+
+    __slots__ = ("_bucket_id", "_window_end", "_settled", "_lock")
+
+    def __init__(self, *, bucket_id: UUID, window_end: datetime) -> None:
+        self._bucket_id = bucket_id
+        self._window_end = window_end
+        self._settled = False
+        self._lock = threading.Lock()
+
+    @property
+    def is_settled(self) -> bool:
+        return self._settled
+
+    def settle(self, *, now_fn: Callable[[], datetime] = timezone.now) -> bool:
+        if connection.in_atomic_block:
+            raise RateLimitNestingError(
+                "Rank 0 rate settlement must run outside any outer transaction."
+            )
+
+        with self._lock:
+            if self._settled:
+                return False
+            self._settled = True
+
+        with transaction.atomic(durable=True):
+            with connection.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT count, window_end
+                    FROM auth_rate_buckets
+                    WHERE id = %s
+                    FOR UPDATE
+                    """,
+                    (self._bucket_id,),
+                )
+                row = cur.fetchone()
+                if row is None:
+                    return False
+                current_count = int(row[0])
+                row_window_end: datetime = row[1]
+                now = _require_utc_now(now_fn)
+                if current_count <= 0 or row_window_end <= now:
+                    return False
+                cur.execute(
+                    """
+                    UPDATE auth_rate_buckets
+                    SET count = count - 1
+                    WHERE id = %s AND count > 0
+                    """,
+                    (self._bucket_id,),
+                )
+                return cur.rowcount == 1
+
+
 @dataclass(frozen=True, slots=True)
 class RateReservationResult:
     counts_by_scope: dict[RateScopeKind, int]
     window_end: datetime
-    bucket_ids_by_scope: dict[RateScopeKind, UUID]
+    settlements_by_scope: dict[RateScopeKind, RateReservationSettlement]
 
 
 # Approved initial authentication rate-limit policies (security-architecture.md §6)
@@ -387,7 +449,7 @@ def reserve_rate_budget(
         exceeded_retry_after: int | None = None
         window_expired_while_waiting = False
         counts_by_scope: dict[RateScopeKind, int] = {}
-        bucket_ids_by_scope: dict[RateScopeKind, UUID] = {}
+        settlements_by_scope: dict[RateScopeKind, RateReservationSettlement] = {}
         earliest_window_end: datetime | None = None
 
         with transaction.atomic(durable=True):
@@ -564,7 +626,12 @@ def reserve_rate_budget(
                                 (row_id,),
                             )
                             counts_by_scope[policy.scope_kind] = effective_count + 1
-                            bucket_ids_by_scope[policy.scope_kind] = row_id
+                            settlements_by_scope[policy.scope_kind] = (
+                                RateReservationSettlement(
+                                    bucket_id=row_id,
+                                    window_end=row_window_end,
+                                )
+                            )
                             if (
                                 earliest_window_end is None
                                 or row_window_end < earliest_window_end
@@ -580,54 +647,19 @@ def reserve_rate_budget(
         return RateReservationResult(
             counts_by_scope=counts_by_scope,
             window_end=earliest_window_end,
-            bucket_ids_by_scope=bucket_ids_by_scope,
+            settlements_by_scope=settlements_by_scope,
         )
 
     raise RateLimitExceededError(retry_after_seconds=1)
 
 
-def settle_rate_bucket_reservation(*, bucket_id: UUID) -> bool:
-    """Refund a single request's own conservative Rank 0 reservation once
-    (e.g. after a successful login, so the 5/15m target failure budget only
-    accumulates failed login attempts while IP 30/15m remains charged).
-
-    Guarantees:
-    - Runs in its own independent, durable Rank 0 transaction (never nested).
-    - Decrements ONLY the exact `bucket_id` by 1 (`WHERE count > 0`), never
-      erasing other concurrent requests' counts or failed attempts.
-    - Does not clear any finite existing `blocked_until` backoff (conservative;
-      no permanent lockout).
-    - On crash or unknown outcome before settlement, the reservation remains
-      conservatively consumed.
-    """
-    if connection.in_atomic_block:
-        raise RateLimitNestingError(
-            "Rank 0 rate settlement must run outside any outer transaction."
-        )
-
-    with transaction.atomic(durable=True):
-        with connection.cursor() as cur:
-            cur.execute(
-                """
-                SELECT count
-                FROM auth_rate_buckets
-                WHERE id = %s
-                FOR UPDATE
-                """,
-                (bucket_id,),
-            )
-            row = cur.fetchone()
-            if row is None or int(row[0]) <= 0:
-                return False
-            cur.execute(
-                """
-                UPDATE auth_rate_buckets
-                SET count = count - 1
-                WHERE id = %s AND count > 0
-                """,
-                (bucket_id,),
-            )
-            return cur.rowcount == 1
+def settle_rate_bucket_reservation(
+    settlement: RateReservationSettlement,
+    *,
+    now_fn: Callable[[], datetime] = timezone.now,
+) -> bool:
+    """Refund a single request's own one-use Rank 0 reservation once."""
+    return settlement.settle(now_fn=now_fn)
 
 
 def purge_expired_rate_buckets(

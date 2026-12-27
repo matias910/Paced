@@ -1283,3 +1283,74 @@ def test_readonly_pre_fence_verification_and_concurrent_password_replacement() -
         ).auth_epoch
         == 2
     )
+
+
+@pytest.mark.django_db
+def test_logout_revalidates_expiry_and_epoch_under_exclusive_lock() -> None:
+    """A06a backend guard #1: logout must revalidate epoch & expiry under
+    Rank 2a/2b FOR UPDATE rather than falsely succeeding on expired/revoked rows.
+    """
+    created = create_account(email="logout-guard@example.com", password=VALID_PASSWORD)
+
+    # 1. Expired session cannot be logged out with False-positive success.
+    s_exp = issue_authenticated_session(
+        email="logout-guard@example.com",
+        password=VALID_PASSWORD,
+        now_fn=_fixed_clock(T0),
+    )
+    assert (
+        logout_current_session(
+            session_key=s_exp.session_key,
+            now_fn=_fixed_clock(T0 + timedelta(days=7)),
+        )
+        is False
+    )
+
+    # 2. Epoch-revoked session (stale epoch while mapping row still exists)
+    #    is rejected by locked logout revalidation.
+    s_stale = issue_authenticated_session(
+        email="logout-guard@example.com",
+        password=VALID_PASSWORD,
+        now_fn=_fixed_clock(T0),
+    )
+    AccountSecurity.objects.filter(user=created.user).update(auth_epoch=2)
+    assert (
+        logout_current_session(
+            session_key=s_stale.session_key,
+            now_fn=_fixed_clock(T0 + timedelta(minutes=1)),
+        )
+        is False
+    )
+
+
+@pytest.mark.django_db
+def test_renewal_updates_native_encoded_expiry_preventing_delayed_regression() -> None:
+    """A06a backend guard #3: renew_session_activity keeps `_session_expiry` inside
+    `django_session.session_data` coherent with `idle_expires_at`, so a delayed
+    `SessionStore.save()` cannot regress `expire_date` back to the pre-renewal value.
+    """
+    create_account(email="renew-coherent@example.com", password=VALID_PASSWORD)
+    issued = issue_authenticated_session(
+        email="renew-coherent@example.com",
+        password=VALID_PASSWORD,
+        now_fn=_fixed_clock(T0),
+    )
+
+    renew_at = T0 + timedelta(days=3)
+    renewed = renew_session_activity(
+        session_key=issued.session_key,
+        now_fn=_fixed_clock(renew_at),
+    )
+    assert renewed is not None
+    expected_exp = renew_at + IDLE_SESSION_TTL
+    assert renewed.idle_expires_at == expected_exp
+
+    # Load native SessionStore, touch a key, and save(): expire_date MUST stay
+    # at expected_exp (NOT regress to T0 + 7d!).
+    store = SessionStore(issued.session_key)
+    assert store.get_expiry_date() == expected_exp
+    store["delayed_touch"] = "ok"
+    store.save()
+
+    native_after = Session.objects.get(session_key=issued.session_key)
+    assert native_after.expire_date == expected_exp
