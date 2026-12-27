@@ -20,8 +20,11 @@
     "e2e:install": "playwright install chromium"
   },
   "dependencies": {
+    "@tanstack/react-query": "5.109.0",
     "react": "19.2.7",
-    "react-dom": "19.2.7"
+    "react-dom": "19.2.7",
+    "react-hook-form": "7.94.0",
+    "react-router-dom": "7.18.8"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
