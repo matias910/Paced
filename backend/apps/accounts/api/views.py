@@ -169,14 +169,14 @@ class LoginView(EnforcePublicCsrfMixin, APIView):
         except SessionAuthenticationError as exc:
             raise InvalidCredentialsAPIError() from exc
 
-        # Settle ONLY this request's own target email reservation once so the
-        # 5/15m target failure budget tracks failed attempts while IP 30/15m
+        # Settle ONLY this request's own one-use target email reservation once so
+        # the 5/15m target failure budget tracks failed attempts while IP 30/15m
         # remains charged.
-        email_bucket_id = reservation.bucket_ids_by_scope.get(
+        email_settlement = reservation.settlements_by_scope.get(
             RateScopeKind.EMAIL_DIGEST
         )
-        if email_bucket_id is not None:
-            settle_rate_bucket_reservation(bucket_id=email_bucket_id)
+        if email_settlement is not None:
+            settle_rate_bucket_reservation(email_settlement)
 
         user = User.objects.only("id", "email").get(id=issued.user_id)
 

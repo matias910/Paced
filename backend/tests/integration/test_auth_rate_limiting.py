@@ -566,3 +566,48 @@ def test_429_rate_limit_exceeded_wire_response_headers_and_no_leak() -> None:
     assert target_email not in body_text
     assert "email_digest" not in body_text
     assert "127.0.0.1" not in body_text
+
+
+@pytest.mark.django_db(transaction=True)
+def test_one_use_login_settlement_prevents_double_refund_and_expired_window() -> None:
+    """A06a backend guard #2: settlement handle is strictly one-use per request
+    and only refunds while the original bucket window is still live.
+    """
+    # Reserve 3 attempts (simulating 2 prior failures + 1 current attempt).
+    for _ in range(2):
+        reserve_rate_budget(
+            (RateBucketRequest(LOGIN_EMAIL_POLICY, "settle@example.com"),),
+            now_fn=_fixed_clock(T0),
+        )
+    res = reserve_rate_budget(
+        (RateBucketRequest(LOGIN_EMAIL_POLICY, "settle@example.com"),),
+        now_fn=_fixed_clock(T0 + timedelta(seconds=5)),
+    )
+    settlement = res.settlements_by_scope[RateScopeKind.EMAIL_DIGEST]
+    digest = compute_scope_digest(
+        RateOperation.LOGIN, RateScopeKind.EMAIL_DIGEST, "settle@example.com"
+    )
+    assert AuthRateBucket.objects.get(scope_digest=digest).count == 3
+
+    # First settle refunds ONLY this request (3 -> 2).
+    assert settlement.settle(now_fn=_fixed_clock(T0 + timedelta(seconds=6))) is True
+    assert settlement.is_settled is True
+    assert AuthRateBucket.objects.get(scope_digest=digest).count == 2
+
+    # Second settle on the same handle is a no-op (MUST NOT erase other failures!).
+    assert settlement.settle(now_fn=_fixed_clock(T0 + timedelta(seconds=7))) is False
+    assert AuthRateBucket.objects.get(scope_digest=digest).count == 2
+
+    # Settlement after original window expired is refused (returns False).
+    res_exp = reserve_rate_budget(
+        (RateBucketRequest(LOGIN_EMAIL_POLICY, "settle-exp@example.com"),),
+        now_fn=_fixed_clock(T0),
+    )
+    exp_settlement = res_exp.settlements_by_scope[RateScopeKind.EMAIL_DIGEST]
+    exp_digest = compute_scope_digest(
+        RateOperation.LOGIN, RateScopeKind.EMAIL_DIGEST, "settle-exp@example.com"
+    )
+    assert exp_settlement.settle(now_fn=_fixed_clock(T0 + timedelta(minutes=16))) is (
+        False
+    )
+    assert AuthRateBucket.objects.get(scope_digest=exp_digest).count == 1

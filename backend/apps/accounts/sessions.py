@@ -383,7 +383,7 @@ def _lock_and_validate_session(
     session_key: str,
     session_lock_mode: str,
     now_fn: Callable[[], datetime],
-) -> tuple[AuthorizedSession, datetime]:
+) -> tuple[AuthorizedSession, datetime, str]:
     """Acquire locks in canonical order:
       Rank 1:  `account_security` (`FOR SHARE`)
       Rank 2a: `django_session` (`FOR SHARE` or `FOR UPDATE`)
@@ -511,6 +511,7 @@ def _lock_and_validate_session(
             absolute_expires_at=absolute_expires_at,
         ),
         now,
+        str(encoded_session_data),
     )
 
 
@@ -640,7 +641,7 @@ def authorized_session(
     FOR SHARE) locks until protected work finishes and commits.
     """
     with transaction.atomic():
-        auth_ctx, _ = _lock_and_validate_session(
+        auth_ctx, _, _ = _lock_and_validate_session(
             session_key=session_key,
             session_lock_mode="FOR SHARE",
             now_fn=now_fn,
@@ -673,7 +674,7 @@ def renew_session_activity(
     """
     with transaction.atomic():
         try:
-            auth_ctx, now = _lock_and_validate_session(
+            auth_ctx, now, encoded_session_data = _lock_and_validate_session(
                 session_key=session_key,
                 session_lock_mode="FOR UPDATE",
                 now_fn=now_fn,
@@ -687,14 +688,23 @@ def renew_session_activity(
             auth_ctx.absolute_expires_at,
         )
 
+        # Keep Django's encoded `_session_expiry` inside `session_data` coherent
+        # with the authoritative renewed deadline so any later SessionStore.save()
+        # cannot regress `django_session.expire_date` back to a stale timestamp.
+        store = SessionStore()
+        decoded_payload = store.decode(encoded_session_data)
+        decoded_payload["_session_expiry"] = new_idle_expires_at.isoformat()
+        updated_session_data = store.encode(decoded_payload)
+
         with connection.cursor() as cur:
             cur.execute(
                 """
                 UPDATE django_session
-                SET expire_date = %s
+                SET expire_date = %s,
+                    session_data = %s
                 WHERE session_key = %s
                 """,
-                (new_idle_expires_at, session_key),
+                (new_idle_expires_at, updated_session_data, session_key),
             )
             cur.execute(
                 """
@@ -718,91 +728,41 @@ def renew_session_activity(
     )
 
 
-def logout_current_session(*, session_key: str) -> bool:
-    """Destroy ONLY the specified session under:
+def logout_current_session(
+    *,
+    session_key: str,
+    now_fn: Callable[[], datetime] = timezone.now,
+) -> bool:
+    """Revalidate active user, epoch, native payload, and expiry under:
       Rank 1 (`account_security` FOR SHARE)
       -> Rank 2a (`django_session` FOR UPDATE)
-      -> Rank 2b (`authenticated_sessions` FOR UPDATE).
+      -> Rank 2b (`authenticated_sessions` FOR UPDATE)
+    and atomically destroy ONLY the specified session while leaving sibling
+    sessions untouched.
 
-    Deletes `django_session` so PostgreSQL `ON DELETE CASCADE` removes the
-    mapped `authenticated_sessions` row atomically while leaving sibling
-    sessions untouched. Returns `True` if an authenticated session existed and
-    was destroyed, otherwise `False`.
+    Returns `True` only if a live, non-expired, non-revoked session was
+    validated under lock and destroyed; returns `False` otherwise.
     """
     if not isinstance(session_key, str) or not session_key.strip():
         return False
 
     with transaction.atomic():
+        try:
+            _lock_and_validate_session(
+                session_key=session_key,
+                session_lock_mode="FOR UPDATE",
+                now_fn=now_fn,
+            )
+        except SessionAuthenticationError:
+            return False
+
         with connection.cursor() as cur:
+            # Deleting django_session cascades authenticated_sessions in
+            # Rank 2a -> 2b order via PostgreSQL ON DELETE CASCADE.
             cur.execute(
-                "SELECT user_id FROM authenticated_sessions WHERE session_key = %s",
+                "DELETE FROM django_session WHERE session_key = %s",
                 (session_key,),
             )
-            probe = cur.fetchone()
-            if probe is None:
-                cur.execute(
-                    "DELETE FROM django_session WHERE session_key = %s",
-                    (session_key,),
-                )
-                return False
-
-            candidate_user_id: UUID = probe[0]
-
-            # Rank 1: Shared account-security fence.
-            cur.execute(
-                """
-                SELECT auth_epoch
-                FROM account_security
-                WHERE user_id = %s
-                FOR SHARE
-                """,
-                (candidate_user_id,),
-            )
-
-            # Rank 2a: Lock native django_session FIRST.
-            cur.execute(
-                """
-                SELECT session_key
-                FROM django_session
-                WHERE session_key = %s
-                FOR UPDATE
-                """,
-                (session_key,),
-            )
-            native_present = cur.fetchone() is not None
-
-            # Rank 2b: Lock authenticated_sessions metadata SECOND.
-            cur.execute(
-                """
-                SELECT id
-                FROM authenticated_sessions
-                WHERE session_key = %s AND user_id = %s
-                FOR UPDATE
-                """,
-                (session_key, candidate_user_id),
-            )
-            metadata_present = cur.fetchone() is not None
-
-            if not metadata_present:
-                if native_present:
-                    cur.execute(
-                        "DELETE FROM django_session WHERE session_key = %s",
-                        (session_key,),
-                    )
-                return False
-
-            # Deleting django_session cascades authenticated_sessions in Rank 2a -> 2b
-            # order via PostgreSQL ON DELETE CASCADE.
-            if native_present:
-                cur.execute(
-                    "DELETE FROM django_session WHERE session_key = %s",
-                    (session_key,),
-                )
-            else:
-                cur.execute(
-                    "DELETE FROM authenticated_sessions WHERE session_key = %s",
-                    (session_key,),
-                )
             return True
 
 
