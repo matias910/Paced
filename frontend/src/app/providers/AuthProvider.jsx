@@ -10,6 +10,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import {
   bootstrapCsrf,
+  changePasswordAccount,
   getCurrentAccount,
   loginAccount,
   logoutAccount,
@@ -337,6 +338,68 @@ export function AuthProvider({ children }) {
     broadcastAuthInvalidation(channelRef.current);
   }, [clearPrivateState]);
 
+  const changePassword = useCallback(
+    async ({ currentPassword, newPassword, passwordConfirmation }) => {
+      if (isMutatingRef.current) {
+        return { outcome: "busy" };
+      }
+      isMutatingRef.current = true;
+      abortPendingVerify();
+
+      try {
+        await changePasswordAccount({
+          currentPassword,
+          newPassword,
+          passwordConfirmation,
+        });
+        clearPrivateState({ clearToken: true });
+        setAccount(null);
+        setStatus(AUTH_STATUS.SIGNED_OUT);
+        setUnavailableError(null);
+        setLogoutNotice(
+          "Your password has been updated. Log in with your new password to continue.",
+        );
+        broadcastAuthInvalidation(channelRef.current);
+        return { outcome: "changed" };
+      } catch (error) {
+        if (isAuthenticationRequiredError(error)) {
+          clearPrivateState({ clearToken: true });
+          setAccount(null);
+          setStatus(AUTH_STATUS.SIGNED_OUT);
+          setUnavailableError(null);
+          setLogoutNotice("Your session has expired. Please log in again.");
+          broadcastAuthInvalidation(channelRef.current);
+          return { outcome: "session_expired" };
+        }
+
+        if (isCsrfFailedError(error)) {
+          // Refresh token for explicit user retry; never auto-replay.
+          bootstrapCsrf().catch(() => {});
+          throw error;
+        }
+
+        if (isNetworkOrUnavailableError(error)) {
+          // Unknown sensitive-operation outcome: clear private state & do not retry.
+          clearPrivateState({ clearToken: true });
+          setAccount(null);
+          setStatus(AUTH_STATUS.SIGNED_OUT);
+          setUnavailableError(null);
+          setLogoutNotice(
+            "Could not confirm whether your password change completed. Local session data was cleared — please log in to check your account.",
+          );
+          broadcastAuthInvalidation(channelRef.current);
+          return { outcome: "unknown" };
+        }
+
+        // Known rejection (e.g., 400 validation or 429 rate limit): keep session & show error.
+        throw error;
+      } finally {
+        isMutatingRef.current = false;
+      }
+    },
+    [abortPendingVerify, clearPrivateState],
+  );
+
   const value = useMemo(
     () => ({
       status,
@@ -348,6 +411,7 @@ export function AuthProvider({ children }) {
       register,
       login,
       logout,
+      changePassword,
       handleSessionExpired,
     }),
     [
@@ -360,6 +424,7 @@ export function AuthProvider({ children }) {
       register,
       login,
       logout,
+      changePassword,
       handleSessionExpired,
     ],
   );

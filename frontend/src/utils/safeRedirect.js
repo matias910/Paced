@@ -1,7 +1,7 @@
 const DEFAULT_AUTHENTICATED_PATH = "/timeline";
 
-// Allowlisted protected relative application paths in Phase 06.2 A06a.
-const ALLOWED_RETURN_PATH_PATTERNS = [/^\/timeline\/?$/];
+// Allowlisted protected relative application paths in Phase 06.2.
+const ALLOWED_RETURN_PATH_PATTERNS = [/^\/timeline\/?$/, /^\/account\/?$/];
 
 export function resolveSafeReturnPath(candidate) {
   if (typeof candidate !== "string") {
@@ -25,7 +25,7 @@ export function resolveSafeReturnPath(candidate) {
 
   for (const pattern of ALLOWED_RETURN_PATH_PATTERNS) {
     if (pattern.test(trimmed)) {
-      return trimmed === "/timeline/" ? "/timeline" : trimmed;
+      return trimmed.endsWith("/") ? trimmed.slice(0, -1) : trimmed;
     }
   }
 

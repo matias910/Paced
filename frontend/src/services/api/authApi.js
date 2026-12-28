@@ -84,3 +84,20 @@ export async function logoutAccount({ signal } = {}) {
     signal,
   });
 }
+
+export async function changePasswordAccount({
+  currentPassword,
+  newPassword,
+  passwordConfirmation,
+  signal,
+}) {
+  await apiRequest("/account/change-password/", {
+    method: "POST",
+    body: {
+      current_password: currentPassword,
+      new_password: newPassword,
+      password_confirmation: passwordConfirmation,
+    },
+    signal,
+  });
+}

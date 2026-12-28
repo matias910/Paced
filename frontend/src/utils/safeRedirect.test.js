@@ -5,6 +5,8 @@ describe("resolveSafeReturnPath", () => {
   it("allows allowlisted internal protected routes", () => {
     expect(resolveSafeReturnPath("/timeline")).toBe("/timeline");
     expect(resolveSafeReturnPath("/timeline/")).toBe("/timeline");
+    expect(resolveSafeReturnPath("/account")).toBe("/account");
+    expect(resolveSafeReturnPath("/account/")).toBe("/account");
   });
 
   it("rejects external URLs, protocol-relative paths, backslashes, and unallowlisted paths", () => {

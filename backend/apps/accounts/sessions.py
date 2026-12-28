@@ -93,6 +93,19 @@ class SessionExpiredError(SessionAuthenticationError):
     """Raised when idle (7d), absolute (30d), or native session expiry elapsed."""
 
 
+class InvalidCurrentPasswordError(AccountError):
+    """Raised when the supplied current password does not match the account."""
+
+
+@dataclass(frozen=True, slots=True)
+class PasswordChangeResult:
+    """Result of atomic password replacement and account-wide session revocation."""
+
+    user_id: UUID
+    new_auth_epoch: int
+    revoked_session_count: int
+
+
 @dataclass(frozen=True, slots=True)
 class IssuedSession:
     """Result of atomic native session and `AuthenticatedSession` creation."""
@@ -383,9 +396,10 @@ def _lock_and_validate_session(
     session_key: str,
     session_lock_mode: str,
     now_fn: Callable[[], datetime],
+    account_lock_mode: str = "FOR SHARE",
 ) -> tuple[AuthorizedSession, datetime, str]:
     """Acquire locks in canonical order:
-      Rank 1:  `account_security` (`FOR SHARE`)
+      Rank 1:  `account_security` (`FOR SHARE` or `FOR UPDATE OF sec, u`)
       Rank 2a: `django_session` (`FOR SHARE` or `FOR UPDATE`)
       Rank 2b: `authenticated_sessions` (`FOR SHARE` or `FOR UPDATE`)
 
@@ -395,6 +409,13 @@ def _lock_and_validate_session(
     """
     if not isinstance(session_key, str) or not session_key.strip():
         raise SessionAuthenticationError("Session key is missing or invalid.")
+
+    if account_lock_mode == "FOR UPDATE":
+        rank1_lock_sql = "FOR UPDATE OF sec, u"
+    elif account_lock_mode == "FOR SHARE":
+        rank1_lock_sql = "FOR SHARE OF sec"
+    else:
+        raise ValueError(f"Unsupported account lock mode: {account_lock_mode!r}")
 
     if session_lock_mode == "FOR UPDATE":
         rank2_lock_sql = "FOR UPDATE"
@@ -415,14 +436,14 @@ def _lock_and_validate_session(
             )
         candidate_user_id: UUID = probe[0]
 
-        # Rank 1: Shared account-security fence.
+        # Rank 1: Account-security fence.
         cur.execute(
-            """
+            f"""
             SELECT u.is_active, u.password, sec.auth_epoch
             FROM users u
             JOIN account_security sec ON sec.user_id = u.id
             WHERE u.id = %s
-            FOR SHARE OF sec
+            {rank1_lock_sql}
             """,
             (candidate_user_id,),
         )
@@ -868,6 +889,151 @@ def revoke_all_user_sessions(
 
     return RevocationResult(
         user_id=user_id,
+        new_auth_epoch=new_epoch,
+        revoked_session_count=len(locked_meta_keys),
+    )
+
+
+def change_account_password(
+    *,
+    session_key: str,
+    current_password: str,
+    new_password: str,
+    now_fn: Callable[[], datetime] = timezone.now,
+    before_commit_hook: Callable[[], None] | None = None,
+) -> PasswordChangeResult:
+    """Atomically verify the caller's session and current password, replace the
+    password hash, increment `account_security.auth_epoch`, and revoke ALL
+    sessions for the account under canonical lock order:
+      Rank 1:  `account_security` + `users` (`FOR UPDATE`)
+      Rank 2a: `django_session` (`ORDER BY session_key ASC FOR UPDATE`)
+      Rank 2b: `authenticated_sessions` (`ORDER BY session_key ASC FOR UPDATE`)
+
+    Argon2id hashing for `new_password` runs outside database locks. Current
+    password verification uses read-only `check_password` against the locked
+    `users.password` so concurrent password changes cannot overwrite each other.
+    """
+    if (
+        not isinstance(current_password, str)
+        or not current_password
+        or "\x00" in current_password
+        or len(current_password) > PASSWORD_MAX_LENGTH
+    ):
+        raise InvalidCurrentPasswordError("Current password is incorrect.")
+
+    validated_new_password = validate_new_password(new_password)
+    if validated_new_password == current_password:
+        raise AccountValidationError(
+            "New password must be different from your current password."
+        )
+
+    # Pre-hash the new password outside DB locks.
+    new_password_hash = make_password(validated_new_password)
+
+    with transaction.atomic():
+        # Rank 1 (FOR UPDATE OF sec, u) -> Rank 2a/2b (caller session FOR UPDATE).
+        auth_ctx, _, _ = _lock_and_validate_session(
+            session_key=session_key,
+            session_lock_mode="FOR UPDATE",
+            account_lock_mode="FOR UPDATE",
+            now_fn=now_fn,
+        )
+
+        with connection.cursor() as cur:
+            cur.execute(
+                "SELECT password FROM users WHERE id = %s",
+                (auth_ctx.user_id,),
+            )
+            pwd_row = cur.fetchone()
+            if pwd_row is None:
+                raise SessionAuthenticationError("Account does not exist.")
+            locked_password_hash = str(pwd_row[0])
+
+            # Read-only verification against the locked authoritative hash.
+            if not check_password(current_password, locked_password_hash):
+                raise InvalidCurrentPasswordError("Current password is incorrect.")
+
+            # Replace password and bump auth_epoch atomically.
+            now = _require_utc_now(now_fn)
+            cur.execute(
+                "UPDATE users SET password = %s WHERE id = %s",
+                (new_password_hash, auth_ctx.user_id),
+            )
+            cur.execute(
+                """
+                UPDATE account_security
+                SET auth_epoch = auth_epoch + 1,
+                    updated_at = %s
+                WHERE user_id = %s
+                RETURNING auth_epoch
+                """,
+                (now, auth_ctx.user_id),
+            )
+            ep_row = cur.fetchone()
+            assert ep_row is not None
+            new_epoch = int(ep_row[0])
+
+            # Discover ALL session keys for this account (Rank 1 FOR UPDATE prevents
+            # concurrent issuance while we lock and revoke).
+            cur.execute(
+                """
+                SELECT session_key
+                FROM authenticated_sessions
+                WHERE user_id = %s
+                ORDER BY session_key ASC
+                """,
+                (auth_ctx.user_id,),
+            )
+            candidate_keys = [str(row[0]) for row in cur.fetchall()]
+
+            locked_native_keys: list[str] = []
+            locked_meta_keys: list[str] = []
+            if candidate_keys:
+                # Rank 2a: Lock all native django_session rows in ascending order.
+                cur.execute(
+                    """
+                    SELECT session_key
+                    FROM django_session
+                    WHERE session_key = ANY(%s::varchar[])
+                    ORDER BY session_key ASC
+                    FOR UPDATE
+                    """,
+                    (candidate_keys,),
+                )
+                locked_native_keys = [str(row[0]) for row in cur.fetchall()]
+
+                # Rank 2b: Lock all authenticated_sessions rows in ascending order.
+                cur.execute(
+                    """
+                    SELECT session_key
+                    FROM authenticated_sessions
+                    WHERE user_id = %s
+                    ORDER BY session_key ASC
+                    FOR UPDATE
+                    """,
+                    (auth_ctx.user_id,),
+                )
+                locked_meta_keys = [str(row[0]) for row in cur.fetchall()]
+
+                if locked_native_keys:
+                    cur.execute(
+                        (
+                            "DELETE FROM django_session "
+                            "WHERE session_key = ANY(%s::varchar[])"
+                        ),
+                        (locked_native_keys,),
+                    )
+                if locked_meta_keys:
+                    cur.execute(
+                        "DELETE FROM authenticated_sessions WHERE user_id = %s",
+                        (auth_ctx.user_id,),
+                    )
+
+        if before_commit_hook is not None:
+            before_commit_hook()
+
+    return PasswordChangeResult(
+        user_id=auth_ctx.user_id,
         new_auth_epoch=new_epoch,
         revoked_session_count=len(locked_meta_keys),
     )

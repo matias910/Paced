@@ -245,6 +245,13 @@ CHANGE_PASSWORD_ACCOUNT_POLICY = RateBucketPolicy(
     window=timedelta(minutes=15),
     backoff=timedelta(minutes=15),
 )
+CHANGE_PASSWORD_IP_POLICY = RateBucketPolicy(
+    operation=RateOperation.CHANGE_PASSWORD,
+    scope_kind=RateScopeKind.IP_DIGEST,
+    limit=30,
+    window=timedelta(minutes=15),
+    backoff=timedelta(minutes=15),
+)
 DELETE_ACCOUNT_POLICY = RateBucketPolicy(
     operation=RateOperation.DELETE_ACCOUNT,
     scope_kind=RateScopeKind.ACCOUNT,
