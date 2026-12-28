@@ -238,6 +238,20 @@ RECOVERY_VERIFY_IP_POLICY = RateBucketPolicy(
     window=timedelta(minutes=15),
     backoff=timedelta(minutes=15),
 )
+RECOVERY_RESET_GRANT_POLICY = RateBucketPolicy(
+    operation=RateOperation.RECOVERY_RESET,
+    scope_kind=RateScopeKind.GRANT,
+    limit=5,
+    window=timedelta(minutes=10),
+    backoff=timedelta(minutes=10),
+)
+RECOVERY_RESET_IP_POLICY = RateBucketPolicy(
+    operation=RateOperation.RECOVERY_RESET,
+    scope_kind=RateScopeKind.IP_DIGEST,
+    limit=30,
+    window=timedelta(minutes=15),
+    backoff=timedelta(minutes=15),
+)
 CHANGE_PASSWORD_ACCOUNT_POLICY = RateBucketPolicy(
     operation=RateOperation.CHANGE_PASSWORD,
     scope_kind=RateScopeKind.ACCOUNT,

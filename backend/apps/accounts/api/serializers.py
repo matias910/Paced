@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any
+from uuid import UUID
 
 from rest_framework import exceptions as drf_exceptions
 
@@ -21,6 +22,10 @@ LOGIN_ALLOWED_FIELDS = frozenset({"email", "password"})
 CHANGE_PASSWORD_ALLOWED_FIELDS = frozenset(
     {"current_password", "new_password", "password_confirmation"}
 )
+RECOVERY_REQUEST_ALLOWED_FIELDS = frozenset({"email"})
+RECOVERY_VERIFY_ALLOWED_FIELDS = frozenset({"challenge_id", "code"})
+RECOVERY_RESET_ALLOWED_FIELDS = frozenset({"new_password", "password_confirmation"})
+RECOVERY_CANCEL_ALLOWED_FIELDS = frozenset({"challenge_id"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,6 +44,27 @@ class ValidatedLoginInput:
 class ValidatedChangePasswordInput:
     current_password: str
     new_password: str
+
+
+@dataclass(frozen=True, slots=True)
+class ValidatedRecoveryRequestInput:
+    email: str
+
+
+@dataclass(frozen=True, slots=True)
+class ValidatedRecoveryVerifyInput:
+    challenge_id: UUID
+    code: str
+
+
+@dataclass(frozen=True, slots=True)
+class ValidatedRecoveryResetInput:
+    new_password: str
+
+
+@dataclass(frozen=True, slots=True)
+class ValidatedRecoveryCancelInput:
+    challenge_id: UUID
 
 
 def enforce_bounded_body(request: Any) -> None:
@@ -242,6 +268,158 @@ def validate_change_password_payload(data: Any) -> ValidatedChangePasswordInput:
         current_password=validated_current,
         new_password=validated_new,
     )
+
+
+def _parse_uuid_field(
+    raw: Any, field_name: str, errors: dict[str, list[str]]
+) -> UUID | None:
+    if not isinstance(raw, str):
+        errors[field_name] = ["Must be a valid UUID string."]
+        return None
+    try:
+        return UUID(raw.strip())
+    except ValueError:
+        errors[field_name] = ["Must be a valid UUID string."]
+        return None
+
+
+def validate_recovery_request_payload(data: Any) -> ValidatedRecoveryRequestInput:
+    """Strictly validate OpenAPI `RecoveryRequest` (`email` only)."""
+    if not isinstance(data, dict):
+        raise drf_exceptions.ValidationError(
+            {"non_field_errors": ["Expected a JSON object."]}
+        )
+
+    unknown = sorted(set(data.keys()) - RECOVERY_REQUEST_ALLOWED_FIELDS)
+    if unknown:
+        raise drf_exceptions.ValidationError(
+            {field: ["This field is not allowed."] for field in unknown}
+        )
+
+    errors: dict[str, list[str]] = {}
+    raw_email = data.get("email")
+    canonical_email = ""
+    if "email" not in data:
+        errors["email"] = ["This field is required."]
+    elif not isinstance(raw_email, str):
+        errors["email"] = ["Email must be a string."]
+    else:
+        try:
+            canonical_email = validate_email_address(raw_email)
+        except AccountValidationError as exc:
+            errors["email"] = [exc.message]
+
+    if errors:
+        raise drf_exceptions.ValidationError(errors)
+
+    return ValidatedRecoveryRequestInput(email=canonical_email)
+
+
+def validate_recovery_verify_payload(data: Any) -> ValidatedRecoveryVerifyInput:
+    """Strictly validate OpenAPI `RecoveryVerify` (`challenge_id`, 6-digit `code`)."""
+    if not isinstance(data, dict):
+        raise drf_exceptions.ValidationError(
+            {"non_field_errors": ["Expected a JSON object."]}
+        )
+
+    unknown = sorted(set(data.keys()) - RECOVERY_VERIFY_ALLOWED_FIELDS)
+    if unknown:
+        raise drf_exceptions.ValidationError(
+            {field: ["This field is not allowed."] for field in unknown}
+        )
+
+    errors: dict[str, list[str]] = {}
+    parsed_id: UUID | None = None
+    if "challenge_id" not in data:
+        errors["challenge_id"] = ["This field is required."]
+    else:
+        parsed_id = _parse_uuid_field(data.get("challenge_id"), "challenge_id", errors)
+
+    raw_code = data.get("code")
+    validated_code = ""
+    if "code" not in data:
+        errors["code"] = ["This field is required."]
+    elif (
+        not isinstance(raw_code, str)
+        or len(raw_code) != 6
+        or not raw_code.isascii()
+        or not raw_code.isdigit()
+    ):
+        errors["code"] = ["Recovery code must be exactly 6 digits."]
+    else:
+        validated_code = raw_code
+
+    if errors or parsed_id is None:
+        raise drf_exceptions.ValidationError(errors)
+
+    return ValidatedRecoveryVerifyInput(challenge_id=parsed_id, code=validated_code)
+
+
+def validate_recovery_reset_payload(data: Any) -> ValidatedRecoveryResetInput:
+    """Strictly validate OpenAPI `RecoveryReset` without trimming passwords."""
+    if not isinstance(data, dict):
+        raise drf_exceptions.ValidationError(
+            {"non_field_errors": ["Expected a JSON object."]}
+        )
+
+    unknown = sorted(set(data.keys()) - RECOVERY_RESET_ALLOWED_FIELDS)
+    if unknown:
+        raise drf_exceptions.ValidationError(
+            {field: ["This field is not allowed."] for field in unknown}
+        )
+
+    errors: dict[str, list[str]] = {}
+    raw_new = data.get("new_password")
+    raw_conf = data.get("password_confirmation")
+
+    validated_new = ""
+    if "new_password" not in data:
+        errors["new_password"] = ["This field is required."]
+    elif not isinstance(raw_new, str):
+        errors["new_password"] = ["New password must be a string."]
+    else:
+        try:
+            validated_new = validate_new_password(raw_new)
+        except AccountValidationError as exc:
+            errors["new_password"] = [exc.message]
+
+    if "password_confirmation" not in data:
+        errors["password_confirmation"] = ["This field is required."]
+    elif not isinstance(raw_conf, str):
+        errors["password_confirmation"] = ["Password confirmation must be a string."]
+    elif isinstance(raw_new, str) and raw_conf != raw_new:
+        errors["password_confirmation"] = ["Passwords do not match."]
+
+    if errors:
+        raise drf_exceptions.ValidationError(errors)
+
+    return ValidatedRecoveryResetInput(new_password=validated_new)
+
+
+def validate_recovery_cancel_payload(data: Any) -> ValidatedRecoveryCancelInput:
+    """Strictly validate OpenAPI `RecoveryCancel` (`challenge_id` only)."""
+    if not isinstance(data, dict):
+        raise drf_exceptions.ValidationError(
+            {"non_field_errors": ["Expected a JSON object."]}
+        )
+
+    unknown = sorted(set(data.keys()) - RECOVERY_CANCEL_ALLOWED_FIELDS)
+    if unknown:
+        raise drf_exceptions.ValidationError(
+            {field: ["This field is not allowed."] for field in unknown}
+        )
+
+    errors: dict[str, list[str]] = {}
+    parsed_id: UUID | None = None
+    if "challenge_id" not in data:
+        errors["challenge_id"] = ["This field is required."]
+    else:
+        parsed_id = _parse_uuid_field(data.get("challenge_id"), "challenge_id", errors)
+
+    if errors or parsed_id is None:
+        raise drf_exceptions.ValidationError(errors)
+
+    return ValidatedRecoveryCancelInput(challenge_id=parsed_id)
 
 
 def serialize_account(user: User) -> dict[str, str]:

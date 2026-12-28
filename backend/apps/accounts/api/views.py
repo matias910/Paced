@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from django.conf import settings
 from django.middleware.csrf import get_token
+from django.utils import timezone
 from rest_framework import exceptions as drf_exceptions
 from rest_framework import status
 from rest_framework.permissions import AllowAny
@@ -17,6 +19,10 @@ from apps.accounts.api.serializers import (
     serialize_account,
     validate_change_password_payload,
     validate_login_payload,
+    validate_recovery_cancel_payload,
+    validate_recovery_request_payload,
+    validate_recovery_reset_payload,
+    validate_recovery_verify_payload,
     validate_register_payload,
 )
 from apps.accounts.models import User
@@ -25,14 +31,32 @@ from apps.accounts.rate_limits import (
     CHANGE_PASSWORD_IP_POLICY,
     LOGIN_EMAIL_POLICY,
     LOGIN_IP_POLICY,
+    RECOVERY_EMAIL_POLICY,
+    RECOVERY_IP_POLICY,
+    RECOVERY_RESET_GRANT_POLICY,
+    RECOVERY_RESET_IP_POLICY,
+    RECOVERY_VERIFY_IP_POLICY,
     REGISTRATION_EMAIL_POLICY,
     REGISTRATION_IP_POLICY,
     RateBucketRequest,
     RateLimitConfigurationError,
+    RateLimitExceededError,
     RateScopeKind,
     reserve_rate_budget,
     settle_rate_bucket_reservation,
 )
+from apps.accounts.recovery import (
+    RECOVERY_CHALLENGE_TTL,
+    RECOVERY_RESEND_COOLDOWN,
+    RESET_GRANT_TTL,
+    RecoveryChallengeInvalidError,
+    ResetGrantInvalidError,
+    cancel_recovery_challenge,
+    consume_reset_grant_and_reset_password,
+    request_recovery_challenge,
+    verify_recovery_challenge,
+)
+from apps.accounts.recovery_crypto import RecoveryCryptoConfigurationError
 from apps.accounts.services import AccountValidationError, DuplicateEmailError
 from apps.accounts.sessions import (
     InvalidCurrentPasswordError,
@@ -56,7 +80,9 @@ from apps.core.common.api.errors import (
     AuthenticationRequiredAPIError,
     DataUnavailableAPIError,
     InvalidCredentialsAPIError,
+    RecoveryInvalidAPIError,
     RegistrationRejectedAPIError,
+    ResetGrantInvalidAPIError,
 )
 
 
@@ -226,6 +252,184 @@ class LogoutView(APIView):
         )
         expire_session_cookie(response)
         return response
+
+
+class RecoveryRequestView(EnforcePublicCsrfMixin, APIView):
+    """POST /api/v1/auth/recovery/request/ — Neutral real/decoy recovery request."""
+
+    authentication_classes: list[Any] = []
+    permission_classes = [AllowAny]
+
+    def post(self, request: Any) -> Response:
+        enforce_bounded_body(request)
+        validated = validate_recovery_request_payload(request.data)
+
+        client_ip = get_client_ip(request)
+        rate_requests: list[RateBucketRequest] = [
+            RateBucketRequest(RECOVERY_EMAIL_POLICY, validated.email),
+        ]
+        if client_ip:
+            rate_requests.append(RateBucketRequest(RECOVERY_IP_POLICY, client_ip))
+
+        try:
+            reserve_rate_budget(rate_requests)
+            result = request_recovery_challenge(email=validated.email)
+        except (RateLimitConfigurationError, RecoveryCryptoConfigurationError) as exc:
+            raise DataUnavailableAPIError() from exc
+
+        if result.cooldown_active:
+            remaining = max(
+                1,
+                math.ceil((result.resend_after - timezone.now()).total_seconds()),
+            )
+            raise RateLimitExceededError(retry_after_seconds=remaining)
+
+        detach_django_session_middleware(request)
+        return Response(
+            {
+                "challenge_id": str(result.challenge_id),
+                "expires_in_seconds": int(RECOVERY_CHALLENGE_TTL.total_seconds()),
+                "resend_after_seconds": int(RECOVERY_RESEND_COOLDOWN.total_seconds()),
+                "message": "If the account is eligible, a recovery code will be sent.",
+            },
+            status=status.HTTP_202_ACCEPTED,
+            headers={"Cache-Control": "no-store"},
+        )
+
+
+class RecoveryVerifyView(EnforcePublicCsrfMixin, APIView):
+    """POST /api/v1/auth/recovery/verify/ — Verify 6-digit code and issue grant."""
+
+    authentication_classes: list[Any] = []
+    permission_classes = [AllowAny]
+
+    def post(self, request: Any) -> Response:
+        enforce_bounded_body(request)
+        validated = validate_recovery_verify_payload(request.data)
+
+        client_ip = get_client_ip(request)
+        if client_ip:
+            try:
+                reserve_rate_budget(
+                    [RateBucketRequest(RECOVERY_VERIFY_IP_POLICY, client_ip)]
+                )
+            except RateLimitConfigurationError as exc:
+                raise DataUnavailableAPIError() from exc
+
+        try:
+            grant = verify_recovery_challenge(
+                challenge_id=validated.challenge_id,
+                code=validated.code,
+            )
+        except RecoveryCryptoConfigurationError as exc:
+            raise DataUnavailableAPIError() from exc
+        except RecoveryChallengeInvalidError as exc:
+            raise RecoveryInvalidAPIError() from exc
+
+        detach_django_session_middleware(request)
+        return Response(
+            {
+                "reset_grant": grant.raw_grant,
+                "expires_in_seconds": int(RESET_GRANT_TTL.total_seconds()),
+            },
+            status=status.HTTP_200_OK,
+            headers={"Cache-Control": "no-store"},
+        )
+
+
+class RecoveryResetView(EnforcePublicCsrfMixin, APIView):
+    """POST /api/v1/auth/recovery/reset/ — Consume X-Reset-Grant and reset password."""
+
+    authentication_classes: list[Any] = []
+    permission_classes = [AllowAny]
+
+    def post(self, request: Any) -> Response:
+        # Never allow reset grants in URL query parameters.
+        if any(
+            k in request.query_params
+            for k in ("reset_grant", "grant", "token", "X-Reset-Grant")
+        ):
+            raise drf_exceptions.ValidationError(
+                {
+                    "non_field_errors": [
+                        "Reset grants must be sent in the X-Reset-Grant header, "
+                        "never in URLs."
+                    ]
+                }
+            )
+
+        raw_grant = str(request.META.get("HTTP_X_RESET_GRANT", "")).strip()
+        if not raw_grant:
+            raise ResetGrantInvalidAPIError()
+
+        enforce_bounded_body(request)
+        validated = validate_recovery_reset_payload(request.data)
+
+        client_ip = get_client_ip(request)
+        rate_requests: list[RateBucketRequest] = [
+            RateBucketRequest(RECOVERY_RESET_GRANT_POLICY, raw_grant),
+        ]
+        if client_ip:
+            rate_requests.append(RateBucketRequest(RECOVERY_RESET_IP_POLICY, client_ip))
+
+        try:
+            reserve_rate_budget(rate_requests)
+            consume_reset_grant_and_reset_password(
+                raw_grant=raw_grant,
+                new_password=validated.new_password,
+            )
+        except (RateLimitConfigurationError, RecoveryCryptoConfigurationError) as exc:
+            raise DataUnavailableAPIError() from exc
+        except ResetGrantInvalidError as exc:
+            raise ResetGrantInvalidAPIError() from exc
+        except AccountValidationError as exc:
+            raise drf_exceptions.ValidationError(
+                {"new_password": [exc.message]}
+            ) from exc
+
+        # If the browser holds a current session cookie (even for an unrelated user),
+        # clear only that current browser session so the browser signs out cleanly.
+        current_session_key = request.COOKIES.get(settings.SESSION_COOKIE_NAME)
+        if current_session_key:
+            logout_current_session(session_key=current_session_key)
+
+        detach_django_session_middleware(request)
+        rotate_csrf_for_response(request)
+
+        response = Response(
+            status=status.HTTP_204_NO_CONTENT,
+            headers={"Cache-Control": "no-store"},
+        )
+        expire_session_cookie(response)
+        return response
+
+
+class RecoveryCancelView(EnforcePublicCsrfMixin, APIView):
+    """POST /api/v1/auth/recovery/cancel/ — Neutral challenge & grant cancel."""
+
+    authentication_classes: list[Any] = []
+    permission_classes = [AllowAny]
+
+    def post(self, request: Any) -> Response:
+        enforce_bounded_body(request)
+        validated = validate_recovery_cancel_payload(request.data)
+
+        client_ip = get_client_ip(request)
+        if client_ip:
+            try:
+                reserve_rate_budget(
+                    [RateBucketRequest(RECOVERY_VERIFY_IP_POLICY, client_ip)]
+                )
+            except RateLimitConfigurationError as exc:
+                raise DataUnavailableAPIError() from exc
+
+        cancel_recovery_challenge(challenge_id=validated.challenge_id)
+
+        detach_django_session_middleware(request)
+        return Response(
+            status=status.HTTP_204_NO_CONTENT,
+            headers={"Cache-Control": "no-store"},
+        )
 
 
 class AccountView(APIView):

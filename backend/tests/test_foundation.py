@@ -36,6 +36,22 @@ def test_configured_account_models_and_csrf_route_only():
     assert resolver.resolve("/api/v1/auth/register/").url_name == "auth-register"
     assert resolver.resolve("/api/v1/auth/login/").url_name == "auth-login"
     assert resolver.resolve("/api/v1/auth/logout/").url_name == "auth-logout"
+    assert (
+        resolver.resolve("/api/v1/auth/recovery/request/").url_name
+        == "auth-recovery-request"
+    )
+    assert (
+        resolver.resolve("/api/v1/auth/recovery/verify/").url_name
+        == "auth-recovery-verify"
+    )
+    assert (
+        resolver.resolve("/api/v1/auth/recovery/reset/").url_name
+        == "auth-recovery-reset"
+    )
+    assert (
+        resolver.resolve("/api/v1/auth/recovery/cancel/").url_name
+        == "auth-recovery-cancel"
+    )
     assert resolver.resolve("/api/v1/account/").url_name == "account"
     assert (
         resolver.resolve("/api/v1/account/change-password/").url_name
@@ -47,6 +63,10 @@ def test_configured_account_models_and_csrf_route_only():
         "auth-register",
         "auth-login",
         "auth-logout",
+        "auth-recovery-request",
+        "auth-recovery-verify",
+        "auth-recovery-reset",
+        "auth-recovery-cancel",
         "account",
         "account-change-password",
     }
