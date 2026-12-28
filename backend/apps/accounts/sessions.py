@@ -1044,3 +1044,150 @@ def change_account_password(
         new_auth_epoch=new_epoch,
         revoked_session_count=len(locked_meta_keys),
     )
+
+
+@dataclass(frozen=True, slots=True)
+class AccountDeletionResult:
+    """Result of atomic, irreversible account deletion."""
+
+    deleted_user_id: UUID
+    deleted_session_count: int
+
+
+def delete_account_permanently(
+    *,
+    session_key: str,
+    current_password: str,
+    now_fn: Callable[[], datetime] = timezone.now,
+    before_commit_hook: Callable[[], None] | None = None,
+) -> AccountDeletionResult:
+    """Atomically verify the caller's session and current password under an
+    exclusive account-security fence, then irreversibly delete ALL currently
+    existing owned records in canonical lock order:
+      Rank 1:  `account_security` + `users` (`FOR UPDATE`)
+      Rank 2a: `django_session` (`ORDER BY session_key ASC FOR UPDATE`)
+      Rank 2b: `authenticated_sessions` (`ORDER BY session_key ASC FOR UPDATE`)
+
+    Currently deleted tables (Phase 06.2 A09 scope):
+      - `django_session` (all native sessions owned by `user_id`)
+      - `authenticated_sessions`
+      - `recovery_mail_outbox` (scrubbed & deleted for `user_id`'s challenges)
+      - `reset_grants`
+      - `recovery_challenges`
+      - `auth_rate_buckets` (rows owned by `user_id`; shared IP buckets expire by TTL)
+      - `account_security`
+      - `users`
+
+    Domain cleanup gate note:
+      Future domain tables (categories, tasks, segments, reminders, idempotency
+      introduced in Phase 06.3+) MUST register explicit owner-scoped deletion
+      steps inside this transaction before shipping.
+    """
+    if (
+        not isinstance(current_password, str)
+        or not current_password
+        or "\x00" in current_password
+        or len(current_password) > PASSWORD_MAX_LENGTH
+    ):
+        raise InvalidCurrentPasswordError("Current password is incorrect.")
+
+    with transaction.atomic():
+        # Rank 1 (FOR UPDATE OF sec, u) -> Rank 2a/2b (caller session FOR UPDATE).
+        auth_ctx, _, _ = _lock_and_validate_session(
+            session_key=session_key,
+            session_lock_mode="FOR UPDATE",
+            account_lock_mode="FOR UPDATE",
+            now_fn=now_fn,
+        )
+        user_id = auth_ctx.user_id
+
+        with connection.cursor() as cur:
+            cur.execute("SELECT password FROM users WHERE id = %s", (user_id,))
+            pwd_row = cur.fetchone()
+            if pwd_row is None:
+                raise SessionAuthenticationError("Account does not exist.")
+            locked_password_hash = str(pwd_row[0])
+
+            # Read-only password check under exclusive account fence.
+            if not check_password(current_password, locked_password_hash):
+                raise InvalidCurrentPasswordError("Current password is incorrect.")
+
+            # 1. Lock and delete ALL native + mapped sessions (Rank 2a -> Rank 2b).
+            cur.execute(
+                """
+                SELECT session_key
+                FROM authenticated_sessions
+                WHERE user_id = %s
+                ORDER BY session_key ASC
+                """,
+                (user_id,),
+            )
+            candidate_keys = [str(row[0]) for row in cur.fetchall()]
+            locked_meta_keys: list[str] = []
+            if candidate_keys:
+                cur.execute(
+                    """
+                    SELECT session_key
+                    FROM django_session
+                    WHERE session_key = ANY(%s::varchar[])
+                    ORDER BY session_key ASC
+                    FOR UPDATE
+                    """,
+                    (candidate_keys,),
+                )
+                locked_native_keys = [str(row[0]) for row in cur.fetchall()]
+
+                cur.execute(
+                    """
+                    SELECT session_key
+                    FROM authenticated_sessions
+                    WHERE user_id = %s
+                    ORDER BY session_key ASC
+                    FOR UPDATE
+                    """,
+                    (user_id,),
+                )
+                locked_meta_keys = [str(row[0]) for row in cur.fetchall()]
+
+                if locked_native_keys:
+                    cur.execute(
+                        (
+                            "DELETE FROM django_session "
+                            "WHERE session_key = ANY(%s::varchar[])"
+                        ),
+                        (locked_native_keys,),
+                    )
+                if locked_meta_keys:
+                    cur.execute(
+                        "DELETE FROM authenticated_sessions WHERE user_id = %s",
+                        (user_id,),
+                    )
+
+            # 2. Delete owned recovery outbox, reset grants, and recovery challenges.
+            cur.execute(
+                """
+                DELETE FROM recovery_mail_outbox o
+                USING recovery_challenges c
+                WHERE o.challenge_id = c.id AND c.user_id = %s
+                """,
+                (user_id,),
+            )
+            cur.execute("DELETE FROM reset_grants WHERE user_id = %s", (user_id,))
+            cur.execute(
+                "DELETE FROM recovery_challenges WHERE user_id = %s", (user_id,)
+            )
+
+            # 3. Delete directly account-linked rate buckets (IP buckets TTL out).
+            cur.execute("DELETE FROM auth_rate_buckets WHERE user_id = %s", (user_id,))
+
+            # 4. Delete account_security and finally users row.
+            cur.execute("DELETE FROM account_security WHERE user_id = %s", (user_id,))
+            cur.execute("DELETE FROM users WHERE id = %s", (user_id,))
+
+        if before_commit_hook is not None:
+            before_commit_hook()
+
+    return AccountDeletionResult(
+        deleted_user_id=user_id,
+        deleted_session_count=len(locked_meta_keys),
+    )

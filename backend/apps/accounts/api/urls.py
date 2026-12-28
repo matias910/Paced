@@ -6,6 +6,7 @@ from apps.accounts.api.views import (
     AccountView,
     ChangePasswordView,
     CsrfBootstrapView,
+    DeleteAccountView,
     LoginView,
     LogoutView,
     RecoveryCancelView,
@@ -46,4 +47,5 @@ urlpatterns = [
         ChangePasswordView.as_view(),
         name="account-change-password",
     ),
+    path("account/delete/", DeleteAccountView.as_view(), name="account-delete"),
 ]

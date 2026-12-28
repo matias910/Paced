@@ -18,6 +18,7 @@ from apps.accounts.api.serializers import (
     enforce_bounded_body,
     serialize_account,
     validate_change_password_payload,
+    validate_delete_account_payload,
     validate_login_payload,
     validate_recovery_cancel_payload,
     validate_recovery_request_payload,
@@ -29,6 +30,8 @@ from apps.accounts.models import User
 from apps.accounts.rate_limits import (
     CHANGE_PASSWORD_ACCOUNT_POLICY,
     CHANGE_PASSWORD_IP_POLICY,
+    DELETE_ACCOUNT_IP_POLICY,
+    DELETE_ACCOUNT_POLICY,
     LOGIN_EMAIL_POLICY,
     LOGIN_IP_POLICY,
     RECOVERY_EMAIL_POLICY,
@@ -63,6 +66,7 @@ from apps.accounts.sessions import (
     SessionAuthenticationError,
     authorized_session,
     change_account_password,
+    delete_account_permanently,
     issue_authenticated_session,
     logout_current_session,
     register_account_with_session,
@@ -519,6 +523,60 @@ class ChangePasswordView(APIView):
         account_settlement = reservation.settlements_by_scope.get(RateScopeKind.ACCOUNT)
         if account_settlement is not None:
             settle_rate_bucket_reservation(account_settlement)
+
+        detach_django_session_middleware(request)
+        rotate_csrf_for_response(request)
+
+        response = Response(
+            status=status.HTTP_204_NO_CONTENT,
+            headers={"Cache-Control": "no-store"},
+        )
+        expire_session_cookie(response)
+        return response
+
+
+class DeleteAccountView(APIView):
+    """POST /api/v1/account/delete/ — Irreversibly delete authenticated account."""
+
+    def post(self, request: Any) -> Response:
+        auth_session = request.auth
+        if auth_session is None:
+            raise AuthenticationRequiredAPIError()
+
+        enforce_bounded_body(request)
+        validated = validate_delete_account_payload(request.data)
+
+        client_ip = get_client_ip(request)
+        rate_requests: list[RateBucketRequest] = [
+            RateBucketRequest(
+                policy=DELETE_ACCOUNT_POLICY,
+                raw_identifier=str(auth_session.user_id),
+                user_id=auth_session.user_id,
+            ),
+        ]
+        if client_ip:
+            rate_requests.append(
+                RateBucketRequest(
+                    policy=DELETE_ACCOUNT_IP_POLICY,
+                    raw_identifier=client_ip,
+                )
+            )
+        try:
+            reserve_rate_budget(rate_requests)
+        except RateLimitConfigurationError as exc:
+            raise DataUnavailableAPIError() from exc
+
+        try:
+            delete_account_permanently(
+                session_key=auth_session.session_key,
+                current_password=validated.current_password,
+            )
+        except InvalidCurrentPasswordError as exc:
+            raise drf_exceptions.ValidationError(
+                {"current_password": [str(exc)]}
+            ) from exc
+        except SessionAuthenticationError as exc:
+            raise AuthenticationRequiredAPIError() from exc
 
         detach_django_session_middleware(request)
         rotate_csrf_for_response(request)

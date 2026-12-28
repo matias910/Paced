@@ -57,6 +57,7 @@ def test_configured_account_models_and_csrf_route_only():
         resolver.resolve("/api/v1/account/change-password/").url_name
         == "account-change-password"
     )
+    assert resolver.resolve("/api/v1/account/delete/").url_name == "account-delete"
     mounted_names = {pattern.name for pattern in resolver.url_patterns[0].url_patterns}
     assert mounted_names == {
         "auth-csrf",
@@ -69,6 +70,7 @@ def test_configured_account_models_and_csrf_route_only():
         "auth-recovery-cancel",
         "account",
         "account-change-password",
+        "account-delete",
     }
 
 

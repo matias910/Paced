@@ -9,11 +9,13 @@ import TextLink from "../../components/ui/TextLink.jsx";
 import ThemeSwitcher from "../../components/ui/ThemeSwitcher.jsx";
 import { isCsrfFailedError } from "../../services/api/errors.js";
 import ChangePasswordModal from "./ChangePasswordModal.jsx";
+import DeleteAccountModal from "./DeleteAccountModal.jsx";
 
 export default function MyAccountPage() {
   const { account, logout } = useAuth();
   const navigate = useNavigate();
   const [isChangePasswordOpen, setIsChangePasswordOpen] = useState(false);
+  const [isDeleteAccountOpen, setIsDeleteAccountOpen] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState(null);
 
@@ -159,7 +161,7 @@ export default function MyAccountPage() {
           </div>
         </section>
 
-        {/* Delete account (deferred to A09 — honest unavailable status) */}
+        {/* Delete account */}
         <section
           aria-labelledby="delete-account-heading"
           className="flex flex-col gap-3 rounded-[var(--radius-lg)] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-6 shadow-[var(--shadow-low)]"
@@ -172,14 +174,17 @@ export default function MyAccountPage() {
               Delete account
             </h2>
             <p className="m-0 text-[14px] leading-[20px] text-[var(--color-text-secondary)]">
-              Permanently delete your account and its associated data. Account
-              deletion will be enabled in A09.
+              Permanently delete your account and its associated data.
             </p>
           </div>
           <div>
-            <Button variant="secondary" disabled>
+            <button
+              type="button"
+              onClick={() => setIsDeleteAccountOpen(true)}
+              className="inline-flex h-[40px] cursor-pointer items-center justify-center rounded-[var(--radius-md)] border-0 bg-[var(--color-status-error-bg)] px-4 text-[14px] leading-[20px] font-medium text-[var(--color-status-error-text)] transition-opacity duration-150 hover:opacity-90"
+            >
               Delete account
-            </Button>
+            </button>
           </div>
         </section>
       </main>
@@ -187,6 +192,10 @@ export default function MyAccountPage() {
       <ChangePasswordModal
         isOpen={isChangePasswordOpen}
         onClose={() => setIsChangePasswordOpen(false)}
+      />
+      <DeleteAccountModal
+        isOpen={isDeleteAccountOpen}
+        onClose={() => setIsDeleteAccountOpen(false)}
       />
     </div>
   );

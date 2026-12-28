@@ -273,6 +273,13 @@ DELETE_ACCOUNT_POLICY = RateBucketPolicy(
     window=timedelta(minutes=15),
     backoff=timedelta(minutes=15),
 )
+DELETE_ACCOUNT_IP_POLICY = RateBucketPolicy(
+    operation=RateOperation.DELETE_ACCOUNT,
+    scope_kind=RateScopeKind.IP_DIGEST,
+    limit=30,
+    window=timedelta(minutes=15),
+    backoff=timedelta(minutes=15),
+)
 
 
 def _load_validated_hmac_keys() -> tuple[bytes, str, tuple[bytes, ...]]:

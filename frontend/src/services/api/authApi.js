@@ -161,3 +161,19 @@ export async function cancelRecovery({ challengeId, signal }) {
     requireCsrf: true,
   });
 }
+
+export async function deleteAccount({
+  currentPassword,
+  confirmIrreversible,
+  signal,
+}) {
+  await apiRequest("/account/delete/", {
+    method: "POST",
+    body: {
+      current_password: currentPassword,
+      confirm_irreversible: confirmIrreversible,
+    },
+    signal,
+    requireCsrf: true,
+  });
+}
