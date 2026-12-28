@@ -1,6 +1,10 @@
 import { Navigate, useLocation } from "react-router-dom";
-import { AUTH_STATUS, useAuth } from "../providers/AuthProvider.jsx";
+import AlertBanner from "../../components/ui/AlertBanner.jsx";
+import Button from "../../components/ui/Button.jsx";
+import PacedBrandMark from "../../components/ui/PacedBrandMark.jsx";
+import ThemeSwitcher from "../../components/ui/ThemeSwitcher.jsx";
 import { resolveSafeReturnPath } from "../../utils/safeRedirect.js";
+import { AUTH_STATUS, useAuth } from "../providers/AuthProvider.jsx";
 
 export default function ProtectedRoute({ children }) {
   const { status, unavailableError, verifySession } = useAuth();
@@ -8,24 +12,39 @@ export default function ProtectedRoute({ children }) {
 
   if (status === AUTH_STATUS.INITIALIZING) {
     return (
-      <main>
-        <p role="status">Verifying your session...</p>
+      <main className="flex min-h-screen flex-col items-center justify-center bg-[var(--color-bg-default)] px-6 text-[var(--color-text-primary)]">
+        <p
+          role="status"
+          className="m-0 text-[14px] leading-[20px] text-[var(--color-text-secondary)]"
+        >
+          Verifying your session...
+        </p>
       </main>
     );
   }
 
   if (status === AUTH_STATUS.UNAVAILABLE) {
     return (
-      <main>
-        <h1>Unable to verify session</h1>
-        <p role="alert">
-          {unavailableError?.message ||
-            "The server could not be reached. Your session status is unknown."}
-        </p>
-        <button type="button" onClick={() => verifySession({ silent: false })}>
-          Retry verification
-        </button>
-      </main>
+      <div className="flex min-h-screen flex-col bg-[var(--color-bg-default)] text-[var(--color-text-primary)]">
+        <header className="flex w-full items-center justify-between px-6 py-5 sm:px-8">
+          <PacedBrandMark />
+          <ThemeSwitcher />
+        </header>
+        <main className="flex flex-1 flex-col items-center justify-center px-6">
+          <div className="flex w-full max-w-[400px] flex-col gap-4 rounded-[var(--radius-lg)] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-6 shadow-[var(--shadow-low)]">
+            <h1 className="m-0 text-[20px] leading-[28px] font-semibold text-[var(--color-text-primary)]">
+              Unable to verify session
+            </h1>
+            <AlertBanner tone="error">
+              {unavailableError?.message ||
+                "The server could not be reached. Your session status is unknown."}
+            </AlertBanner>
+            <Button onClick={() => verifySession({ silent: false })} fullWidth>
+              Retry verification
+            </Button>
+          </div>
+        </main>
+      </div>
     );
   }
 

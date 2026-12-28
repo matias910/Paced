@@ -26,7 +26,15 @@ export default [
     },
   },
   {
-    files: ["*.config.js", "e2e/**/*.js"],
+    files: ["public/**/*.js"],
+    languageOptions: { globals: globals.browser },
+  },
+  {
+    files: ["*.config.js"],
     languageOptions: { globals: globals.node },
+  },
+  {
+    files: ["e2e/**/*.js"],
+    languageOptions: { globals: { ...globals.node, ...globals.browser } },
   },
 ];

@@ -1,12 +1,14 @@
 import { useState } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { AUTH_STATUS, useAuth } from "../../app/providers/AuthProvider.jsx";
+import AlertBanner from "../../components/ui/AlertBanner.jsx";
 import { resolveSafeReturnPath } from "../../utils/safeRedirect.js";
+import AuthLayout from "./AuthLayout.jsx";
 import LoginForm from "./LoginForm.jsx";
 import RegisterForm from "./RegisterForm.jsx";
 
 export default function AuthPage() {
-  const { status, unavailableError, logoutNotice, verifySession } = useAuth();
+  const { status, logoutNotice } = useAuth();
   const [mode, setMode] = useState("login");
   const location = useLocation();
   const navigate = useNavigate();
@@ -15,9 +17,14 @@ export default function AuthPage() {
 
   if (status === AUTH_STATUS.INITIALIZING) {
     return (
-      <main>
-        <p role="status">Verifying your session...</p>
-      </main>
+      <AuthLayout>
+        <p
+          role="status"
+          className="m-0 text-[14px] leading-[20px] text-[var(--color-text-secondary)]"
+        >
+          Verifying your session...
+        </p>
+      </AuthLayout>
     );
   }
 
@@ -30,52 +37,26 @@ export default function AuthPage() {
   };
 
   return (
-    <main>
-      <h1>
-        {mode === "login" ? "Sign in to Paced" : "Create your Paced account"}
-      </h1>
+    <AuthLayout>
+      <div className="flex flex-col gap-4">
+        {logoutNotice ? (
+          <AlertBanner tone="warning" role="status">
+            {logoutNotice}
+          </AlertBanner>
+        ) : null}
 
-      {status === AUTH_STATUS.UNAVAILABLE ? (
-        <section aria-label="Backend status">
-          <p role="alert">
-            {unavailableError?.message ||
-              "Unable to verify your existing session with the server."}
-          </p>
-          <button
-            type="button"
-            onClick={() => verifySession({ silent: false })}
-          >
-            Retry session check
-          </button>
-        </section>
-      ) : null}
-
-      {logoutNotice ? <p role="status">{logoutNotice}</p> : null}
-
-      <div role="tablist" aria-label="Authentication mode">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mode === "login"}
-          onClick={() => setMode("login")}
-        >
-          Sign in
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mode === "register"}
-          onClick={() => setMode("register")}
-        >
-          Register
-        </button>
+        {mode === "login" ? (
+          <LoginForm
+            onSuccess={handleAuthSuccess}
+            onSwitchToRegister={() => setMode("register")}
+          />
+        ) : (
+          <RegisterForm
+            onSuccess={handleAuthSuccess}
+            onSwitchToLogin={() => setMode("login")}
+          />
+        )}
       </div>
-
-      {mode === "login" ? (
-        <LoginForm onSuccess={handleAuthSuccess} />
-      ) : (
-        <RegisterForm onSuccess={handleAuthSuccess} />
-      )}
-    </main>
+    </AuthLayout>
   );
 }
