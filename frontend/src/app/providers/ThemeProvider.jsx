@@ -90,6 +90,13 @@ export function ThemeProvider({ children }) {
         : THEME_PREFERENCE.SYSTEM;
 
     setPreferenceState(valid);
+    if (typeof document !== "undefined") {
+      const root = document.documentElement;
+      root.classList.add("paced-theme-transition");
+      window.setTimeout(() => {
+        root.classList.remove("paced-theme-transition");
+      }, 300);
+    }
     try {
       if (valid === THEME_PREFERENCE.SYSTEM) {
         window.localStorage.removeItem(THEME_STORAGE_KEY);

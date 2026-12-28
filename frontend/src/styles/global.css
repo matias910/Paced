@@ -56,6 +56,17 @@
     cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
+.paced-theme-transition,
+.paced-theme-transition *,
+.paced-theme-transition *::before,
+.paced-theme-transition *::after {
+  transition:
+    background-color var(--motion-default) ease,
+    color var(--motion-default) ease,
+    border-color var(--motion-default) ease,
+    box-shadow var(--motion-default) ease !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
