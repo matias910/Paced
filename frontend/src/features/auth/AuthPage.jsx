@@ -5,6 +5,7 @@ import AlertBanner from "../../components/ui/AlertBanner.jsx";
 import { resolveSafeReturnPath } from "../../utils/safeRedirect.js";
 import AuthLayout from "./AuthLayout.jsx";
 import LoginForm from "./LoginForm.jsx";
+import RecoveryFlow from "./RecoveryFlow.jsx";
 import RegisterForm from "./RegisterForm.jsx";
 
 export default function AuthPage() {
@@ -49,12 +50,15 @@ export default function AuthPage() {
           <LoginForm
             onSuccess={handleAuthSuccess}
             onSwitchToRegister={() => setMode("register")}
+            onSwitchToRecovery={() => setMode("recovery")}
           />
-        ) : (
+        ) : mode === "register" ? (
           <RegisterForm
             onSuccess={handleAuthSuccess}
             onSwitchToLogin={() => setMode("login")}
           />
+        ) : (
+          <RecoveryFlow onBackToLogin={() => setMode("login")} />
         )}
       </div>
     </AuthLayout>

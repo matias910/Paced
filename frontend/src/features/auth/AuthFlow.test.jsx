@@ -176,16 +176,20 @@ describe("React authentication lifecycle, Figma UI, and theme", () => {
     fireEvent.click(screen.getByRole("button", { name: "Hide Password" }));
     expect(passwordInput).toHaveAttribute("type", "password");
 
-    // Honest Forgot password? notice (A08)
+    // Forgot password? opens the recovery flow and can return to Login
     fireEvent.click(screen.getByRole("button", { name: "Forgot password?" }));
     expect(
-      screen.getByText(/Password recovery is not available yet/i),
+      screen.getByRole("heading", { name: "Forgot your password?", level: 1 }),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Back to log in" }));
+    expect(
+      screen.getByRole("heading", { name: "Welcome back.", level: 1 }),
     ).toBeVisible();
 
     fireEvent.change(screen.getByLabelText("Email address"), {
       target: { value: "matias@example.com" },
     });
-    fireEvent.change(passwordInput, {
+    fireEvent.change(screen.getByLabelText("Password"), {
       target: { value: "wrong-password-12345" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Log in" }));
@@ -196,7 +200,7 @@ describe("React authentication lifecycle, Figma UI, and theme", () => {
       );
     });
 
-    fireEvent.change(passwordInput, {
+    fireEvent.change(screen.getByLabelText("Password"), {
       target: { value: "  correct-pass!@#123  " },
     });
     fireEvent.click(screen.getByRole("button", { name: "Log in" }));
