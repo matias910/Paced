@@ -97,7 +97,7 @@ export async function bootstrapCsrf({ signal } = {}) {
 
 export async function apiRequest(
   path,
-  { method = "GET", body, signal, requireCsrf } = {},
+  { method = "GET", body, headers: extraHeaders, signal, requireCsrf } = {},
 ) {
   const normalizedMethod = method.toUpperCase();
   const needsCsrf =
@@ -112,6 +112,7 @@ export async function apiRequest(
 
   const headers = {
     Accept: "application/json",
+    ...(extraHeaders || {}),
   };
   if (body !== undefined) {
     headers["Content-Type"] = "application/json";

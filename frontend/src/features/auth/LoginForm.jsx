@@ -12,10 +12,13 @@ import {
   isRateLimitError,
 } from "../../services/api/errors.js";
 
-export default function LoginForm({ onSuccess, onSwitchToRegister }) {
+export default function LoginForm({
+  onSuccess,
+  onSwitchToRegister,
+  onSwitchToRecovery,
+}) {
   const { login } = useAuth();
   const [formError, setFormError] = useState(null);
-  const [showRecoveryNotice, setShowRecoveryNotice] = useState(false);
 
   const {
     register: registerField,
@@ -134,19 +137,8 @@ export default function LoginForm({ onSuccess, onSwitchToRegister }) {
           })}
         />
 
-        <div className="flex flex-col items-start gap-2">
-          <TextLink
-            aria-expanded={showRecoveryNotice}
-            onClick={() => setShowRecoveryNotice((prev) => !prev)}
-          >
-            Forgot password?
-          </TextLink>
-          {showRecoveryNotice ? (
-            <AlertBanner tone="info">
-              Password recovery is not available yet. It will be enabled in an
-              upcoming update (A08).
-            </AlertBanner>
-          ) : null}
+        <div>
+          <TextLink onClick={onSwitchToRecovery}>Forgot password?</TextLink>
         </div>
 
         <Button type="submit" fullWidth disabled={isSubmitting}>

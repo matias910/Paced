@@ -101,3 +101,63 @@ export async function changePasswordAccount({
     signal,
   });
 }
+
+export async function requestRecovery({ email, signal }) {
+  const data = await apiRequest("/auth/recovery/request/", {
+    method: "POST",
+    body: { email },
+    signal,
+    requireCsrf: true,
+  });
+  return {
+    challengeId: data.challenge_id,
+    expiresInSeconds: data.expires_in_seconds,
+    resendAfterSeconds: data.resend_after_seconds,
+    message: data.message,
+  };
+}
+
+export async function verifyRecovery({ challengeId, code, signal }) {
+  const data = await apiRequest("/auth/recovery/verify/", {
+    method: "POST",
+    body: {
+      challenge_id: challengeId,
+      code,
+    },
+    signal,
+    requireCsrf: true,
+  });
+  return {
+    resetGrant: data.reset_grant,
+    expiresInSeconds: data.expires_in_seconds,
+  };
+}
+
+export async function resetRecoveryPassword({
+  resetGrant,
+  newPassword,
+  passwordConfirmation,
+  signal,
+}) {
+  await apiRequest("/auth/recovery/reset/", {
+    method: "POST",
+    headers: {
+      "X-Reset-Grant": resetGrant,
+    },
+    body: {
+      new_password: newPassword,
+      password_confirmation: passwordConfirmation,
+    },
+    signal,
+    requireCsrf: true,
+  });
+}
+
+export async function cancelRecovery({ challengeId, signal }) {
+  await apiRequest("/auth/recovery/cancel/", {
+    method: "POST",
+    body: { challenge_id: challengeId },
+    signal,
+    requireCsrf: true,
+  });
+}
