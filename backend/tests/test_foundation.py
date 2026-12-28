@@ -26,6 +26,9 @@ def test_configured_account_models_and_csrf_route_only():
         "AccountSecurity",
         "AuthenticatedSession",
         "AuthRateBucket",
+        "RecoveryChallenge",
+        "ResetGrant",
+        "RecoveryMailOutbox",
     }
 
     resolver = get_resolver()

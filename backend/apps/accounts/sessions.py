@@ -51,6 +51,7 @@ from django.utils import timezone
 from django.utils.crypto import constant_time_compare
 
 from apps.accounts.models import AccountSecurity, AuthenticatedSession, User
+from apps.accounts.recovery import revoke_user_recovery_state_in_tx
 from apps.accounts.services import (
     INITIAL_AUTH_EPOCH,
     PASSWORD_MAX_LENGTH,
@@ -830,6 +831,9 @@ def revoke_all_user_sessions(
             assert ep_row is not None
             new_epoch = int(ep_row[0])
 
+            # Revoke any active recovery challenges, reset grants, and outbox rows.
+            revoke_user_recovery_state_in_tx(user_id=user_id, now=now)
+
             # Discover candidate session keys without locking metadata yet.
             # Rank 1 FOR UPDATE guarantees no new sessions can be issued for user_id.
             cur.execute(
@@ -972,6 +976,9 @@ def change_account_password(
             ep_row = cur.fetchone()
             assert ep_row is not None
             new_epoch = int(ep_row[0])
+
+            # Revoke any active recovery challenges, reset grants, and outbox rows.
+            revoke_user_recovery_state_in_tx(user_id=auth_ctx.user_id, now=now)
 
             # Discover ALL session keys for this account (Rank 1 FOR UPDATE prevents
             # concurrent issuance while we lock and revoke).
