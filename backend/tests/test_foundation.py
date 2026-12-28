@@ -34,6 +34,10 @@ def test_configured_account_models_and_csrf_route_only():
     assert resolver.resolve("/api/v1/auth/login/").url_name == "auth-login"
     assert resolver.resolve("/api/v1/auth/logout/").url_name == "auth-logout"
     assert resolver.resolve("/api/v1/account/").url_name == "account"
+    assert (
+        resolver.resolve("/api/v1/account/change-password/").url_name
+        == "account-change-password"
+    )
     mounted_names = {pattern.name for pattern in resolver.url_patterns[0].url_patterns}
     assert mounted_names == {
         "auth-csrf",
@@ -41,6 +45,7 @@ def test_configured_account_models_and_csrf_route_only():
         "auth-login",
         "auth-logout",
         "account",
+        "account-change-password",
     }
 
 

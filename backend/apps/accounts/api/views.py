@@ -6,6 +6,7 @@ from typing import Any
 
 from django.conf import settings
 from django.middleware.csrf import get_token
+from rest_framework import exceptions as drf_exceptions
 from rest_framework import status
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
@@ -14,11 +15,14 @@ from rest_framework.views import APIView
 from apps.accounts.api.serializers import (
     enforce_bounded_body,
     serialize_account,
+    validate_change_password_payload,
     validate_login_payload,
     validate_register_payload,
 )
 from apps.accounts.models import User
 from apps.accounts.rate_limits import (
+    CHANGE_PASSWORD_ACCOUNT_POLICY,
+    CHANGE_PASSWORD_IP_POLICY,
     LOGIN_EMAIL_POLICY,
     LOGIN_IP_POLICY,
     REGISTRATION_EMAIL_POLICY,
@@ -29,10 +33,12 @@ from apps.accounts.rate_limits import (
     reserve_rate_budget,
     settle_rate_bucket_reservation,
 )
-from apps.accounts.services import DuplicateEmailError
+from apps.accounts.services import AccountValidationError, DuplicateEmailError
 from apps.accounts.sessions import (
+    InvalidCurrentPasswordError,
     SessionAuthenticationError,
     authorized_session,
+    change_account_password,
     issue_authenticated_session,
     logout_current_session,
     register_account_with_session,
@@ -253,4 +259,69 @@ class AccountView(APIView):
                 session_key=renewed.session_key,
                 expires_at=renewed.idle_expires_at,
             )
+        return response
+
+
+class ChangePasswordView(APIView):
+    """POST /api/v1/account/change-password/ — Replace password and revoke sessions."""
+
+    def post(self, request: Any) -> Response:
+        auth_session = request.auth
+        if auth_session is None:
+            raise AuthenticationRequiredAPIError()
+
+        enforce_bounded_body(request)
+        validated = validate_change_password_payload(request.data)
+
+        # Rank 0: Independently committed atomic rate-budget reservation BEFORE hashing.
+        client_ip = get_client_ip(request)
+        rate_requests: list[RateBucketRequest] = [
+            RateBucketRequest(
+                policy=CHANGE_PASSWORD_ACCOUNT_POLICY,
+                raw_identifier=str(auth_session.user_id),
+                user_id=auth_session.user_id,
+            ),
+        ]
+        if client_ip:
+            rate_requests.append(
+                RateBucketRequest(
+                    policy=CHANGE_PASSWORD_IP_POLICY,
+                    raw_identifier=client_ip,
+                )
+            )
+        try:
+            reservation = reserve_rate_budget(rate_requests)
+        except RateLimitConfigurationError as exc:
+            raise DataUnavailableAPIError() from exc
+
+        try:
+            change_account_password(
+                session_key=auth_session.session_key,
+                current_password=validated.current_password,
+                new_password=validated.new_password,
+            )
+        except InvalidCurrentPasswordError as exc:
+            raise drf_exceptions.ValidationError(
+                {"current_password": [str(exc)]}
+            ) from exc
+        except AccountValidationError as exc:
+            raise drf_exceptions.ValidationError(
+                {"new_password": [exc.message]}
+            ) from exc
+        except SessionAuthenticationError as exc:
+            raise AuthenticationRequiredAPIError() from exc
+
+        # Successful password change settles this request's account failure budget.
+        account_settlement = reservation.settlements_by_scope.get(RateScopeKind.ACCOUNT)
+        if account_settlement is not None:
+            settle_rate_bucket_reservation(account_settlement)
+
+        detach_django_session_middleware(request)
+        rotate_csrf_for_response(request)
+
+        response = Response(
+            status=status.HTTP_204_NO_CONTENT,
+            headers={"Cache-Control": "no-store"},
+        )
+        expire_session_cookie(response)
         return response

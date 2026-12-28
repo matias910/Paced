@@ -4,6 +4,7 @@ from django.urls import path
 
 from apps.accounts.api.views import (
     AccountView,
+    ChangePasswordView,
     CsrfBootstrapView,
     LoginView,
     LogoutView,
@@ -16,4 +17,9 @@ urlpatterns = [
     path("auth/login/", LoginView.as_view(), name="auth-login"),
     path("auth/logout/", LogoutView.as_view(), name="auth-logout"),
     path("account/", AccountView.as_view(), name="account"),
+    path(
+        "account/change-password/",
+        ChangePasswordView.as_view(),
+        name="account-change-password",
+    ),
 ]

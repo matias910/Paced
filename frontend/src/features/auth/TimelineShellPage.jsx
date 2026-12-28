@@ -4,6 +4,7 @@ import { useAuth } from "../../app/providers/AuthProvider.jsx";
 import AlertBanner from "../../components/ui/AlertBanner.jsx";
 import Button from "../../components/ui/Button.jsx";
 import PacedBrandMark from "../../components/ui/PacedBrandMark.jsx";
+import TextLink from "../../components/ui/TextLink.jsx";
 import ThemeSwitcher from "../../components/ui/ThemeSwitcher.jsx";
 import { isCsrfFailedError } from "../../services/api/errors.js";
 
@@ -37,8 +38,16 @@ export default function TimelineShellPage() {
 
   return (
     <div className="flex min-h-screen flex-col bg-[var(--color-bg-default)] text-[var(--color-text-primary)]">
-      <header className="flex w-full items-center justify-between border-b border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-6 py-4 sm:px-8">
-        <PacedBrandMark />
+      <header className="flex w-full flex-wrap items-center justify-between gap-3 border-b border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-6 py-4 sm:px-8">
+        <div className="flex items-center gap-6">
+          <PacedBrandMark />
+          <nav
+            aria-label="Workspace navigation"
+            className="flex items-center gap-4"
+          >
+            <TextLink to="/account">My account</TextLink>
+          </nav>
+        </div>
         <div className="flex items-center gap-3">
           <ThemeSwitcher />
           <Button
