@@ -104,6 +104,34 @@ class InvalidCredentialsAPIError(PacedAPIError):
         )
 
 
+class RecoveryInvalidAPIError(PacedAPIError):
+    """Neutral 403 RECOVERY_INVALID error for invalid, expired, or decoy codes."""
+
+    def __init__(
+        self,
+        message: str = "Recovery code is invalid or has expired.",
+    ) -> None:
+        super().__init__(
+            status_code=status.HTTP_403_FORBIDDEN,
+            code="RECOVERY_INVALID",
+            message=message,
+        )
+
+
+class ResetGrantInvalidAPIError(PacedAPIError):
+    """Neutral 403 RESET_GRANT_INVALID error for missing, invalid, or expired grants."""
+
+    def __init__(
+        self,
+        message: str = "Password reset authorization is invalid or has expired.",
+    ) -> None:
+        super().__init__(
+            status_code=status.HTTP_403_FORBIDDEN,
+            code="RESET_GRANT_INVALID",
+            message=message,
+        )
+
+
 class DataUnavailableAPIError(PacedAPIError):
     """Structured 503 DATA_UNAVAILABLE error when backend service is unavailable."""
 
