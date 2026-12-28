@@ -20,3 +20,14 @@ if os.environ.get("PACED_DEV_SECURE_COOKIES", "").lower() not in {"1", "true", "
 
 PACED_RATE_LIMIT_KEY = os.environ.get("PACED_RATE_LIMIT_KEY", "")
 PACED_RATE_LIMIT_KEY_ID = os.environ.get("PACED_RATE_LIMIT_KEY_ID", "dev-v1")
+
+PACED_RECOVERY_CODE_KEY = os.environ.get("PACED_RECOVERY_CODE_KEY", "")
+PACED_RECOVERY_CODE_KEY_ID = os.environ.get("PACED_RECOVERY_CODE_KEY_ID", "dev-code-v1")
+PACED_RECOVERY_TARGET_KEY = os.environ.get("PACED_RECOVERY_TARGET_KEY", "")
+PACED_RECOVERY_TARGET_KEY_ID = os.environ.get(
+    "PACED_RECOVERY_TARGET_KEY_ID", "dev-target-v1"
+)
+PACED_RECOVERY_OUTBOX_KEY = os.environ.get("PACED_RECOVERY_OUTBOX_KEY", "")
+PACED_RECOVERY_OUTBOX_KEY_ID = os.environ.get(
+    "PACED_RECOVERY_OUTBOX_KEY_ID", "dev-outbox-v1"
+)

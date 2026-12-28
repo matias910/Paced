@@ -242,3 +242,219 @@ class AuthRateBucket(models.Model):
             f"AuthRateBucket(operation={self.operation}, "
             f"scope_kind={self.scope_kind}, count={self.count})"
         )
+
+
+RECOVERY_CHALLENGE_STATES = (
+    "active",
+    "verified",
+    "invalidated",
+    "expired",
+    "canceled",
+)
+
+RECOVERY_OUTBOX_STATES = (
+    "pending",
+    "claimed",
+    "sent",
+    "failed",
+    "canceled",
+)
+
+
+class RecoveryChallenge(models.Model):
+    """Password recovery challenge (`recovery_challenges`, real or decoy).
+
+    Stores only keyed 32-byte HMAC digests (`target_digest`, `code_digest`) and
+    external key identifiers (`code_key_id`), never raw 6-digit codes or raw
+    recipient email addresses.
+    """
+
+    ALLOWED_STATES = RECOVERY_CHALLENGE_STATES
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="recovery_challenges",
+        db_index=False,
+    )
+    target_digest = models.BinaryField()
+    issued_auth_epoch = models.BigIntegerField(null=True, blank=True)
+    code_digest = models.BinaryField()
+    code_key_id = models.CharField(max_length=64)
+    issued_at = models.DateTimeField()
+    expires_at = models.DateTimeField()
+    resend_after = models.DateTimeField()
+    invalid_attempts = models.SmallIntegerField(default=0)
+    state = models.CharField(max_length=16, default="active")
+
+    class Meta:
+        db_table = "recovery_challenges"
+        indexes = [
+            models.Index(
+                fields=["target_digest"],
+                name="rec_challenges_target_idx",
+            ),
+            models.Index(fields=["user"], name="rec_challenges_user_idx"),
+            models.Index(fields=["expires_at"], name="rec_challenges_expires_idx"),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["target_digest"],
+                condition=models.Q(state="active"),
+                name="rec_challenges_active_target_uq",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(state__in=RECOVERY_CHALLENGE_STATES),
+                name="rec_challenges_state_chk",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(invalid_attempts__gte=0, invalid_attempts__lte=5),
+                name="rec_challenges_attempts_bounds_chk",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(expires_at__gt=models.F("issued_at"))
+                    & models.Q(resend_after__gte=models.F("issued_at"))
+                    & models.Q(resend_after__lte=models.F("expires_at"))
+                ),
+                name="rec_challenges_time_bounds_chk",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(user__isnull=True, issued_auth_epoch__isnull=True)
+                    | models.Q(user__isnull=False, issued_auth_epoch__gt=0)
+                ),
+                name="rec_challenges_real_or_decoy_chk",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"RecoveryChallenge(id={self.id}, state={self.state})"
+
+
+class ResetGrant(models.Model):
+    """Single-use epoch-bound password reset authorization (`reset_grants`).
+
+    Stores only the 32-byte digest (`grant_digest`) of a 256-bit CSPRNG opaque
+    grant; never persists raw grant tokens.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="reset_grants",
+        db_index=False,
+    )
+    challenge = models.OneToOneField(
+        RecoveryChallenge,
+        on_delete=models.CASCADE,
+        related_name="reset_grant",
+    )
+    issued_auth_epoch = models.BigIntegerField()
+    grant_digest = models.BinaryField(unique=True)
+    issued_at = models.DateTimeField()
+    expires_at = models.DateTimeField()
+    consumed_at = models.DateTimeField(null=True, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "reset_grants"
+        indexes = [
+            models.Index(fields=["user"], name="reset_grants_user_idx"),
+            models.Index(fields=["expires_at"], name="reset_grants_expires_idx"),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(issued_auth_epoch__gt=0),
+                name="reset_grants_epoch_positive_chk",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(expires_at__gt=models.F("issued_at")),
+                name="reset_grants_time_bounds_chk",
+            ),
+            models.CheckConstraint(
+                condition=~(
+                    models.Q(consumed_at__isnull=False)
+                    & models.Q(revoked_at__isnull=False)
+                ),
+                name="reset_grants_terminal_mutex_chk",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return (
+            f"ResetGrant(id={self.id}, user_id={self.user_id}, "
+            f"epoch={self.issued_auth_epoch})"
+        )
+
+
+class RecoveryMailOutbox(models.Model):
+    """AEAD-encrypted password recovery email outbox (`recovery_mail_outbox`).
+
+    Decouples neutral public recovery responses from email delivery and scrubs
+    ciphertext (`encrypted_payload = NULL`) on all terminal states (`sent`,
+    `failed`, `canceled`).
+    """
+
+    ALLOWED_STATES = RECOVERY_OUTBOX_STATES
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    challenge = models.OneToOneField(
+        RecoveryChallenge,
+        on_delete=models.CASCADE,
+        related_name="mail_outbox",
+    )
+    encrypted_payload = models.BinaryField(null=True, blank=True)
+    key_id = models.CharField(max_length=64)
+    created_at = models.DateTimeField()
+    expires_at = models.DateTimeField()
+    state = models.CharField(max_length=16, default="pending")
+    attempts = models.SmallIntegerField(default=0)
+    next_attempt_at = models.DateTimeField(null=True, blank=True)
+    claim_until = models.DateTimeField(null=True, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "recovery_mail_outbox"
+        indexes = [
+            models.Index(
+                fields=["state", "next_attempt_at"],
+                name="rec_outbox_dispatch_idx",
+            ),
+            models.Index(fields=["expires_at"], name="rec_outbox_expires_idx"),
+            models.Index(fields=["claim_until"], name="rec_outbox_claim_idx"),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(state__in=RECOVERY_OUTBOX_STATES),
+                name="rec_outbox_state_chk",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(attempts__gte=0),
+                name="rec_outbox_attempts_nonneg_chk",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(expires_at__gt=models.F("created_at")),
+                name="rec_outbox_time_bounds_chk",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    (
+                        models.Q(state__in=("pending", "claimed"))
+                        & models.Q(encrypted_payload__isnull=False)
+                    )
+                    | (
+                        models.Q(state__in=("sent", "failed", "canceled"))
+                        & models.Q(encrypted_payload__isnull=True)
+                    )
+                ),
+                name="rec_outbox_ciphertext_state_chk",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"RecoveryMailOutbox(id={self.id}, state={self.state})"
