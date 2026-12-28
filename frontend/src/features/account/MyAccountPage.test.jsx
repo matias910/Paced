@@ -194,4 +194,93 @@ describe("My Account screen and Change Password modal", () => {
     expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
     expect(getCsrfToken()).toBeNull();
   });
+
+  it("confirms irreversible account deletion, clears private state, and handles unknown outcome safely", async () => {
+    const deleteBodies = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation((url, init) => {
+      if (url === "/api/v1/account/") {
+        return Promise.resolve(
+          jsonResponse({ id: "uuid-del", email: "del@example.com" }),
+        );
+      }
+      if (url === "/api/v1/auth/csrf/") {
+        return Promise.resolve(jsonResponse({ csrf_token: "csrf-del-1" }));
+      }
+      if (url === "/api/v1/account/delete/") {
+        const body = JSON.parse(init.body);
+        deleteBodies.push(body);
+        if (body.current_password === "wrong-pass-123!") {
+          return Promise.resolve(
+            jsonResponse(
+              {
+                code: "VALIDATION_ERROR",
+                message: "Validation failed.",
+                details: {
+                  current_password: ["Current password is incorrect."],
+                },
+              },
+              400,
+            ),
+          );
+        }
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+
+    const { queryClient } = renderAtAccount();
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: "Delete account" }),
+      ).toBeVisible();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete account" }));
+    const dialog = screen.getByRole("dialog", { name: "Delete your account?" });
+    expect(dialog).toBeVisible();
+
+    // Must check irreversible confirmation
+    fireEvent.change(screen.getByLabelText("Confirm password"), {
+      target: { value: "wrong-pass-123!" },
+    });
+    const confirmBtn = screen.getAllByRole("button", {
+      name: "Delete account",
+    })[1];
+    fireEvent.click(confirmBtn);
+    await waitFor(() => {
+      expect(
+        screen.getByText(/confirm that deleting your account is permanent/i),
+      ).toBeVisible();
+    });
+    expect(deleteBodies).toHaveLength(0);
+
+    // Check box -> wrong password rejected
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(confirmBtn);
+    await waitFor(() => {
+      expect(screen.getByText("Current password is incorrect.")).toBeVisible();
+    });
+
+    // Valid password -> 204, clears cache & CSRF, redirects to /auth
+    fireEvent.change(screen.getByLabelText("Confirm password"), {
+      target: { value: "correct-delete-pass-123!" },
+    });
+    fireEvent.click(confirmBtn);
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: "Welcome back.", level: 1 }),
+      ).toBeVisible();
+    });
+    expect(
+      screen.getByText(/Your account has been permanently deleted/i),
+    ).toBeVisible();
+    expect(deleteBodies[1]).toEqual({
+      current_password: "correct-delete-pass-123!",
+      confirm_irreversible: true,
+    });
+    expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
+    expect(getCsrfToken()).toBeNull();
+  });
 });

@@ -11,6 +11,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   bootstrapCsrf,
   changePasswordAccount,
+  deleteAccount as deleteAccountApi,
   getCurrentAccount,
   loginAccount,
   logoutAccount,
@@ -400,6 +401,63 @@ export function AuthProvider({ children }) {
     [abortPendingVerify, clearPrivateState],
   );
 
+  const deleteAccount = useCallback(
+    async ({ currentPassword, confirmIrreversible }) => {
+      if (isMutatingRef.current) {
+        return { outcome: "busy" };
+      }
+      isMutatingRef.current = true;
+      abortPendingVerify();
+
+      try {
+        await deleteAccountApi({
+          currentPassword,
+          confirmIrreversible,
+        });
+        clearPrivateState({ clearToken: true });
+        setAccount(null);
+        setStatus(AUTH_STATUS.SIGNED_OUT);
+        setUnavailableError(null);
+        setLogoutNotice("Your account has been permanently deleted.");
+        broadcastAuthInvalidation(channelRef.current);
+        return { outcome: "deleted" };
+      } catch (error) {
+        if (isAuthenticationRequiredError(error)) {
+          clearPrivateState({ clearToken: true });
+          setAccount(null);
+          setStatus(AUTH_STATUS.SIGNED_OUT);
+          setUnavailableError(null);
+          setLogoutNotice("Your session has expired. Please log in again.");
+          broadcastAuthInvalidation(channelRef.current);
+          return { outcome: "session_expired" };
+        }
+
+        if (isCsrfFailedError(error)) {
+          bootstrapCsrf().catch(() => {});
+          throw error;
+        }
+
+        if (isNetworkOrUnavailableError(error)) {
+          // Unknown outcome: clear private state, do NOT claim deletion or auto-retry.
+          clearPrivateState({ clearToken: true });
+          setAccount(null);
+          setStatus(AUTH_STATUS.SIGNED_OUT);
+          setUnavailableError(null);
+          setLogoutNotice(
+            "Could not confirm whether your account was deleted. Local session data was cleared — check your account status before retrying.",
+          );
+          broadcastAuthInvalidation(channelRef.current);
+          return { outcome: "unknown" };
+        }
+
+        throw error;
+      } finally {
+        isMutatingRef.current = false;
+      }
+    },
+    [abortPendingVerify, clearPrivateState],
+  );
+
   const value = useMemo(
     () => ({
       status,
@@ -412,6 +470,7 @@ export function AuthProvider({ children }) {
       login,
       logout,
       changePassword,
+      deleteAccount,
       handleSessionExpired,
     }),
     [
@@ -425,6 +484,7 @@ export function AuthProvider({ children }) {
       login,
       logout,
       changePassword,
+      deleteAccount,
       handleSessionExpired,
     ],
   );

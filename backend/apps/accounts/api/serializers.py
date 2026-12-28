@@ -26,6 +26,7 @@ RECOVERY_REQUEST_ALLOWED_FIELDS = frozenset({"email"})
 RECOVERY_VERIFY_ALLOWED_FIELDS = frozenset({"challenge_id", "code"})
 RECOVERY_RESET_ALLOWED_FIELDS = frozenset({"new_password", "password_confirmation"})
 RECOVERY_CANCEL_ALLOWED_FIELDS = frozenset({"challenge_id"})
+DELETE_ACCOUNT_ALLOWED_FIELDS = frozenset({"current_password", "confirm_irreversible"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +66,11 @@ class ValidatedRecoveryResetInput:
 @dataclass(frozen=True, slots=True)
 class ValidatedRecoveryCancelInput:
     challenge_id: UUID
+
+
+@dataclass(frozen=True, slots=True)
+class ValidatedDeleteAccountInput:
+    current_password: str
 
 
 def enforce_bounded_body(request: Any) -> None:
@@ -420,6 +426,55 @@ def validate_recovery_cancel_payload(data: Any) -> ValidatedRecoveryCancelInput:
         raise drf_exceptions.ValidationError(errors)
 
     return ValidatedRecoveryCancelInput(challenge_id=parsed_id)
+
+
+def validate_delete_account_payload(data: Any) -> ValidatedDeleteAccountInput:
+    """Strictly validate OpenAPI `DeleteAccountRequest`.
+
+    Requires `current_password` (verbatim, non-empty, <=128, no NUL) and
+    `confirm_irreversible` strictly equal to boolean `True`.
+    """
+    if not isinstance(data, dict):
+        raise drf_exceptions.ValidationError(
+            {"non_field_errors": ["Expected a JSON object."]}
+        )
+
+    unknown = sorted(set(data.keys()) - DELETE_ACCOUNT_ALLOWED_FIELDS)
+    if unknown:
+        raise drf_exceptions.ValidationError(
+            {field: ["This field is not allowed."] for field in unknown}
+        )
+
+    errors: dict[str, list[str]] = {}
+    raw_current = data.get("current_password")
+    validated_current = ""
+    if "current_password" not in data:
+        errors["current_password"] = ["This field is required."]
+    elif not isinstance(raw_current, str):
+        errors["current_password"] = ["Current password must be a string."]
+    elif not raw_current:
+        errors["current_password"] = ["Current password is required."]
+    elif "\x00" in raw_current:
+        errors["current_password"] = ["Password contains invalid characters."]
+    elif len(raw_current) > PASSWORD_MAX_LENGTH:
+        errors["current_password"] = [
+            f"Password must be at most {PASSWORD_MAX_LENGTH} characters."
+        ]
+    else:
+        validated_current = raw_current
+
+    raw_confirm = data.get("confirm_irreversible")
+    if "confirm_irreversible" not in data:
+        errors["confirm_irreversible"] = ["This field is required."]
+    elif raw_confirm is not True:
+        errors["confirm_irreversible"] = [
+            "You must explicitly confirm that account deletion is irreversible."
+        ]
+
+    if errors:
+        raise drf_exceptions.ValidationError(errors)
+
+    return ValidatedDeleteAccountInput(current_password=validated_current)
 
 
 def serialize_account(user: User) -> dict[str, str]:
