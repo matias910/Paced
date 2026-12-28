@@ -9,6 +9,10 @@ import {
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthProvider } from "../../app/providers/AuthProvider.jsx";
+import {
+  THEME_STORAGE_KEY,
+  ThemeProvider,
+} from "../../app/providers/ThemeProvider.jsx";
 import AppRouter from "../../app/router/AppRouter.jsx";
 import { clearCsrfToken, getCsrfToken } from "../../services/api/csrfStore.js";
 import { createAppQueryClient } from "../../services/queries/queryClient.js";
@@ -33,25 +37,30 @@ function unauthenticatedResponse() {
 function renderAppAt(initialEntries = ["/"]) {
   const queryClient = createAppQueryClient();
   const utils = render(
-    <QueryClientProvider client={queryClient}>
-      <AuthProvider>
-        <MemoryRouter initialEntries={initialEntries}>
-          <AppRouter />
-        </MemoryRouter>
-      </AuthProvider>
-    </QueryClientProvider>,
+    <ThemeProvider>
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>
+          <MemoryRouter initialEntries={initialEntries}>
+            <AppRouter />
+          </MemoryRouter>
+        </AuthProvider>
+      </QueryClientProvider>
+    </ThemeProvider>,
   );
   return { ...utils, queryClient };
 }
 
-describe("React authentication lifecycle and routing", () => {
+describe("React authentication lifecycle, Figma UI, and theme", () => {
   beforeEach(() => {
     clearCsrfToken();
+    window.localStorage.removeItem(THEME_STORAGE_KEY);
+    delete document.documentElement.dataset.theme;
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
     clearCsrfToken();
+    window.localStorage.removeItem(THEME_STORAGE_KEY);
   });
 
   it("blocks unverified users on /timeline and redirects to /auth", async () => {
@@ -63,7 +72,7 @@ describe("React authentication lifecycle and routing", () => {
 
     await waitFor(() => {
       expect(
-        screen.getByRole("heading", { name: "Sign in to Paced", level: 1 }),
+        screen.getByRole("heading", { name: "Welcome back.", level: 1 }),
       ).toBeVisible();
     });
     expect(
@@ -90,7 +99,7 @@ describe("React authentication lifecycle and routing", () => {
       ).toBeVisible();
     });
     expect(
-      screen.queryByRole("heading", { name: "Sign in to Paced", level: 1 }),
+      screen.queryByRole("heading", { name: "Welcome back.", level: 1 }),
     ).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Retry verification" }));
@@ -120,7 +129,7 @@ describe("React authentication lifecycle and routing", () => {
     expect(screen.getByText(/uuid-direct/)).toBeVisible();
   });
 
-  it("handles login rejection neutrally and authenticates on valid login", async () => {
+  it("handles password visibility, honest recovery notice, neutral login rejection, and valid login", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation((url, init) => {
       if (url === "/api/v1/account/") {
         return Promise.resolve(unauthenticatedResponse());
@@ -155,17 +164,31 @@ describe("React authentication lifecycle and routing", () => {
 
     await waitFor(() => {
       expect(
-        screen.getByRole("heading", { name: "Sign in to Paced", level: 1 }),
+        screen.getByRole("heading", { name: "Welcome back.", level: 1 }),
       ).toBeVisible();
     });
 
-    fireEvent.change(screen.getByLabelText("Email"), {
+    // Show/Hide password toggle
+    const passwordInput = screen.getByLabelText("Password");
+    expect(passwordInput).toHaveAttribute("type", "password");
+    fireEvent.click(screen.getByRole("button", { name: "Show Password" }));
+    expect(passwordInput).toHaveAttribute("type", "text");
+    fireEvent.click(screen.getByRole("button", { name: "Hide Password" }));
+    expect(passwordInput).toHaveAttribute("type", "password");
+
+    // Honest Forgot password? notice (A08)
+    fireEvent.click(screen.getByRole("button", { name: "Forgot password?" }));
+    expect(
+      screen.getByText(/Password recovery is not available yet/i),
+    ).toBeVisible();
+
+    fireEvent.change(screen.getByLabelText("Email address"), {
       target: { value: "matias@example.com" },
     });
-    fireEvent.change(screen.getByLabelText("Password"), {
+    fireEvent.change(passwordInput, {
       target: { value: "wrong-password-12345" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    fireEvent.click(screen.getByRole("button", { name: "Log in" }));
 
     await waitFor(() => {
       expect(screen.getByRole("alert")).toHaveTextContent(
@@ -173,10 +196,10 @@ describe("React authentication lifecycle and routing", () => {
       );
     });
 
-    fireEvent.change(screen.getByLabelText("Password"), {
+    fireEvent.change(passwordInput, {
       target: { value: "  correct-pass!@#123  " },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    fireEvent.click(screen.getByRole("button", { name: "Log in" }));
 
     await waitFor(() => {
       expect(
@@ -187,7 +210,7 @@ describe("React authentication lifecycle and routing", () => {
     expect(getCsrfToken()).toBe("csrf-login-rotated");
   });
 
-  it("validates registration password confirmation, preserves whitespace/symbols, and prevents duplicate submission", async () => {
+  it("supports 2-step registration, preserves password whitespace/symbols, and prevents duplicate submission", async () => {
     let resolveRegister;
     const registerPayloads = [];
 
@@ -210,13 +233,31 @@ describe("React authentication lifecycle and routing", () => {
     renderAppAt(["/auth"]);
 
     await waitFor(() => {
-      expect(screen.getByRole("tab", { name: "Register" })).toBeVisible();
+      expect(
+        screen.getByRole("button", { name: "Create an account" }),
+      ).toBeVisible();
     });
-    fireEvent.click(screen.getByRole("tab", { name: "Register" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create an account" }));
 
-    fireEvent.change(screen.getByLabelText("Email"), {
+    // Step 1: Find your pace. (Email only, no Name field per H07)
+    expect(
+      screen.getByRole("heading", { name: "Find your pace.", level: 1 }),
+    ).toBeVisible();
+    expect(screen.queryByLabelText(/Name/i)).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Email address"), {
       target: { value: "new@example.com" },
     });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+
+    // Step 2: Make it yours.
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: "Make it yours.", level: 1 }),
+      ).toBeVisible();
+    });
+    expect(screen.getByText(/new@example\.com/)).toBeVisible();
+
     fireEvent.change(screen.getByLabelText("Password"), {
       target: { value: "  Keep Spaces & $ymbols!  " },
     });
@@ -268,7 +309,7 @@ describe("React authentication lifecycle and routing", () => {
     expect(screen.getByText("new@example.com")).toBeVisible();
   });
 
-  it("clears private query cache and CSRF token on logout", async () => {
+  it("supports interactive preview card and preserves theme preference across logout", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation((url) => {
       if (url === "/api/v1/account/") {
         return Promise.resolve(
@@ -291,15 +332,35 @@ describe("React authentication lifecycle and routing", () => {
     });
     expect(queryClient.getQueryCache().getAll().length).toBeGreaterThan(0);
 
+    // Switch theme to Dark
+    fireEvent.click(screen.getByRole("button", { name: "Dark" }));
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe("dark");
+
+    // Sign out -> private cache & CSRF cleared, but theme preference persists!
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
 
     await waitFor(() => {
       expect(
-        screen.getByRole("heading", { name: "Sign in to Paced", level: 1 }),
+        screen.getByRole("heading", { name: "Welcome back.", level: 1 }),
       ).toBeVisible();
     });
     expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
     expect(getCsrfToken()).toBeNull();
+    expect(document.documentElement.dataset.theme).toBe("dark");
+
+    // Interactive preview card: switch day from Tue 8 to Wed 9 and toggle a sample task
+    fireEvent.click(screen.getByRole("tab", { name: /Wed\s*9/i }));
+    expect(screen.getByText("December 9")).toBeVisible();
+    const wedTaskToggle = screen.getByRole("button", {
+      name: /Mark sample task "Review study notes" as completed/i,
+    });
+    fireEvent.click(wedTaskToggle);
+    expect(
+      screen.getByRole("button", {
+        name: /Mark sample task "Review study notes" as pending/i,
+      }),
+    ).toBeVisible();
   });
 
   it("prevents a stale late account response from restoring previous account state after logout", async () => {
@@ -314,7 +375,6 @@ describe("React authentication lifecycle and routing", () => {
             jsonResponse({ id: "uuid-old", email: "old@example.com" }),
           );
         }
-        // Simulate a slow focus revalidation that ignores AbortSignal and resolves late.
         return new Promise((resolve) => {
           resolveStaleVerify = resolve;
         });
@@ -334,31 +394,27 @@ describe("React authentication lifecycle and routing", () => {
       expect(screen.getByText("old@example.com")).toBeVisible();
     });
 
-    // Trigger background focus revalidation (starts second GET /api/v1/account/).
     fireEvent(window, new Event("focus"));
     await waitFor(() => {
       expect(accountCalls).toBe(2);
     });
 
-    // User logs out before the second GET /api/v1/account/ resolves.
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
 
     await waitFor(() => {
       expect(
-        screen.getByRole("heading", { name: "Sign in to Paced", level: 1 }),
+        screen.getByRole("heading", { name: "Welcome back.", level: 1 }),
       ).toBeVisible();
     });
 
-    // Now the stale response from the old generation resolves anyway.
     await act(async () => {
       resolveStaleVerify(
         jsonResponse({ id: "uuid-old", email: "old@example.com" }),
       );
     });
 
-    // User must remain signed out and old account data must NOT repopulate cache.
     expect(
-      screen.getByRole("heading", { name: "Sign in to Paced", level: 1 }),
+      screen.getByRole("heading", { name: "Welcome back.", level: 1 }),
     ).toBeVisible();
     expect(screen.queryByText("old@example.com")).not.toBeInTheDocument();
     expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
