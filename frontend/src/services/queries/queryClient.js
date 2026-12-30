@@ -4,6 +4,10 @@ export function accountQueryKey(ownerId, generation) {
   return ["account", ownerId, generation];
 }
 
+export function categoriesQueryKey(ownerId, generation) {
+  return ["categories", ownerId, generation];
+}
+
 export function createAppQueryClient() {
   return new QueryClient({
     defaultOptions: {

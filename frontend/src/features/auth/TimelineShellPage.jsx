@@ -45,6 +45,7 @@ export default function TimelineShellPage() {
             aria-label="Workspace navigation"
             className="flex items-center gap-4"
           >
+            <TextLink to="/tasks">Tasks</TextLink>
             <TextLink to="/account">My account</TextLink>
           </nav>
         </div>

@@ -146,6 +146,90 @@ class DataUnavailableAPIError(PacedAPIError):
         )
 
 
+class ResourceNotFoundAPIError(PacedAPIError):
+    """Structured 404 RESOURCE_NOT_FOUND (missing or foreign-owner resource)."""
+
+    def __init__(
+        self,
+        message: str = "The requested resource was not found.",
+    ) -> None:
+        super().__init__(
+            status_code=status.HTTP_404_NOT_FOUND,
+            code="RESOURCE_NOT_FOUND",
+            message=message,
+        )
+
+
+class IdempotencyKeyRequiredAPIError(PacedAPIError):
+    """Structured 400 IDEMPOTENCY_KEY_REQUIRED error."""
+
+    def __init__(
+        self,
+        message: str = (
+            "A valid Idempotency-Key header (1 to 128 characters) is required."
+        ),
+    ) -> None:
+        super().__init__(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            code="IDEMPOTENCY_KEY_REQUIRED",
+            message=message,
+        )
+
+
+class IdempotencyKeyReusedAPIError(PacedAPIError):
+    """Structured 409 IDEMPOTENCY_KEY_REUSED error."""
+
+    def __init__(
+        self,
+        message: str = (
+            "This Idempotency-Key was already used for a different or expired request."
+        ),
+    ) -> None:
+        super().__init__(
+            status_code=status.HTTP_409_CONFLICT,
+            code="IDEMPOTENCY_KEY_REUSED",
+            message=message,
+        )
+
+
+class ExpectedVersionRequiredAPIError(PacedAPIError):
+    """Structured 400 EXPECTED_VERSION_REQUIRED error."""
+
+    def __init__(
+        self,
+        message: str = (
+            "A valid positive decimal X-Expected-Version header is required."
+        ),
+    ) -> None:
+        super().__init__(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            code="EXPECTED_VERSION_REQUIRED",
+            message=message,
+        )
+
+
+class VersionConflictAPIError(PacedAPIError):
+    """Structured 409 VERSION_CONFLICT error with optional current decimal version."""
+
+    def __init__(
+        self,
+        message: str = (
+            "The resource was modified by another request. Refresh and review."
+        ),
+        *,
+        current_version: int | None = None,
+    ) -> None:
+        details: dict[str, Any] | None = None
+        if current_version is not None:
+            details = {"current_version": str(current_version)}
+        super().__init__(
+            status_code=status.HTTP_409_CONFLICT,
+            code="VERSION_CONFLICT",
+            message=message,
+            details=details,
+        )
+
+
 def build_error_payload(
     *,
     code: str,

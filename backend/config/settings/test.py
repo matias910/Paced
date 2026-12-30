@@ -30,3 +30,7 @@ PACED_RECOVERY_OUTBOX_KEY = (
 )
 PACED_RECOVERY_OUTBOX_KEY_ID = "rec-outbox-test-v1"
 PACED_RECOVERY_OUTBOX_PREVIOUS_KEYS: dict[str, str] = {}
+
+PACED_IDEMPOTENCY_KEY = (
+    "paced-test-only-independent-idempotency-hmac-key-not-for-deployment"
+)
