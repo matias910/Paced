@@ -15,7 +15,9 @@ INSTALLED_APPS = [
     "django.contrib.contenttypes",
     "django.contrib.sessions",
     "rest_framework",
+    "apps.core.apps.CoreConfig",
     "apps.accounts.apps.AccountsConfig",
+    "apps.categories.apps.CategoriesConfig",
 ]
 
 MIDDLEWARE = [
@@ -76,6 +78,9 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 PACED_RATE_LIMIT_KEY = ""
 PACED_RATE_LIMIT_KEY_ID = ""
 PACED_RATE_LIMIT_PREVIOUS_KEYS: dict[str, str] = {}
+
+# Independent HMAC key for Rank 3 idempotency ledger key digests (>= 32 bytes).
+PACED_IDEMPOTENCY_KEY = ""
 
 LANGUAGE_CODE = "en-us"
 TIME_ZONE = "UTC"

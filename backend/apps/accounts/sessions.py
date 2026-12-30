@@ -1177,10 +1177,14 @@ def delete_account_permanently(
                 "DELETE FROM recovery_challenges WHERE user_id = %s", (user_id,)
             )
 
-            # 3. Delete directly account-linked rate buckets (IP buckets TTL out).
+            # 3. Delete Rank 3 idempotency ledger and Rank 4 owned categories.
+            cur.execute("DELETE FROM idempotency_ledger WHERE user_id = %s", (user_id,))
+            cur.execute("DELETE FROM categories WHERE user_id = %s", (user_id,))
+
+            # 4. Delete directly account-linked rate buckets (IP buckets TTL out).
             cur.execute("DELETE FROM auth_rate_buckets WHERE user_id = %s", (user_id,))
 
-            # 4. Delete account_security and finally users row.
+            # 5. Delete account_security and finally users row.
             cur.execute("DELETE FROM account_security WHERE user_id = %s", (user_id,))
             cur.execute("DELETE FROM users WHERE id = %s", (user_id,))
 

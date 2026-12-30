@@ -31,3 +31,7 @@ PACED_RECOVERY_OUTBOX_KEY = os.environ.get("PACED_RECOVERY_OUTBOX_KEY", "")
 PACED_RECOVERY_OUTBOX_KEY_ID = os.environ.get(
     "PACED_RECOVERY_OUTBOX_KEY_ID", "dev-outbox-v1"
 )
+PACED_IDEMPOTENCY_KEY = os.environ.get(
+    "PACED_IDEMPOTENCY_KEY",
+    "paced-dev-only-independent-idempotency-hmac-key-not-for-prod",
+)

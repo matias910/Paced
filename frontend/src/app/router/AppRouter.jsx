@@ -3,6 +3,7 @@ import MyAccountPage from "../../features/account/MyAccountPage.jsx";
 import AuthPage from "../../features/auth/AuthPage.jsx";
 import EntryPage from "../../features/auth/EntryPage.jsx";
 import TimelineShellPage from "../../features/auth/TimelineShellPage.jsx";
+import TasksPage from "../../features/tasks/TasksPage.jsx";
 import ProtectedRoute from "./ProtectedRoute.jsx";
 
 export default function AppRouter() {
@@ -15,6 +16,14 @@ export default function AppRouter() {
         element={
           <ProtectedRoute>
             <TimelineShellPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/tasks"
+        element={
+          <ProtectedRoute>
+            <TasksPage />
           </ProtectedRoute>
         }
       />

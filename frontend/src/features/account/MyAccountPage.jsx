@@ -51,6 +51,7 @@ export default function MyAccountPage() {
             className="flex items-center gap-4"
           >
             <TextLink to="/timeline">Timeline</TextLink>
+            <TextLink to="/tasks">Tasks</TextLink>
           </nav>
         </div>
         <ThemeSwitcher />
