@@ -34,7 +34,7 @@ export default [
     languageOptions: { globals: globals.node },
   },
   {
-    files: ["e2e/**/*.js"],
+    files: ["e2e/**/*.js", "e2e-fullstack/**/*.js"],
     languageOptions: { globals: { ...globals.node, ...globals.browser } },
   },
 ];
