@@ -1177,8 +1177,10 @@ def delete_account_permanently(
                 "DELETE FROM recovery_challenges WHERE user_id = %s", (user_id,)
             )
 
-            # 3. Delete Rank 3 idempotency ledger and Rank 4 owned categories.
+            # 3. Delete Rank 3 idempotency ledger, Rank 5 tasks (before Rank 4
+            #    categories due to ON DELETE RESTRICT), and Rank 4 categories.
             cur.execute("DELETE FROM idempotency_ledger WHERE user_id = %s", (user_id,))
+            cur.execute("DELETE FROM tasks WHERE user_id = %s", (user_id,))
             cur.execute("DELETE FROM categories WHERE user_id = %s", (user_id,))
 
             # 4. Delete directly account-linked rate buckets (IP buckets TTL out).

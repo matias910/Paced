@@ -8,6 +8,14 @@ export function categoriesQueryKey(ownerId, generation) {
   return ["categories", ownerId, generation];
 }
 
+export function inboxQueryKey(ownerId, generation) {
+  return ["inbox", ownerId, generation];
+}
+
+export function taskDetailQueryKey(ownerId, generation, taskId) {
+  return ["task", ownerId, generation, taskId];
+}
+
 export function createAppQueryClient() {
   return new QueryClient({
     defaultOptions: {
