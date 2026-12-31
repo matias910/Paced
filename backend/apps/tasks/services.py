@@ -620,9 +620,9 @@ def list_standalone_activities(
             )
             snapshot_parts.append(f"{task.id}:{task.version}")
 
-        from apps.tasks.recurrence.services import list_series_initial_occurrences
+        from apps.tasks.recurrence.resolver import list_resolved_series_activities
 
-        occ_items, occ_snap = list_series_initial_occurrences(
+        occ_items, occ_snap = list_resolved_series_activities(
             user_id=auth_ctx.user_id,
             now=now,
             display_tz=display_tz,

@@ -244,6 +244,53 @@ class ReminderIncompatibleAPIError(PacedAPIError):
         )
 
 
+class OccurrenceRefRequiredAPIError(PacedAPIError):
+    """Structured 400 OCCURRENCE_REF_REQUIRED error."""
+
+    def __init__(
+        self,
+        message: str = "A valid occurrence_ref query parameter is required.",
+    ) -> None:
+        super().__init__(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            code="OCCURRENCE_REF_REQUIRED",
+            message=message,
+        )
+
+
+class OccurrenceRefStaleAPIError(PacedAPIError):
+    """Structured 409 OCCURRENCE_REF_STALE error."""
+
+    def __init__(
+        self,
+        message: str = (
+            "Occurrence reference is stale or no longer valid. Refresh and try again."
+        ),
+    ) -> None:
+        super().__init__(
+            status_code=status.HTTP_409_CONFLICT,
+            code="OCCURRENCE_REF_STALE",
+            message=message,
+        )
+
+
+class RecurrenceMappingAmbiguousAPIError(PacedAPIError):
+    """Structured 409 RECURRENCE_MAPPING_AMBIGUOUS error (FR01 fail-closed)."""
+
+    def __init__(
+        self,
+        message: str = (
+            "Recurrence provenance mapping is ambiguous or unsupported; "
+            "operation failed closed."
+        ),
+    ) -> None:
+        super().__init__(
+            status_code=status.HTTP_409_CONFLICT,
+            code="RECURRENCE_MAPPING_AMBIGUOUS",
+            message=message,
+        )
+
+
 def build_error_payload(
     *,
     code: str,

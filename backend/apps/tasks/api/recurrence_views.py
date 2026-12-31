@@ -19,6 +19,9 @@ from apps.core.common.api.errors import (
     AuthenticationRequiredAPIError,
     DataUnavailableAPIError,
     IdempotencyKeyReusedAPIError,
+    OccurrenceRefRequiredAPIError,
+    OccurrenceRefStaleAPIError,
+    RecurrenceMappingAmbiguousAPIError,
     ReminderIncompatibleAPIError,
     ResourceNotFoundAPIError,
     VersionConflictAPIError,
@@ -37,6 +40,14 @@ from apps.tasks.api.recurrence_serializers import (
     validate_series_create_payload,
 )
 from apps.tasks.api.serializers import enforce_bounded_task_body
+from apps.tasks.recurrence.resolver import (
+    AmbiguousProvenanceError,
+    OccurrenceNotFoundError,
+    OccurrenceRefRequiredError,
+    OccurrenceRefStaleError,
+    duplicate_occurrence_draft,
+    get_resolved_occurrence,
+)
 from apps.tasks.recurrence.services import (
     SeriesNotFoundError,
     convert_task_to_series,
@@ -246,4 +257,80 @@ class TaskConvertToSeriesView(APIView):
             outcome.body,
             status_code=outcome.status_code,
             extra_headers=outcome.headers,
+        )
+
+
+class OccurrenceDetailView(APIView):
+    """GET /api/v1/occurrences/{occurrence_id}/?timezone=<IANA>&occurrence_ref=<ref>."""
+
+    def get(self, request: Any, occurrence_id: str) -> Response:
+        auth_session = request.auth
+        if auth_session is None:
+            raise AuthenticationRequiredAPIError()
+
+        parsed_id = _parse_uuid_or_404(occurrence_id)
+        _, tz_info = extract_display_timezone(request)
+        raw_ref = request.query_params.get("occurrence_ref")
+
+        try:
+            body = get_resolved_occurrence(
+                session_key=auth_session.session_key,
+                occurrence_id=parsed_id,
+                occurrence_ref=raw_ref,
+                display_tz=tz_info,
+            )
+        except SessionAuthenticationError as exc:
+            raise AuthenticationRequiredAPIError() from exc
+        except OccurrenceRefRequiredError as exc:
+            raise OccurrenceRefRequiredAPIError(str(exc)) from exc
+        except OccurrenceRefStaleError as exc:
+            raise OccurrenceRefStaleAPIError(str(exc)) from exc
+        except AmbiguousProvenanceError as exc:
+            raise RecurrenceMappingAmbiguousAPIError(str(exc)) from exc
+        except OccurrenceNotFoundError as exc:
+            raise ResourceNotFoundAPIError() from exc
+
+        return _finalize_response(
+            request,
+            auth_session.session_key,
+            body,
+            status_code=status.HTTP_200_OK,
+        )
+
+
+class OccurrenceDuplicateDraftView(APIView):
+    """GET /api/v1/occurrences/{occurrence_id}/duplicate-draft/ (zero writes)."""
+
+    def get(self, request: Any, occurrence_id: str) -> Response:
+        auth_session = request.auth
+        if auth_session is None:
+            raise AuthenticationRequiredAPIError()
+
+        parsed_id = _parse_uuid_or_404(occurrence_id)
+        _, tz_info = extract_display_timezone(request)
+        raw_ref = request.query_params.get("occurrence_ref")
+
+        try:
+            body = duplicate_occurrence_draft(
+                session_key=auth_session.session_key,
+                occurrence_id=parsed_id,
+                occurrence_ref=raw_ref,
+                display_tz=tz_info,
+            )
+        except SessionAuthenticationError as exc:
+            raise AuthenticationRequiredAPIError() from exc
+        except OccurrenceRefRequiredError as exc:
+            raise OccurrenceRefRequiredAPIError(str(exc)) from exc
+        except OccurrenceRefStaleError as exc:
+            raise OccurrenceRefStaleAPIError(str(exc)) from exc
+        except AmbiguousProvenanceError as exc:
+            raise RecurrenceMappingAmbiguousAPIError(str(exc)) from exc
+        except OccurrenceNotFoundError as exc:
+            raise ResourceNotFoundAPIError() from exc
+
+        return _finalize_response(
+            request,
+            auth_session.session_key,
+            body,
+            status_code=status.HTTP_200_OK,
         )
