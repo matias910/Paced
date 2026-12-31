@@ -25,10 +25,12 @@ import {
   isCsrfFailedError,
 } from "../../services/api/errors.js";
 import {
+  completeOccurrence,
   completeTask,
   getBrowserTimezone,
   listActivities,
   listInboxTasks,
+  reopenOccurrence,
   reopenTask,
 } from "../../services/api/tasksApi.js";
 import {
@@ -75,7 +77,7 @@ export default function TasksPage() {
     duplicateDraft: null,
   });
   const [togglingTaskId, setTogglingTaskId] = useState(null);
-  const [selectedTaskId, setSelectedTaskId] = useState(null);
+  const [selectedActivity, setSelectedActivity] = useState(null);
 
   const inboxKey = inboxQueryKey(account?.id, authGeneration);
   const activitiesKey = activitiesQueryKey(account?.id, authGeneration);
@@ -267,7 +269,7 @@ export default function TasksPage() {
   };
 
   const openCreateEditor = () => {
-    setSelectedTaskId(null);
+    setSelectedActivity(null);
     setEditorState({
       isOpen: true,
       mode: "create",
@@ -276,18 +278,22 @@ export default function TasksPage() {
     });
   };
 
-  const openDetail = (taskId) => {
+  const openDetail = (task) => {
     setEditorState({
       isOpen: false,
       mode: "create",
       task: null,
       duplicateDraft: null,
     });
-    setSelectedTaskId(taskId);
+    setSelectedActivity({
+      id: task.id,
+      type: task.type || "task",
+      occurrenceRef: task.occurrence_ref || null,
+    });
   };
 
   const openEditFromDetail = (task) => {
-    setSelectedTaskId(null);
+    setSelectedActivity(null);
     setEditorState({
       isOpen: true,
       mode: "edit",
@@ -297,7 +303,7 @@ export default function TasksPage() {
   };
 
   const openDuplicateFromDetail = (draftTask) => {
-    setSelectedTaskId(null);
+    setSelectedActivity(null);
     setEditorState({
       isOpen: true,
       mode: "duplicate",
@@ -311,18 +317,44 @@ export default function TasksPage() {
     if (togglingTaskId) return;
     setTogglingTaskId(task.id);
     try {
-      if (task.status === "completed") {
-        await reopenTask({
+      let updated;
+      if (task.type === "recurring_occurrence") {
+        updated =
+          task.status === "completed"
+            ? await reopenOccurrence({
+                occurrenceId: task.id,
+                occurrenceRef: task.occurrence_ref,
+                expectedVersion: task.version,
+                timezone: displayTimezone,
+              })
+            : await completeOccurrence({
+                occurrenceId: task.id,
+                occurrenceRef: task.occurrence_ref,
+                expectedVersion: task.version,
+                timezone: displayTimezone,
+              });
+      } else if (task.status === "completed") {
+        updated = await reopenTask({
           taskId: task.id,
           expectedVersion: task.version,
           timezone: displayTimezone,
         });
       } else {
-        await completeTask({
+        updated = await completeTask({
           taskId: task.id,
           expectedVersion: task.version,
           timezone: displayTimezone,
         });
+      }
+      if (
+        updated &&
+        selectedActivity &&
+        selectedActivity.id === updated.id &&
+        updated.occurrence_ref
+      ) {
+        setSelectedActivity((prev) =>
+          prev ? { ...prev, occurrenceRef: updated.occurrence_ref } : prev,
+        );
       }
       await refreshTaskQueries(task.id);
     } catch (err) {
@@ -529,7 +561,7 @@ export default function TasksPage() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => openDetail(task.id)}
+                        onClick={() => openDetail(task)}
                         className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-3 border-0 bg-transparent p-0 text-left"
                       >
                         <span
@@ -638,16 +670,29 @@ export default function TasksPage() {
 
       {/* Non-modal floating right-side TaskDetails (26:983) */}
       <TaskDetailModal
-        key={selectedTaskId || "none"}
-        taskId={selectedTaskId}
-        onClose={() => setSelectedTaskId(null)}
+        key={
+          selectedActivity
+            ? `${selectedActivity.type}:${selectedActivity.id}`
+            : "none"
+        }
+        taskId={selectedActivity?.id || null}
+        activityType={selectedActivity?.type || "task"}
+        occurrenceRef={selectedActivity?.occurrenceRef || null}
+        onClose={() => setSelectedActivity(null)}
         onEdit={openEditFromDetail}
         onDuplicate={openDuplicateFromDetail}
         onStatusChanged={async (updatedTask) => {
+          if (updatedTask?.occurrence_ref) {
+            setSelectedActivity((prev) =>
+              prev
+                ? { ...prev, occurrenceRef: updatedTask.occurrence_ref }
+                : prev,
+            );
+          }
           await refreshTaskQueries(updatedTask?.id);
         }}
         onDeleted={async (deletedId) => {
-          setSelectedTaskId(null);
+          setSelectedActivity(null);
           await refreshTaskQueries(deletedId);
         }}
       />

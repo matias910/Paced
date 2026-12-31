@@ -237,3 +237,79 @@ export async function convertTaskToSeries({
     signal,
   });
 }
+
+export async function getOccurrence({
+  occurrenceId,
+  occurrenceRef,
+  timezone,
+  signal,
+}) {
+  const tz = encodeURIComponent(timezone || getBrowserTimezone());
+  const ref = encodeURIComponent(occurrenceRef || "");
+  return apiRequest(
+    `/occurrences/${occurrenceId}/?timezone=${tz}&occurrence_ref=${ref}`,
+    {
+      method: "GET",
+      signal,
+    },
+  );
+}
+
+export async function completeOccurrence({
+  occurrenceId,
+  occurrenceRef,
+  expectedVersion,
+  timezone,
+  signal,
+}) {
+  const tz = encodeURIComponent(timezone || getBrowserTimezone());
+  const ref = encodeURIComponent(occurrenceRef || "");
+  return apiRequest(
+    `/occurrences/${occurrenceId}/complete/?timezone=${tz}&occurrence_ref=${ref}`,
+    {
+      method: "POST",
+      headers: {
+        "X-Expected-Version": String(expectedVersion),
+      },
+      signal,
+    },
+  );
+}
+
+export async function reopenOccurrence({
+  occurrenceId,
+  occurrenceRef,
+  expectedVersion,
+  timezone,
+  signal,
+}) {
+  const tz = encodeURIComponent(timezone || getBrowserTimezone());
+  const ref = encodeURIComponent(occurrenceRef || "");
+  return apiRequest(
+    `/occurrences/${occurrenceId}/reopen/?timezone=${tz}&occurrence_ref=${ref}`,
+    {
+      method: "POST",
+      headers: {
+        "X-Expected-Version": String(expectedVersion),
+      },
+      signal,
+    },
+  );
+}
+
+export async function getDuplicateOccurrenceDraft({
+  occurrenceId,
+  occurrenceRef,
+  timezone,
+  signal,
+}) {
+  const tz = encodeURIComponent(timezone || getBrowserTimezone());
+  const ref = encodeURIComponent(occurrenceRef || "");
+  return apiRequest(
+    `/occurrences/${occurrenceId}/duplicate-draft/?timezone=${tz}&occurrence_ref=${ref}`,
+    {
+      method: "GET",
+      signal,
+    },
+  );
+}
