@@ -543,9 +543,14 @@ export default function TasksPage() {
 
       {/* Non-modal floating right-side TaskDetails (26:983) */}
       <TaskDetailModal
+        key={selectedTaskId || "none"}
         taskId={selectedTaskId}
         onClose={() => setSelectedTaskId(null)}
         onEdit={openEditFromDetail}
+        onDeleted={async (deletedId) => {
+          setSelectedTaskId(null);
+          await refreshTaskQueries(deletedId);
+        }}
       />
     </div>
   );

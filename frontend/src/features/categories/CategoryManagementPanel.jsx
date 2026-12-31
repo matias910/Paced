@@ -17,7 +17,11 @@ import {
   isCsrfFailedError,
   isNetworkOrUnavailableError,
 } from "../../services/api/errors.js";
-import { categoriesQueryKey } from "../../services/queries/queryClient.js";
+import {
+  activitiesQueryKey,
+  categoriesQueryKey,
+  inboxQueryKey,
+} from "../../services/queries/queryClient.js";
 
 function validateCategoryNameInput(rawValue) {
   const trimmed = rawValue.trim();
@@ -60,6 +64,8 @@ export default function CategoryManagementPanel() {
   const pendingDeleteTargetRef = useRef(null);
 
   const queryKey = categoriesQueryKey(account?.id, authGeneration);
+  const activitiesKey = activitiesQueryKey(account?.id, authGeneration);
+  const inboxKey = inboxQueryKey(account?.id, authGeneration);
 
   const {
     data: categories = [],
@@ -127,7 +133,11 @@ export default function CategoryManagementPanel() {
       pendingKeyRef.current = null;
       pendingPayloadRef.current = null;
       setNameInput("");
-      await queryClient.invalidateQueries({ queryKey });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey }),
+        queryClient.invalidateQueries({ queryKey: activitiesKey }),
+        queryClient.invalidateQueries({ queryKey: inboxKey }),
+      ]);
     } catch (err) {
       if (isAuthenticationRequiredError(err)) {
         pendingKeyRef.current = null;
@@ -205,7 +215,11 @@ export default function CategoryManagementPanel() {
       });
       setEditingCategory(null);
       setEditNameInput("");
-      await queryClient.invalidateQueries({ queryKey });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey }),
+        queryClient.invalidateQueries({ queryKey: activitiesKey }),
+        queryClient.invalidateQueries({ queryKey: inboxKey }),
+      ]);
     } catch (err) {
       if (isAuthenticationRequiredError(err)) {
         handleSessionExpired();
@@ -226,13 +240,21 @@ export default function CategoryManagementPanel() {
         setSubmitError(
           "This category was updated elsewhere. The list has been refreshed.",
         );
-        await queryClient.invalidateQueries({ queryKey });
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey }),
+          queryClient.invalidateQueries({ queryKey: activitiesKey }),
+          queryClient.invalidateQueries({ queryKey: inboxKey }),
+        ]);
         return;
       }
       if (err?.code === "RESOURCE_NOT_FOUND") {
         setEditingCategory(null);
         setSubmitError("This category no longer exists.");
-        await queryClient.invalidateQueries({ queryKey });
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey }),
+          queryClient.invalidateQueries({ queryKey: activitiesKey }),
+          queryClient.invalidateQueries({ queryKey: inboxKey }),
+        ]);
         return;
       }
       if (err?.details?.name) {
@@ -294,7 +316,11 @@ export default function CategoryManagementPanel() {
         setEditingCategory(null);
       }
       setDeletingCategory(null);
-      await queryClient.invalidateQueries({ queryKey });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey }),
+        queryClient.invalidateQueries({ queryKey: activitiesKey }),
+        queryClient.invalidateQueries({ queryKey: inboxKey }),
+      ]);
     } catch (err) {
       if (isAuthenticationRequiredError(err)) {
         handleSessionExpired();
@@ -322,12 +348,20 @@ export default function CategoryManagementPanel() {
         setDeleteError(
           "This category was modified elsewhere. Close this dialog and review the refreshed list.",
         );
-        await queryClient.invalidateQueries({ queryKey });
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey }),
+          queryClient.invalidateQueries({ queryKey: activitiesKey }),
+          queryClient.invalidateQueries({ queryKey: inboxKey }),
+        ]);
         return;
       }
       if (err?.code === "RESOURCE_NOT_FOUND") {
         setDeletingCategory(null);
-        await queryClient.invalidateQueries({ queryKey });
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey }),
+          queryClient.invalidateQueries({ queryKey: activitiesKey }),
+          queryClient.invalidateQueries({ queryKey: inboxKey }),
+        ]);
         return;
       }
       setDeleteError(err?.message || "Unable to delete category.");
@@ -513,7 +547,8 @@ export default function CategoryManagementPanel() {
               </h3>
               <p className="m-0 text-[14px] leading-[20px] text-[var(--color-text-secondary)]">
                 Delete <strong>{deletingCategory.name}</strong>? This
-                permanently removes the category.
+                permanently removes the category and moves any tasks in it to No
+                category.
               </p>
             </div>
 

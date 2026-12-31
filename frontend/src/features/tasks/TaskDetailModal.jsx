@@ -1,9 +1,11 @@
+import { useRef, useState } from "react";
 import {
   Bell,
   ChartBar,
   Clock,
   Flag,
   Folder,
+  Trash,
   WarningCircle,
   X,
 } from "@phosphor-icons/react";
@@ -12,8 +14,18 @@ import { useAuth } from "../../app/providers/AuthProvider.jsx";
 import AlertBanner from "../../components/ui/AlertBanner.jsx";
 import Button from "../../components/ui/Button.jsx";
 import { TaskCompletionCircle } from "../../components/ui/TaskBadges.jsx";
-import { isAuthenticationRequiredError } from "../../services/api/errors.js";
-import { getBrowserTimezone, getTask } from "../../services/api/tasksApi.js";
+import { bootstrapCsrf } from "../../services/api/authApi.js";
+import { generateIdempotencyKey } from "../../services/api/categoriesApi.js";
+import {
+  isAuthenticationRequiredError,
+  isCsrfFailedError,
+  isNetworkOrUnavailableError,
+} from "../../services/api/errors.js";
+import {
+  deleteTask,
+  getBrowserTimezone,
+  getTask,
+} from "../../services/api/tasksApi.js";
 import { taskDetailQueryKey } from "../../services/queries/queryClient.js";
 import {
   formatReminderSummary,
@@ -33,9 +45,20 @@ function statusValueTone(status, isOverdue) {
   return "text-[var(--color-text-primary)]";
 }
 
-export default function TaskDetailModal({ taskId, onClose, onEdit }) {
+export default function TaskDetailModal({
+  taskId,
+  onClose,
+  onEdit,
+  onDeleted,
+}) {
   const { account, authGeneration, handleSessionExpired } = useAuth();
   const displayTimezone = getBrowserTimezone();
+
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deleteError, setDeleteError] = useState(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const pendingDeleteKeyRef = useRef(null);
+  const pendingDeleteTargetRef = useRef(null);
 
   const {
     data: task,
@@ -69,177 +92,338 @@ export default function TaskDetailModal({ taskId, onClose, onEdit }) {
         ? "Overdue"
         : "Pending";
 
-  return (
-    <aside
-      role="dialog"
-      aria-modal="false"
-      aria-labelledby="task-detail-title"
-      className="fixed top-6 right-6 z-40 flex max-h-[calc(100vh-3rem)] w-[400px] max-w-[calc(100vw-2rem)] flex-col gap-5 overflow-y-auto rounded-[24px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-6 shadow-[var(--shadow-high)]"
-    >
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-3">
-          {task ? (
-            <TaskCompletionCircle
-              status={task.status}
-              isOverdue={task.is_overdue}
-            />
-          ) : null}
-          <h2
-            id="task-detail-title"
-            className="m-0 truncate text-[20px] leading-[28px] font-medium text-[var(--color-text-primary)]"
-          >
-            {task ? task.title : "Task details"}
-          </h2>
-        </div>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close task details"
-          className="flex h-[32px] w-[32px] shrink-0 cursor-pointer items-center justify-center rounded-[8px] border-0 bg-transparent text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)]"
-        >
-          <X size={20} aria-hidden="true" />
-        </button>
-      </div>
+  const openDeleteConfirm = () => {
+    setDeleteError(null);
+    pendingDeleteKeyRef.current = null;
+    pendingDeleteTargetRef.current = null;
+    setConfirmingDelete(true);
+  };
 
-      {isPending ? (
-        <p
-          role="status"
-          className="m-0 text-[14px] leading-[20px] text-[var(--color-text-secondary)]"
-        >
-          Loading task...
-        </p>
-      ) : isError ? (
-        <div className="flex flex-col gap-3">
-          <AlertBanner tone="error">
-            {error?.message || "Unable to load task details."}
-          </AlertBanner>
-          <div>
-            <Button variant="secondary" onClick={() => refetch()}>
-              Retry
+  const closeDeleteConfirm = () => {
+    if (isDeleting) return;
+    setConfirmingDelete(false);
+    setDeleteError(null);
+    pendingDeleteKeyRef.current = null;
+    pendingDeleteTargetRef.current = null;
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!task || isDeleting) return;
+
+    const targetSignature = `${task.id}:${task.version}`;
+    if (
+      !pendingDeleteKeyRef.current ||
+      pendingDeleteTargetRef.current !== targetSignature
+    ) {
+      pendingDeleteKeyRef.current = generateIdempotencyKey();
+      pendingDeleteTargetRef.current = targetSignature;
+    }
+
+    setIsDeleting(true);
+    setDeleteError(null);
+
+    try {
+      await deleteTask({
+        taskId: task.id,
+        expectedVersion: task.version,
+        idempotencyKey: pendingDeleteKeyRef.current,
+      });
+      pendingDeleteKeyRef.current = null;
+      pendingDeleteTargetRef.current = null;
+      setConfirmingDelete(false);
+      if (onDeleted) {
+        await onDeleted(task.id);
+      } else {
+        onClose();
+      }
+    } catch (err) {
+      if (isAuthenticationRequiredError(err)) {
+        handleSessionExpired();
+        return;
+      }
+      if (isCsrfFailedError(err)) {
+        bootstrapCsrf().catch(() => {});
+        setDeleteError(
+          "Your security token expired and has been refreshed. Click Delete task again to confirm.",
+        );
+        return;
+      }
+      if (isNetworkOrUnavailableError(err)) {
+        setDeleteError(
+          "Could not reach the server. Click Delete task again to safely retry.",
+        );
+        return;
+      }
+
+      pendingDeleteKeyRef.current = null;
+      pendingDeleteTargetRef.current = null;
+
+      if (err?.code === "VERSION_CONFLICT") {
+        setDeleteError(
+          "This task was modified elsewhere. Close this dialog to review the latest version.",
+        );
+        refetch();
+        return;
+      }
+      if (err?.code === "RESOURCE_NOT_FOUND") {
+        setConfirmingDelete(false);
+        if (onDeleted) {
+          await onDeleted(task.id);
+        } else {
+          onClose();
+        }
+        return;
+      }
+      setDeleteError(err?.message || "Unable to delete task.");
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
+  return (
+    <>
+      <aside
+        role="dialog"
+        aria-modal="false"
+        aria-labelledby="task-detail-title"
+        className="fixed top-6 right-6 z-40 flex max-h-[calc(100vh-3rem)] w-[400px] max-w-[calc(100vw-2rem)] flex-col gap-5 overflow-y-auto rounded-[24px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-6 shadow-[var(--shadow-high)]"
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-3">
+            {task ? (
+              <TaskCompletionCircle
+                status={task.status}
+                isOverdue={task.is_overdue}
+              />
+            ) : null}
+            <h2
+              id="task-detail-title"
+              className="m-0 truncate text-[20px] leading-[28px] font-medium text-[var(--color-text-primary)]"
+            >
+              {task ? task.title : "Task details"}
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close task details"
+            className="flex h-[32px] w-[32px] shrink-0 cursor-pointer items-center justify-center rounded-[8px] border-0 bg-transparent text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)]"
+          >
+            <X size={20} aria-hidden="true" />
+          </button>
+        </div>
+
+        {isPending ? (
+          <p
+            role="status"
+            className="m-0 text-[14px] leading-[20px] text-[var(--color-text-secondary)]"
+          >
+            Loading task...
+          </p>
+        ) : isError ? (
+          <div className="flex flex-col gap-3">
+            <AlertBanner tone="error">
+              {error?.message || "Unable to load task details."}
+            </AlertBanner>
+            <div>
+              <Button variant="secondary" onClick={() => refetch()}>
+                Retry
+              </Button>
+            </div>
+          </div>
+        ) : task ? (
+          <div className="flex flex-col gap-5">
+            <ul className="m-0 flex list-none flex-col gap-3.5 p-0 text-[14px] leading-[20px]">
+              <li className="flex items-center gap-3 text-[var(--color-text-primary)]">
+                <Clock
+                  size={20}
+                  weight="regular"
+                  className="shrink-0 text-[var(--color-text-secondary)]"
+                  aria-hidden="true"
+                />
+                <span>
+                  {formatTaskSchedule(task.schedule, displayTimezone)}
+                </span>
+              </li>
+
+              <li className="flex items-center gap-3 text-[var(--color-text-primary)]">
+                <Bell
+                  size={20}
+                  weight="regular"
+                  className="shrink-0 text-[var(--color-text-secondary)]"
+                  aria-hidden="true"
+                />
+                <span>{formatReminderSummary(task.reminder)}</span>
+              </li>
+
+              <li className="flex items-center gap-3">
+                <WarningCircle
+                  size={20}
+                  weight="regular"
+                  className="shrink-0 text-[var(--color-text-secondary)]"
+                  aria-hidden="true"
+                />
+                <span className="text-[var(--color-text-secondary)]">
+                  Status:
+                </span>
+                <span
+                  className={[
+                    "font-medium",
+                    statusValueTone(task.status, task.is_overdue),
+                  ].join(" ")}
+                >
+                  {statusLabel}
+                </span>
+              </li>
+
+              <li className="flex items-center gap-3">
+                <ChartBar
+                  size={20}
+                  weight="regular"
+                  className="shrink-0 text-[var(--color-text-secondary)]"
+                  aria-hidden="true"
+                />
+                <span className="text-[var(--color-text-secondary)]">
+                  Effort:
+                </span>
+                <span
+                  className={[
+                    "font-medium capitalize",
+                    semanticValueTone(task.effort),
+                  ].join(" ")}
+                >
+                  {task.effort || "None"}
+                </span>
+              </li>
+
+              <li className="flex items-center gap-3">
+                <Flag
+                  size={20}
+                  weight="regular"
+                  className="shrink-0 text-[var(--color-text-secondary)]"
+                  aria-hidden="true"
+                />
+                <span className="text-[var(--color-text-secondary)]">
+                  Priority:
+                </span>
+                <span
+                  className={[
+                    "font-medium capitalize",
+                    semanticValueTone(task.priority),
+                  ].join(" ")}
+                >
+                  {task.priority || "None"}
+                </span>
+              </li>
+
+              <li className="flex items-center gap-3">
+                <Folder
+                  size={20}
+                  weight="regular"
+                  className="shrink-0 text-[var(--color-text-secondary)]"
+                  aria-hidden="true"
+                />
+                <span className="text-[var(--color-text-secondary)]">
+                  Category:
+                </span>
+                <span className="font-medium text-[var(--color-text-primary)]">
+                  {task.category ? task.category.name : "No category"}
+                </span>
+              </li>
+            </ul>
+
+            {task.description ? (
+              <p className="m-0 border-t border-[var(--color-border-default)] pt-4 whitespace-pre-wrap text-[14px] leading-[20px] text-[var(--color-text-secondary)]">
+                {task.description}
+              </p>
+            ) : (
+              <p className="m-0 border-t border-[var(--color-border-default)] pt-4 text-[14px] leading-[20px] italic text-[var(--color-text-muted)]">
+                No description
+              </p>
+            )}
+          </div>
+        ) : null}
+
+        <div className="flex items-center justify-between gap-3 pt-1">
+          {task ? (
+            <button
+              type="button"
+              onClick={openDeleteConfirm}
+              className="inline-flex h-[40px] cursor-pointer items-center gap-1.5 rounded-[12px] border-0 bg-[var(--color-status-error-bg)] px-3.5 text-[14px] leading-[20px] font-medium text-[var(--color-status-error-text)] transition-opacity hover:opacity-90"
+            >
+              <Trash size={16} aria-hidden="true" />
+              <span>Delete</span>
+            </button>
+          ) : (
+            <span />
+          )}
+
+          <div className="flex items-center gap-2.5">
+            <Button type="button" variant="secondary" onClick={onClose}>
+              Close
             </Button>
+            {task && onEdit ? (
+              <Button type="button" onClick={() => onEdit(task)}>
+                Edit
+              </Button>
+            ) : null}
           </div>
         </div>
-      ) : task ? (
-        <div className="flex flex-col gap-5">
-          <ul className="m-0 flex list-none flex-col gap-3.5 p-0 text-[14px] leading-[20px]">
-            <li className="flex items-center gap-3 text-[var(--color-text-primary)]">
-              <Clock
-                size={20}
-                weight="regular"
-                className="shrink-0 text-[var(--color-text-secondary)]"
-                aria-hidden="true"
-              />
-              <span>{formatTaskSchedule(task.schedule, displayTimezone)}</span>
-            </li>
+      </aside>
 
-            <li className="flex items-center gap-3 text-[var(--color-text-primary)]">
-              <Bell
-                size={20}
-                weight="regular"
-                className="shrink-0 text-[var(--color-text-secondary)]"
-                aria-hidden="true"
-              />
-              <span>{formatReminderSummary(task.reminder)}</span>
-            </li>
-
-            <li className="flex items-center gap-3">
-              <WarningCircle
-                size={20}
-                weight="regular"
-                className="shrink-0 text-[var(--color-text-secondary)]"
-                aria-hidden="true"
-              />
-              <span className="text-[var(--color-text-secondary)]">
-                Status:
-              </span>
-              <span
-                className={[
-                  "font-medium",
-                  statusValueTone(task.status, task.is_overdue),
-                ].join(" ")}
+      {confirmingDelete && task ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) {
+              closeDeleteConfirm();
+            }
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-task-title"
+            className="flex w-full max-w-[400px] flex-col gap-4 rounded-[24px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-6 shadow-[var(--shadow-high)]"
+          >
+            <div className="flex flex-col gap-1.5">
+              <h3
+                id="delete-task-title"
+                className="m-0 text-[18px] leading-[26px] font-semibold text-[var(--color-text-primary)]"
               >
-                {statusLabel}
-              </span>
-            </li>
+                Delete task?
+              </h3>
+              <p className="m-0 text-[14px] leading-[20px] text-[var(--color-text-secondary)]">
+                Permanently delete <strong>{task.title}</strong>? This action
+                cannot be undone.
+              </p>
+            </div>
 
-            <li className="flex items-center gap-3">
-              <ChartBar
-                size={20}
-                weight="regular"
-                className="shrink-0 text-[var(--color-text-secondary)]"
-                aria-hidden="true"
-              />
-              <span className="text-[var(--color-text-secondary)]">
-                Effort:
-              </span>
-              <span
-                className={[
-                  "font-medium capitalize",
-                  semanticValueTone(task.effort),
-                ].join(" ")}
+            {deleteError ? (
+              <AlertBanner tone="error">{deleteError}</AlertBanner>
+            ) : null}
+
+            <div className="flex items-center justify-end gap-3">
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={closeDeleteConfirm}
+                disabled={isDeleting}
               >
-                {task.effort || "None"}
-              </span>
-            </li>
-
-            <li className="flex items-center gap-3">
-              <Flag
-                size={20}
-                weight="regular"
-                className="shrink-0 text-[var(--color-text-secondary)]"
-                aria-hidden="true"
-              />
-              <span className="text-[var(--color-text-secondary)]">
-                Priority:
-              </span>
-              <span
-                className={[
-                  "font-medium capitalize",
-                  semanticValueTone(task.priority),
-                ].join(" ")}
+                Cancel
+              </Button>
+              <button
+                type="button"
+                onClick={handleConfirmDelete}
+                disabled={isDeleting}
+                className="inline-flex h-[40px] cursor-pointer items-center justify-center rounded-[12px] border-0 bg-[var(--color-status-error-bg)] px-4 text-[14px] leading-[20px] font-medium text-[var(--color-status-error-text)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
               >
-                {task.priority || "None"}
-              </span>
-            </li>
-
-            <li className="flex items-center gap-3">
-              <Folder
-                size={20}
-                weight="regular"
-                className="shrink-0 text-[var(--color-text-secondary)]"
-                aria-hidden="true"
-              />
-              <span className="text-[var(--color-text-secondary)]">
-                Category:
-              </span>
-              <span className="font-medium text-[var(--color-text-primary)]">
-                {task.category ? task.category.name : "No category"}
-              </span>
-            </li>
-          </ul>
-
-          {task.description ? (
-            <p className="m-0 border-t border-[var(--color-border-default)] pt-4 whitespace-pre-wrap text-[14px] leading-[20px] text-[var(--color-text-secondary)]">
-              {task.description}
-            </p>
-          ) : (
-            <p className="m-0 border-t border-[var(--color-border-default)] pt-4 text-[14px] leading-[20px] italic text-[var(--color-text-muted)]">
-              No description
-            </p>
-          )}
+                {isDeleting ? "Deleting..." : "Delete task"}
+              </button>
+            </div>
+          </div>
         </div>
       ) : null}
-
-      <div className="flex items-center justify-end gap-3 pt-1">
-        <Button type="button" variant="secondary" onClick={onClose}>
-          Close
-        </Button>
-        {task && onEdit ? (
-          <Button type="button" onClick={() => onEdit(task)}>
-            Edit
-          </Button>
-        ) : null}
-      </div>
-    </aside>
+    </>
   );
 }

@@ -1,4 +1,4 @@
-"""Tasks and standalone workspace API views (create, get, patch, inbox, activities)."""
+"""Tasks and standalone workspace API views."""
 
 from __future__ import annotations
 
@@ -42,6 +42,7 @@ from apps.tasks.services import (
     TaskValidationError,
     TaskVersionConflictError,
     create_standalone_task,
+    delete_standalone_task,
     edit_standalone_task,
     get_owned_task,
     list_inbox_tasks,
@@ -118,7 +119,7 @@ class TaskCollectionView(APIView):
 
 
 class TaskDetailView(APIView):
-    """GET & PATCH /api/v1/tasks/{task_id}/?timezone=<IANA>."""
+    """GET, PATCH, and DELETE /api/v1/tasks/{task_id}/."""
 
     def get(self, request: Any, task_id: str) -> Response:
         auth_session = request.auth
@@ -202,6 +203,49 @@ class TaskDetailView(APIView):
             payload,
             status=status.HTTP_200_OK,
             headers={"Cache-Control": "no-store"},
+        )
+        if renewed is not None:
+            apply_authenticated_session_cookie(
+                response,
+                session_key=renewed.session_key,
+                expires_at=renewed.idle_expires_at,
+            )
+        return response
+
+    def delete(self, request: Any, task_id: str) -> Response:
+        auth_session = request.auth
+        if auth_session is None:
+            raise AuthenticationRequiredAPIError()
+
+        parsed_id = _parse_task_uuid(task_id)
+        expected_version = extract_expected_version(request)
+        idempotency_key = extract_idempotency_key(request)
+
+        try:
+            outcome = delete_standalone_task(
+                session_key=auth_session.session_key,
+                task_id=parsed_id,
+                expected_version=expected_version,
+                idempotency_key=idempotency_key,
+            )
+        except SessionAuthenticationError as exc:
+            raise AuthenticationRequiredAPIError() from exc
+        except TaskNotFoundError as exc:
+            raise ResourceNotFoundAPIError() from exc
+        except TaskVersionConflictError as exc:
+            raise VersionConflictAPIError(current_version=exc.current_version) from exc
+        except (IdempotencyKeyReusedError, IdempotencyKeyExpiredError) as exc:
+            raise IdempotencyKeyReusedAPIError(str(exc)) from exc
+        except IdempotencyConfigurationError as exc:
+            raise DataUnavailableAPIError() from exc
+
+        renewed = renew_session_activity(session_key=auth_session.session_key)
+        detach_django_session_middleware(request)
+
+        headers = {"Cache-Control": "no-store", **outcome.headers}
+        response = Response(
+            status=outcome.status_code,
+            headers=headers,
         )
         if renewed is not None:
             apply_authenticated_session_cookie(

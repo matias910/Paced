@@ -243,21 +243,26 @@ def delete_owned_category(
     now_fn: Callable[[], datetime] = timezone.now,
     before_commit_hook: Callable[[], None] | None = None,
 ) -> IdempotentExecutionOutcome:
-    """Atomically delete an owned category under Rank 3 idempotency & Rank 4 lock.
+    """Atomically delete an owned category and detach standalone tasks.
 
-    Preliminary Phase 06.3 T02 scope:
-      Because standalone tasks and recurring series do not exist yet, this
-      operation currently deletes only the owned `categories` row itself under
-      Rank 4 `FOR UPDATE`.
-      Explicit follow-up:
-      - T05: atomically clear `tasks.category_id` to NULL (Uncategorized) and
-        increment affected task versions before deleting the category.
-      - R10/R11: atomically clear `recurrence_segments` and `occurrence_states`
-        category references per approved PD-02 Option A before deletion.
+    Lock order:
+      Rank 1 (account_security FOR SHARE) -> Rank 2 (sessions FOR SHARE)
+      -> Rank 3 (idempotency_keys) -> Rank 4 (categories FOR UPDATE)
+      -> Rank 5 (affected tasks ORDER BY id ASC FOR UPDATE).
+
+    Detaches all referencing standalone tasks (both pending and completed) by
+    setting `category_id = NULL` and incrementing `version = version + 1` on
+    affected rows only. Unaffected tasks remain untouched.
+
+    Recurrence follow-up (deferred to Phase 06.4 R10/R11):
+      Atomically clear `recurrence_segments` and `occurrence_states` category
+      references per approved PD-02 Option A before deletion.
     """
 
     def _mutate(auth_ctx: AuthorizedSession) -> IdempotentMutationResult:
+        now = now_fn()
         with connection.cursor() as cur:
+            # Rank 4: lock target category row exclusively.
             cur.execute(
                 """
                 SELECT id, version
@@ -274,6 +279,30 @@ def delete_owned_category(
             _, current_version = row
             if int(current_version) != expected_version:
                 raise CategoryVersionConflictError(current_version=int(current_version))
+
+            # Rank 5: lock referencing standalone tasks in deterministic UUID order
+            # to prevent deadlocks with concurrent task edits/assignments.
+            cur.execute(
+                """
+                SELECT id
+                FROM tasks
+                WHERE user_id = %s AND category_id = %s
+                ORDER BY id ASC
+                FOR UPDATE
+                """,
+                (auth_ctx.user_id, category_id),
+            )
+            affected_task_ids = [r[0] for r in cur.fetchall()]
+
+            if affected_task_ids:
+                cur.execute(
+                    """
+                    UPDATE tasks
+                    SET category_id = NULL, version = version + 1, updated_at = %s
+                    WHERE user_id = %s AND id = ANY(%s)
+                    """,
+                    (now, auth_ctx.user_id, affected_task_ids),
+                )
 
             cur.execute(
                 "DELETE FROM categories WHERE id = %s AND user_id = %s",
