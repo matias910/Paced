@@ -2,6 +2,7 @@ import { Navigate, Route, Routes } from "react-router-dom";
 import MyAccountPage from "../../features/account/MyAccountPage.jsx";
 import AuthPage from "../../features/auth/AuthPage.jsx";
 import EntryPage from "../../features/auth/EntryPage.jsx";
+import SettingsPage from "../../features/settings/SettingsPage.jsx";
 import TasksPage from "../../features/tasks/TasksPage.jsx";
 import TimelinePage from "../../features/timeline/TimelinePage.jsx";
 import ProtectedRoute from "./ProtectedRoute.jsx";
@@ -24,6 +25,14 @@ export default function AppRouter() {
         element={
           <ProtectedRoute>
             <TasksPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/settings"
+        element={
+          <ProtectedRoute>
+            <SettingsPage />
           </ProtectedRoute>
         }
       />

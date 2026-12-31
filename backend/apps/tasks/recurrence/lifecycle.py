@@ -113,6 +113,7 @@ def complete_occurrence(
                 )
 
             existing = resolved.state
+            status_changed = existing is None or existing.status != "completed"
             snap_all_day: date | None = None
             snap_start: datetime | None = None
             snap_due: datetime | None = None
@@ -167,9 +168,10 @@ def complete_occurrence(
                 )
 
             series.version = int(series.version) + 1
-            series.reminder_semantic_generation = (
-                int(series.reminder_semantic_generation) + 1
-            )
+            if status_changed:
+                series.reminder_semantic_generation = (
+                    int(series.reminder_semantic_generation) + 1
+                )
             series.updated_at = now
             series.save(
                 update_fields=[
@@ -237,7 +239,8 @@ def reopen_occurrence(
                 )
 
             existing = resolved.state
-            if existing is not None and existing.status == "completed":
+            status_changed = existing is not None and existing.status == "completed"
+            if status_changed:
                 # Compute unsnapshotted schedule to see if historical snapshot
                 # diverged from current inherited/overridden schedule.
                 mask = list(existing.override_mask)
@@ -325,9 +328,10 @@ def reopen_occurrence(
                     )
 
             series.version = int(series.version) + 1
-            series.reminder_semantic_generation = (
-                int(series.reminder_semantic_generation) + 1
-            )
+            if status_changed:
+                series.reminder_semantic_generation = (
+                    int(series.reminder_semantic_generation) + 1
+                )
             series.updated_at = now
             series.save(
                 update_fields=[

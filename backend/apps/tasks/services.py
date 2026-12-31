@@ -724,12 +724,25 @@ def complete_standalone_task(
             if int(task.version) != expected_version:
                 raise TaskVersionConflictError(current_version=int(task.version))
 
+            status_changed = task.status != "completed"
             task.status = "completed"
             if task.completed_at is None:
                 task.completed_at = now
             task.version = int(task.version) + 1
+            if status_changed:
+                task.reminder_semantic_generation = (
+                    int(task.reminder_semantic_generation) + 1
+                )
             task.updated_at = now
-            task.save(update_fields=["status", "completed_at", "version", "updated_at"])
+            task.save(
+                update_fields=[
+                    "status",
+                    "completed_at",
+                    "version",
+                    "reminder_semantic_generation",
+                    "updated_at",
+                ]
+            )
 
             cat_record = (
                 CategoryRecord(
@@ -777,11 +790,24 @@ def reopen_standalone_task(
             if int(task.version) != expected_version:
                 raise TaskVersionConflictError(current_version=int(task.version))
 
+            status_changed = task.status != "pending"
             task.status = "pending"
             task.completed_at = None
             task.version = int(task.version) + 1
+            if status_changed:
+                task.reminder_semantic_generation = (
+                    int(task.reminder_semantic_generation) + 1
+                )
             task.updated_at = now
-            task.save(update_fields=["status", "completed_at", "version", "updated_at"])
+            task.save(
+                update_fields=[
+                    "status",
+                    "completed_at",
+                    "version",
+                    "reminder_semantic_generation",
+                    "updated_at",
+                ]
+            )
 
             cat_record = (
                 CategoryRecord(

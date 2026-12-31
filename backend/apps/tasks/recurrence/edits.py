@@ -302,13 +302,17 @@ def _apply_this_scope_edit(
 
     effective_sched_kind = resolved.schedule_kind
     if "schedule" in changes:
-        semantic_bumped = True
-        if "schedule" not in mask:
-            mask.append("schedule")
         sched = changes["schedule"]
         if sched["kind"] == "all_day":
             effective_sched_kind = "all_day"
             d = date.fromisoformat(sched["date"])
+            if (
+                resolved.schedule_kind != "all_day"
+                or resolved.effective_all_day_date != d
+            ):
+                semantic_bumped = True
+            if "schedule" not in mask:
+                mask.append("schedule")
             state.override_all_day_date = d
             state.override_start_at = None
             state.override_due_at = None
@@ -320,6 +324,14 @@ def _apply_this_scope_edit(
             effective_sched_kind = "timed"
             s_dt = _parse_iso_utc(sched["start_at"])
             e_dt = _parse_iso_utc(sched["due_at"])
+            if (
+                resolved.schedule_kind != "timed"
+                or resolved.effective_start_at != s_dt
+                or resolved.effective_due_at != e_dt
+            ):
+                semantic_bumped = True
+            if "schedule" not in mask:
+                mask.append("schedule")
             state.override_start_at = s_dt
             state.override_due_at = e_dt
             state.override_all_day_date = None
@@ -331,7 +343,6 @@ def _apply_this_scope_edit(
     state.override_mask = mask
 
     if "reminder" in changes:
-        semantic_bumped = True
         rem = changes["reminder"]
         mode = rem["mode"]
         if mode == "custom":
@@ -339,9 +350,41 @@ def _apply_this_scope_edit(
             validate_schedule_reminder_compatibility(
                 schedule_kind=effective_sched_kind, reminder=rem_input
             )
+            prev_rem_timing = resolved.effective_reminder_timing
+            new_rem_timing = (
+                {"kind": "timed", "offset_minutes": rem_input.offset_minutes}
+                if rem_input.timing_kind == "timed"
+                else {
+                    "kind": "all_day",
+                    "local_time": rem_input.local_time.strftime("%H:%M"),
+                }
+            )
+            if resolved.reminder_mode != "custom" or prev_rem_timing != new_rem_timing:
+                semantic_bumped = True
             state.reminder_mode = "custom"
         else:
+            if resolved.reminder_mode != mode:
+                semantic_bumped = True
             state.reminder_mode = mode
+    elif "schedule" in changes and state.reminder_mode == "custom":
+        # Verify existing custom reminder remains compatible with new schedule kind
+        existing_occ_rem = Reminder.objects.filter(
+            user_id=user_id, occurrence_id=state.occurrence_id
+        ).first()
+        if existing_occ_rem is not None:
+            existing_kind = (
+                "timed" if existing_occ_rem.offset_minutes is not None else "all_day"
+            )
+            if existing_kind != effective_sched_kind:
+                validate_schedule_reminder_compatibility(
+                    schedule_kind=effective_sched_kind,
+                    reminder=TaskReminderInput(
+                        mode="custom",
+                        timing_kind=existing_kind,
+                        offset_minutes=existing_occ_rem.offset_minutes,
+                        local_time=existing_occ_rem.local_reminder_time,
+                    ),
+                )
 
     if not is_new:
         state.version = int(state.version) + 1
@@ -424,27 +467,52 @@ def _apply_defaults_to_segment(
     seg.save(update_fields=list(dict.fromkeys(update_fields)))
 
     if "reminder" in changes:
-        semantic_bumped = True
         rem = changes["reminder"]
-        Reminder.objects.filter(user_id=user_id, segment_id=seg.id).delete()
+        existing_seg_rem = Reminder.objects.filter(
+            user_id=user_id, segment_id=seg.id
+        ).first()
         if rem["mode"] == "custom":
             sched_kind = "timed" if seg.local_start_time is not None else "all_day"
             rem_input = _reminder_input_from_dict(rem)
             validate_schedule_reminder_compatibility(
                 schedule_kind=sched_kind, reminder=rem_input
             )
+            new_offset = (
+                rem_input.offset_minutes if rem_input.timing_kind == "timed" else None
+            )
+            new_local = (
+                rem_input.local_time if rem_input.timing_kind == "all_day" else None
+            )
+            if (
+                existing_seg_rem is None
+                or existing_seg_rem.offset_minutes != new_offset
+                or existing_seg_rem.local_reminder_time != new_local
+            ):
+                semantic_bumped = True
+            Reminder.objects.filter(user_id=user_id, segment_id=seg.id).delete()
             Reminder.objects.create(
                 user_id=user_id,
                 segment=seg,
-                offset_minutes=(
-                    rem_input.offset_minutes
-                    if rem_input.timing_kind == "timed"
-                    else None
-                ),
-                local_reminder_time=(
-                    rem_input.local_time if rem_input.timing_kind == "all_day" else None
-                ),
+                offset_minutes=new_offset,
+                local_reminder_time=new_local,
             )
+        else:
+            if existing_seg_rem is not None:
+                semantic_bumped = True
+                existing_seg_rem.delete()
+    elif "pattern_patch" in changes:
+        # Reconcile any existing segment reminder if schedule kind switched
+        sched_kind = "timed" if seg.local_start_time is not None else "all_day"
+        existing_seg_rem = Reminder.objects.filter(
+            user_id=user_id, segment_id=seg.id
+        ).first()
+        if existing_seg_rem is not None:
+            rem_kind = (
+                "timed" if existing_seg_rem.offset_minutes is not None else "all_day"
+            )
+            if rem_kind != sched_kind:
+                existing_seg_rem.delete()
+                semantic_bumped = True
     return semantic_bumped
 
 
