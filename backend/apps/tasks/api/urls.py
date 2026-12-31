@@ -3,6 +3,8 @@
 from django.urls import path
 
 from apps.tasks.api.recurrence_views import (
+    OccurrenceDetailView,
+    OccurrenceDuplicateDraftView,
     SeriesCollectionView,
     SeriesDetailView,
     SeriesPreviewView,
@@ -44,6 +46,16 @@ urlpatterns = [
     path("series/preview/", SeriesPreviewView.as_view(), name="series-preview"),
     path("series/", SeriesCollectionView.as_view(), name="series-collection"),
     path("series/<str:series_id>/", SeriesDetailView.as_view(), name="series-detail"),
+    path(
+        "occurrences/<str:occurrence_id>/",
+        OccurrenceDetailView.as_view(),
+        name="occurrences-detail",
+    ),
+    path(
+        "occurrences/<str:occurrence_id>/duplicate-draft/",
+        OccurrenceDuplicateDraftView.as_view(),
+        name="occurrences-duplicate-draft",
+    ),
     path("inbox/", InboxView.as_view(), name="inbox"),
     path("activities/", ActivitiesView.as_view(), name="activities"),
 ]
