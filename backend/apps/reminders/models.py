@@ -1,9 +1,11 @@
-"""Standalone task reminder configuration model (`reminders`).
+"""Reminder configuration model (`reminders`).
 
-Phase 06.3 T04 scope:
-  Persists standalone task reminder configuration only (`task` owner).
-  Recurrence segment/occurrence owner FKs arrive in Phase 06.4, and
-  browser delivery/claims arrive in Phase 06.5.
+Implements the frozen Phase 06.1 dual-XOR owner contract:
+- Exactly one owner among (`task`, `segment`, `occurrence`).
+- Timing XOR: either `offset_minutes` (approved timed presets) OR
+  `local_reminder_time` (all-day local wall time, minute precision).
+- Same-owner composite FKs to `tasks`, `recurrence_segments`, and
+  `occurrence_states` (`ON DELETE CASCADE`).
 """
 
 from __future__ import annotations
@@ -18,15 +20,7 @@ TIMED_REMINDER_OFFSET_MINUTES = (0, 5, 15, 30, 60, 1440)
 
 
 class Reminder(models.Model):
-    """Owner-scoped reminder configuration (`reminders`).
-
-    Database-enforced invariants:
-    - `UNIQUE (user_id, task_id)` (at most one configured reminder per task).
-    - Composite same-owner FK `(user_id, task_id) -> tasks(user_id, id)
-      ON DELETE CASCADE` (added in migration `RunSQL`).
-    - Timing XOR: either `offset_minutes` (in approved timed presets) OR
-      `local_reminder_time` (all-day local wall time, minute precision).
-    """
+    """Owner-scoped reminder configuration (`reminders`)."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user = models.ForeignKey(
@@ -38,6 +32,24 @@ class Reminder(models.Model):
     task = models.OneToOneField(
         "tasks.Task",
         on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="reminder_config",
+        db_index=False,
+    )
+    segment = models.OneToOneField(
+        "tasks.RecurrenceSegment",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="reminder_config",
+        db_index=False,
+    )
+    occurrence = models.OneToOneField(
+        "tasks.OccurrenceState",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
         related_name="reminder_config",
         db_index=False,
     )
@@ -52,6 +64,14 @@ class Reminder(models.Model):
             models.UniqueConstraint(
                 fields=["user", "task"],
                 name="reminders_user_task_uq",
+            ),
+            models.UniqueConstraint(
+                fields=["user", "segment"],
+                name="reminders_user_segment_uq",
+            ),
+            models.UniqueConstraint(
+                fields=["user", "occurrence"],
+                name="reminders_user_occurrence_uq",
             ),
             models.CheckConstraint(
                 condition=(
@@ -69,4 +89,7 @@ class Reminder(models.Model):
         ]
 
     def __str__(self) -> str:
-        return f"Reminder(id={self.id}, task_id={self.task_id})"
+        return (
+            f"Reminder(id={self.id}, task_id={self.task_id}, "
+            f"segment_id={self.segment_id}, occurrence_id={self.occurrence_id})"
+        )
