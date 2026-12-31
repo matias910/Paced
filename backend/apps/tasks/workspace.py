@@ -66,11 +66,13 @@ class CursorStaleError(Exception):
 
 @contextmanager
 def _repeatable_read_snapshot() -> Iterator[None]:
-    """Run read queries inside a coherent PostgreSQL REPEATABLE READ transaction."""
+    """Run read queries inside a coherent PostgreSQL REPEATABLE READ READ ONLY tx."""
     with transaction.atomic():
         if connection.vendor == "postgresql":
             with connection.cursor() as cursor:
-                cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+                cursor.execute(
+                    "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"
+                )
         yield
 
 
@@ -507,43 +509,45 @@ def query_timeline(
             "Weekly timeline ranges must start on a Monday.",
         )
 
+    with authorized_session(session_key=session_key, now_fn=now_fn) as auth_ctx:
+        user_id = auth_ctx.user_id
+
     with _repeatable_read_snapshot():
-        with authorized_session(session_key=session_key, now_fn=now_fn) as auth_ctx:
-            now = now_fn()
-            batch = _load_workspace_batch(auth_ctx.user_id)
-            win_start, win_end = _window_utc_bounds(start_d, end_d, display_tz)
+        now = now_fn()
+        batch = _load_workspace_batch(user_id)
+        win_start, win_end = _window_utc_bounds(start_d, end_d, display_tz)
 
-            by_id: dict[str, dict[str, Any]] = {}
-            for task in batch.tasks:
-                wire = _serialize_task(batch, task, now=now, display_tz=display_tz)
-                if _overlaps_window(
-                    wire["schedule"],
-                    start_date=start_d,
-                    end_date=end_d,
-                    window_start=win_start,
-                    window_end=win_end,
-                ):
-                    by_id[wire["id"]] = wire
+        by_id: dict[str, dict[str, Any]] = {}
+        for task in batch.tasks:
+            wire = _serialize_task(batch, task, now=now, display_tz=display_tz)
+            if _overlaps_window(
+                wire["schedule"],
+                start_date=start_d,
+                end_date=end_d,
+                window_start=win_start,
+                window_end=win_end,
+            ):
+                by_id[wire["id"]] = wire
 
-            for resolver in batch.resolvers:
-                for occ in _collect_series_in_window(
-                    resolver,
-                    start_date=start_d,
-                    end_date=end_d,
-                    window_start=win_start,
-                    window_end=win_end,
-                    now=now,
-                    display_tz=display_tz,
-                ):
-                    wire = occ.to_wire()
-                    by_id[wire["id"]] = wire
+        for resolver in batch.resolvers:
+            for occ in _collect_series_in_window(
+                resolver,
+                start_date=start_d,
+                end_date=end_d,
+                window_start=win_start,
+                window_end=win_end,
+                now=now,
+                display_tz=display_tz,
+            ):
+                wire = occ.to_wire()
+                by_id[wire["id"]] = wire
 
-            results = sorted(by_id.values(), key=_timeline_sort_key)
-            return {
-                "as_of": _format_utc_z(now),
-                "display_timezone": display_timezone,
-                "results": results,
-            }
+        results = sorted(by_id.values(), key=_timeline_sort_key)
+        return {
+            "as_of": _format_utc_z(now),
+            "display_timezone": display_timezone,
+            "results": results,
+        }
 
 
 def query_inbox(
@@ -554,28 +558,30 @@ def query_inbox(
     now_fn: Callable[[], datetime] = dj_timezone.now,
 ) -> dict[str, Any]:
     """GET /api/v1/inbox/?timezone= — Independent unscheduled pending tasks only."""
+    with authorized_session(session_key=session_key, now_fn=now_fn) as auth_ctx:
+        user_id = auth_ctx.user_id
+
     with _repeatable_read_snapshot():
-        with authorized_session(session_key=session_key, now_fn=now_fn) as auth_ctx:
-            now = now_fn()
-            batch = _load_workspace_batch(auth_ctx.user_id)
-            inbox_tasks = [
-                t
-                for t in batch.tasks
-                if t.status == "pending"
-                and t.start_at is None
-                and t.due_at is None
-                and t.all_day_date is None
-            ]
-            inbox_tasks.sort(key=lambda t: (-t.created_at.timestamp(), str(t.id)))
-            results = [
-                _serialize_task(batch, t, now=now, display_tz=display_tz)
-                for t in inbox_tasks
-            ]
-            return {
-                "as_of": _format_utc_z(now),
-                "display_timezone": display_timezone,
-                "results": results,
-            }
+        now = now_fn()
+        batch = _load_workspace_batch(user_id)
+        inbox_tasks = [
+            t
+            for t in batch.tasks
+            if t.status == "pending"
+            and t.start_at is None
+            and t.due_at is None
+            and t.all_day_date is None
+        ]
+        inbox_tasks.sort(key=lambda t: (-t.created_at.timestamp(), str(t.id)))
+        results = [
+            _serialize_task(batch, t, now=now, display_tz=display_tz)
+            for t in inbox_tasks
+        ]
+        return {
+            "as_of": _format_utc_z(now),
+            "display_timezone": display_timezone,
+            "results": results,
+        }
 
 
 def query_overdue(
@@ -586,32 +592,34 @@ def query_overdue(
     now_fn: Callable[[], datetime] = dj_timezone.now,
 ) -> dict[str, Any]:
     """GET /api/v1/overdue/?timezone= — All eligible pending overdue activities."""
+    with authorized_session(session_key=session_key, now_fn=now_fn) as auth_ctx:
+        user_id = auth_ctx.user_id
+
     with _repeatable_read_snapshot():
-        with authorized_session(session_key=session_key, now_fn=now_fn) as auth_ctx:
-            now = now_fn()
-            batch = _load_workspace_batch(auth_ctx.user_id)
-            by_id: dict[str, dict[str, Any]] = {}
+        now = now_fn()
+        batch = _load_workspace_batch(user_id)
+        by_id: dict[str, dict[str, Any]] = {}
 
-            for task in batch.tasks:
-                if task.status != "pending":
-                    continue
-                wire = _serialize_task(batch, task, now=now, display_tz=display_tz)
-                if wire["is_overdue"]:
-                    by_id[wire["id"]] = wire
+        for task in batch.tasks:
+            if task.status != "pending":
+                continue
+            wire = _serialize_task(batch, task, now=now, display_tz=display_tz)
+            if wire["is_overdue"]:
+                by_id[wire["id"]] = wire
 
-            for resolver in batch.resolvers:
-                for occ in _collect_series_overdue(
-                    resolver, now=now, display_tz=display_tz
-                ):
-                    wire = occ.to_wire()
-                    by_id[wire["id"]] = wire
+        for resolver in batch.resolvers:
+            for occ in _collect_series_overdue(
+                resolver, now=now, display_tz=display_tz
+            ):
+                wire = occ.to_wire()
+                by_id[wire["id"]] = wire
 
-            results = sorted(by_id.values(), key=_due_sort_key)
-            return {
-                "as_of": _format_utc_z(now),
-                "display_timezone": display_timezone,
-                "results": results,
-            }
+        results = sorted(by_id.values(), key=_due_sort_key)
+        return {
+            "as_of": _format_utc_z(now),
+            "display_timezone": display_timezone,
+            "results": results,
+        }
 
 
 def query_overview(
@@ -622,49 +630,49 @@ def query_overview(
     now_fn: Callable[[], datetime] = dj_timezone.now,
 ) -> dict[str, Any]:
     """GET /api/v1/overview/?timezone= — Exact workspace-wide counters."""
+    with authorized_session(session_key=session_key, now_fn=now_fn) as auth_ctx:
+        user_id = auth_ctx.user_id
+
     with _repeatable_read_snapshot():
-        with authorized_session(session_key=session_key, now_fn=now_fn) as auth_ctx:
-            now = now_fn()
-            batch = _load_workspace_batch(auth_ctx.user_id)
+        now = now_fn()
+        batch = _load_workspace_batch(user_id)
 
-            pending_count = 0
-            overdue_count = 0
-            completed_count = 0
+        pending_count = 0
+        overdue_count = 0
+        completed_count = 0
 
-            for task in batch.tasks:
-                wire = _serialize_task(batch, task, now=now, display_tz=display_tz)
-                if wire["status"] == "completed":
+        for task in batch.tasks:
+            wire = _serialize_task(batch, task, now=now, display_tz=display_tz)
+            if wire["status"] == "completed":
+                completed_count += 1
+            else:
+                pending_count += 1
+                if wire["is_overdue"]:
+                    overdue_count += 1
+
+        for resolver in batch.resolvers:
+            reps = resolver.resolve_representatives(now=now, display_tz=display_tz)
+            by_id: dict[UUID, ResolvedOccurrence] = {
+                occ.occurrence_id: occ for occ in reps
+            }
+            for ov in _collect_series_overdue(resolver, now=now, display_tz=display_tz):
+                by_id[ov.occurrence_id] = ov
+
+            for occ in by_id.values():
+                if occ.status == "completed":
                     completed_count += 1
                 else:
                     pending_count += 1
-                    if wire["is_overdue"]:
+                    if occ.is_overdue:
                         overdue_count += 1
 
-            for resolver in batch.resolvers:
-                reps = resolver.resolve_representatives(now=now, display_tz=display_tz)
-                by_id: dict[UUID, ResolvedOccurrence] = {
-                    occ.occurrence_id: occ for occ in reps
-                }
-                for ov in _collect_series_overdue(
-                    resolver, now=now, display_tz=display_tz
-                ):
-                    by_id[ov.occurrence_id] = ov
-
-                for occ in by_id.values():
-                    if occ.status == "completed":
-                        completed_count += 1
-                    else:
-                        pending_count += 1
-                        if occ.is_overdue:
-                            overdue_count += 1
-
-            return {
-                "as_of": _format_utc_z(now),
-                "display_timezone": display_timezone,
-                "pending": pending_count,
-                "overdue": overdue_count,
-                "completed": completed_count,
-            }
+        return {
+            "as_of": _format_utc_z(now),
+            "display_timezone": display_timezone,
+            "pending": pending_count,
+            "overdue": overdue_count,
+            "completed": completed_count,
+        }
 
 
 def _validate_activities_params(
@@ -907,90 +915,90 @@ def query_activities(
         w_s, w_e = _window_utc_bounds(s_d, e_d, display_tz)
         win_bounds = (s_d, e_d, w_s, w_e)
 
+    with authorized_session(session_key=session_key, now_fn=now_fn) as auth_ctx:
+        user_id = auth_ctx.user_id
+
     with _repeatable_read_snapshot():
-        with authorized_session(session_key=session_key, now_fn=now_fn) as auth_ctx:
-            now = now_fn()
-            batch = _load_workspace_batch(auth_ctx.user_id)
-            as_of_str = _format_utc_z(now)
+        now = now_fn()
+        batch = _load_workspace_batch(user_id)
+        as_of_str = _format_utc_z(now)
 
-            offset = 0
-            is_continuation = cursor is not None and cursor != ""
-            if is_continuation:
-                assert cursor is not None
-                offset, as_of_str = verify_activities_cursor(
-                    cursor=cursor,
-                    user_id=auth_ctx.user_id,
-                    projection_revision=batch.projection_revision,
-                    normalized_query=cursor_query_binding,
-                    now=now,
-                )
-
-            # Collect all standalone tasks + representative recurring occurrences
-            by_id: dict[str, dict[str, Any]] = {}
-            for task in batch.tasks:
-                wire = _serialize_task(batch, task, now=now, display_tz=display_tz)
-                by_id[wire["id"]] = wire
-
-            for resolver in batch.resolvers:
-                reps = resolver.resolve_representatives(now=now, display_tz=display_tz)
-                for occ in reps:
-                    wire = occ.to_wire()
-                    by_id[wire["id"]] = wire
-                for ov in _collect_series_overdue(
-                    resolver, now=now, display_tz=display_tz
-                ):
-                    wire = ov.to_wire()
-                    by_id[wire["id"]] = wire
-
-            # Filter and sort BEFORE pagination (global positions preserved!)
-            filtered = [
-                act
-                for act in by_id.values()
-                if _matches_activities_filter(act, norm=norm, win_bounds=win_bounds)
-            ]
-            ordered = _sort_activities(
-                filtered, sort_by=norm["sort"], direction=norm["direction"]
+        offset = 0
+        is_continuation = cursor is not None and cursor != ""
+        if is_continuation:
+            assert cursor is not None
+            offset, as_of_str = verify_activities_cursor(
+                cursor=cursor,
+                user_id=user_id,
+                projection_revision=batch.projection_revision,
+                normalized_query=cursor_query_binding,
+                now=now,
             )
 
-            non_paginated: list[tuple[int, dict[str, Any]]] = []
-            completed_recurring: list[tuple[int, dict[str, Any]]] = []
-            for global_pos, act in enumerate(ordered):
-                if (
-                    act.get("type") == "recurring_occurrence"
-                    and act.get("status") == "completed"
-                ):
-                    completed_recurring.append((global_pos, act))
-                else:
-                    non_paginated.append((global_pos, act))
+        # Collect all standalone tasks + representative recurring occurrences
+        by_id: dict[str, dict[str, Any]] = {}
+        for task in batch.tasks:
+            wire = _serialize_task(batch, task, now=now, display_tz=display_tz)
+            by_id[wire["id"]] = wire
 
-            completed_slice = completed_recurring[offset : offset + page_size]
-            next_offset = offset + len(completed_slice)
-            has_more = next_offset < len(completed_recurring)
+        for resolver in batch.resolvers:
+            reps = resolver.resolve_representatives(now=now, display_tz=display_tz)
+            for occ in reps:
+                wire = occ.to_wire()
+                by_id[wire["id"]] = wire
+            for ov in _collect_series_overdue(resolver, now=now, display_tz=display_tz):
+                wire = ov.to_wire()
+                by_id[wire["id"]] = wire
 
-            next_cursor: str | None = None
-            if has_more:
-                next_cursor = mint_activities_cursor(
-                    user_id=auth_ctx.user_id,
-                    projection_revision=batch.projection_revision,
-                    normalized_query=cursor_query_binding,
-                    as_of=as_of_str,
-                    offset=next_offset,
-                    now=now,
-                )
+        # Filter and sort BEFORE pagination (global positions preserved!)
+        filtered = [
+            act
+            for act in by_id.values()
+            if _matches_activities_filter(act, norm=norm, win_bounds=win_bounds)
+        ]
+        ordered = _sort_activities(
+            filtered, sort_by=norm["sort"], direction=norm["direction"]
+        )
 
-            if is_continuation:
-                page_entries = completed_slice
+        non_paginated: list[tuple[int, dict[str, Any]]] = []
+        completed_recurring: list[tuple[int, dict[str, Any]]] = []
+        for global_pos, act in enumerate(ordered):
+            if (
+                act.get("type") == "recurring_occurrence"
+                and act.get("status") == "completed"
+            ):
+                completed_recurring.append((global_pos, act))
             else:
-                page_entries = sorted(
-                    non_paginated + completed_slice, key=lambda pair: pair[0]
-                )
+                non_paginated.append((global_pos, act))
 
-            return {
-                "as_of": as_of_str,
-                "display_timezone": display_timezone,
-                "snapshot": batch.projection_revision,
-                "results": [
-                    {"position": str(pos), "activity": act} for pos, act in page_entries
-                ],
-                "next_cursor": next_cursor,
-            }
+        completed_slice = completed_recurring[offset : offset + page_size]
+        next_offset = offset + len(completed_slice)
+        has_more = next_offset < len(completed_recurring)
+
+        next_cursor: str | None = None
+        if has_more:
+            next_cursor = mint_activities_cursor(
+                user_id=user_id,
+                projection_revision=batch.projection_revision,
+                normalized_query=cursor_query_binding,
+                as_of=as_of_str,
+                offset=next_offset,
+                now=now,
+            )
+
+        if is_continuation:
+            page_entries = completed_slice
+        else:
+            page_entries = sorted(
+                non_paginated + completed_slice, key=lambda pair: pair[0]
+            )
+
+        return {
+            "as_of": as_of_str,
+            "display_timezone": display_timezone,
+            "snapshot": batch.projection_revision,
+            "results": [
+                {"position": str(pos), "activity": act} for pos, act in page_entries
+            ],
+            "next_cursor": next_cursor,
+        }
