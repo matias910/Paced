@@ -21,9 +21,11 @@ from apps.core.common.api.errors import (
     IdempotencyKeyReusedAPIError,
     OccurrenceRefRequiredAPIError,
     OccurrenceRefStaleAPIError,
+    PlanStaleAPIError,
     RecurrenceMappingAmbiguousAPIError,
     ReminderIncompatibleAPIError,
     ResourceNotFoundAPIError,
+    SeriesStoppedAPIError,
     VersionConflictAPIError,
 )
 from apps.core.common.api.timezones import extract_display_timezone
@@ -34,6 +36,10 @@ from apps.core.idempotency import (
     IdempotencyKeyReusedError,
     extract_idempotency_key,
 )
+from apps.tasks.api.plan_serializers import (
+    validate_edit_options_payload,
+    validate_plan_request_payload,
+)
 from apps.tasks.api.recurrence_serializers import (
     validate_convert_to_series_payload,
     validate_preview_series_payload,
@@ -43,6 +49,12 @@ from apps.tasks.api.serializers import enforce_bounded_task_body
 from apps.tasks.recurrence.lifecycle import (
     complete_occurrence,
     reopen_occurrence,
+)
+from apps.tasks.recurrence.plans import (
+    PlanStaleError,
+    SeriesStoppedError,
+    get_occurrence_edit_options,
+    plan_occurrence_mutation,
 )
 from apps.tasks.recurrence.resolver import (
     AmbiguousProvenanceError,
@@ -419,6 +431,114 @@ class OccurrenceReopenView(APIView):
             raise VersionConflictAPIError(
                 current_version=str(exc.current_version)
             ) from exc
+
+        return _finalize_response(
+            request,
+            auth_session.session_key,
+            body,
+            status_code=status.HTTP_200_OK,
+        )
+
+
+class OccurrenceEditOptionsView(APIView):
+    """POST /api/v1/occurrences/{occurrence_id}/edit-options/ (read-only)."""
+
+    def post(self, request: Any, occurrence_id: str) -> Response:
+        auth_session = request.auth
+        if auth_session is None:
+            raise AuthenticationRequiredAPIError()
+
+        parsed_id = _parse_uuid_or_404(occurrence_id)
+        _, tz_info = extract_display_timezone(request)
+        expected_version = extract_expected_version(request)
+        raw_ref = request.query_params.get("occurrence_ref")
+        enforce_bounded_task_body(request)
+        changes = validate_edit_options_payload(request.data)
+
+        try:
+            body = get_occurrence_edit_options(
+                session_key=auth_session.session_key,
+                occurrence_id=parsed_id,
+                occurrence_ref=raw_ref,
+                expected_version=expected_version,
+                changes=changes,
+                display_tz=tz_info,
+            )
+        except SessionAuthenticationError as exc:
+            raise AuthenticationRequiredAPIError() from exc
+        except OccurrenceRefRequiredError as exc:
+            raise OccurrenceRefRequiredAPIError(str(exc)) from exc
+        except OccurrenceRefStaleError as exc:
+            raise OccurrenceRefStaleAPIError(str(exc)) from exc
+        except AmbiguousProvenanceError as exc:
+            raise RecurrenceMappingAmbiguousAPIError(str(exc)) from exc
+        except SeriesStoppedError as exc:
+            raise SeriesStoppedAPIError(str(exc)) from exc
+        except OccurrenceNotFoundError as exc:
+            raise ResourceNotFoundAPIError() from exc
+        except TaskVersionConflictError as exc:
+            raise VersionConflictAPIError(
+                current_version=str(exc.current_version)
+            ) from exc
+        except TaskValidationError as exc:
+            raise drf_exceptions.ValidationError({exc.field: [exc.message]}) from exc
+
+        return _finalize_response(
+            request,
+            auth_session.session_key,
+            body,
+            status_code=status.HTTP_200_OK,
+        )
+
+
+class OccurrencePlanView(APIView):
+    """POST /api/v1/occurrences/{occurrence_id}/plan/ (read-only impact plan)."""
+
+    def post(self, request: Any, occurrence_id: str) -> Response:
+        auth_session = request.auth
+        if auth_session is None:
+            raise AuthenticationRequiredAPIError()
+
+        parsed_id = _parse_uuid_or_404(occurrence_id)
+        tz_name, tz_info = extract_display_timezone(request)
+        expected_version = extract_expected_version(request)
+        raw_ref = request.query_params.get("occurrence_ref")
+        enforce_bounded_task_body(request)
+        validated = validate_plan_request_payload(request.data)
+
+        try:
+            body = plan_occurrence_mutation(
+                session_key=auth_session.session_key,
+                occurrence_id=parsed_id,
+                occurrence_ref=raw_ref,
+                expected_version=expected_version,
+                operation=validated.operation,
+                scope=validated.scope,
+                changes=validated.changes,
+                normalized_request=validated.normalized_request,
+                display_timezone=tz_name,
+                display_tz=tz_info,
+            )
+        except SessionAuthenticationError as exc:
+            raise AuthenticationRequiredAPIError() from exc
+        except OccurrenceRefRequiredError as exc:
+            raise OccurrenceRefRequiredAPIError(str(exc)) from exc
+        except OccurrenceRefStaleError as exc:
+            raise OccurrenceRefStaleAPIError(str(exc)) from exc
+        except AmbiguousProvenanceError as exc:
+            raise RecurrenceMappingAmbiguousAPIError(str(exc)) from exc
+        except SeriesStoppedError as exc:
+            raise SeriesStoppedAPIError(str(exc)) from exc
+        except PlanStaleError as exc:
+            raise PlanStaleAPIError(str(exc)) from exc
+        except OccurrenceNotFoundError as exc:
+            raise ResourceNotFoundAPIError() from exc
+        except TaskVersionConflictError as exc:
+            raise VersionConflictAPIError(
+                current_version=str(exc.current_version)
+            ) from exc
+        except TaskValidationError as exc:
+            raise drf_exceptions.ValidationError({exc.field: [exc.message]}) from exc
 
         return _finalize_response(
             request,

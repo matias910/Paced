@@ -26,7 +26,10 @@ import {
   createTask,
   editTask,
   getBrowserTimezone,
+  getOccurrenceEditOptions,
+  planOccurrenceMutation,
 } from "../../services/api/tasksApi.js";
+import RecurrenceScopeDialog from "./RecurrenceScopeDialog.jsx";
 import RecurrenceSelector, {
   formatRecurrenceSummary,
 } from "./RecurrenceSelector.jsx";
@@ -181,8 +184,22 @@ export default function TaskEditorModal({
   const [fieldErrors, setFieldErrors] = useState({});
   const [formError, setFormError] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [recurrenceRule, setRecurrenceRule] = useState(null);
+  const isRecurringEdit =
+    isEdit && initialTask?.type === "recurring_occurrence";
+  const [recurrenceRule, setRecurrenceRule] = useState(
+    () => initialTask?.recurrence?.rule || null,
+  );
   const [showRecurrenceSelector, setShowRecurrenceSelector] = useState(false);
+  const [scopeFlow, setScopeFlow] = useState({
+    isOpen: false,
+    pendingChanges: null,
+    allowedScopes: ["this", "following", "all"],
+    disabledReasons: {},
+    selectedScope: "this",
+    plan: null,
+    isPlanning: false,
+    error: null,
+  });
 
   const pendingKeyRef = useRef(null);
   const pendingSignatureRef = useRef(null);
@@ -274,7 +291,121 @@ export default function TaskEditorModal({
 
   const currentPattern = buildRecurrencePattern();
   const isCompletedStandaloneEdit =
-    isEdit && initialTask?.status === "completed";
+    isEdit && !isRecurringEdit && initialTask?.status === "completed";
+
+  const buildRecurringChangesDiff = (
+    trimmedTitle,
+    schedulePayload,
+    reminderPayload,
+  ) => {
+    const changes = {};
+    if (trimmedTitle !== (initialTask.title || "")) {
+      changes.title = trimmedTitle;
+    }
+    const nextDesc = draft.description ? draft.description : null;
+    if (nextDesc !== (initialTask.description ?? null)) {
+      changes.description = nextDesc;
+    }
+    const nextCat = draft.categoryId || null;
+    if (nextCat !== (initialTask.category?.id ?? null)) {
+      changes.category_id = nextCat;
+    }
+    const nextPriority = draft.priority || null;
+    if (nextPriority !== (initialTask.priority ?? null)) {
+      changes.priority = nextPriority;
+    }
+    const nextEffort = draft.effort || null;
+    if (nextEffort !== (initialTask.effort ?? null)) {
+      changes.effort = nextEffort;
+    }
+    const origRule = initialTask.recurrence?.rule;
+    if (
+      recurrenceRule &&
+      JSON.stringify(recurrenceRule) !== JSON.stringify(origRule)
+    ) {
+      const rp = {};
+      if (recurrenceRule.frequency !== origRule?.frequency) {
+        rp.frequency = recurrenceRule.frequency;
+      }
+      if (recurrenceRule.interval !== origRule?.interval) {
+        rp.interval = recurrenceRule.interval;
+      }
+      if (
+        recurrenceRule.frequency === "weekly" &&
+        JSON.stringify(recurrenceRule.weekdays) !==
+          JSON.stringify(origRule?.weekdays)
+      ) {
+        rp.weekdays = recurrenceRule.weekdays;
+      }
+      if (
+        JSON.stringify(recurrenceRule.end) !== JSON.stringify(origRule?.end)
+      ) {
+        rp.end = recurrenceRule.end;
+      }
+      if (Object.keys(rp).length > 0) {
+        changes.rule_patch = rp;
+      }
+    }
+    const origSched = initialTask.schedule;
+    if (
+      schedulePayload.kind !== "unscheduled" &&
+      JSON.stringify(schedulePayload) !== JSON.stringify(origSched)
+    ) {
+      changes.schedule = schedulePayload;
+    }
+    const origRem = initialTask.reminder;
+    const origRemNorm =
+      origRem?.mode === "custom"
+        ? { mode: "custom", timing: origRem.effective_timing }
+        : { mode: origRem?.mode || "off" };
+    if (
+      reminderPayload.mode === "custom" &&
+      JSON.stringify(reminderPayload) !== JSON.stringify(origRemNorm)
+    ) {
+      changes.reminder = reminderPayload;
+    } else if (reminderPayload.mode === "off" && origRem?.mode === "custom") {
+      changes.reminder = { mode: "off" };
+    }
+    return changes;
+  };
+
+  const handleContinueScope = async () => {
+    if (!scopeFlow.pendingChanges || scopeFlow.isPlanning) return;
+    setScopeFlow((prev) => ({ ...prev, isPlanning: true, error: null }));
+    try {
+      const scope = scopeFlow.selectedScope;
+      const changesForPlan = { ...scopeFlow.pendingChanges };
+      if (scope !== "this" && changesForPlan.schedule) {
+        const pattern = buildRecurrencePattern();
+        if (pattern) {
+          changesForPlan.pattern_patch = pattern;
+        }
+        delete changesForPlan.schedule;
+      }
+      const plan = await planOccurrenceMutation({
+        occurrenceId: initialTask.id,
+        occurrenceRef: initialTask.occurrence_ref,
+        expectedVersion: initialTask.version,
+        requestBody: {
+          operation: "edit",
+          scope,
+          changes: changesForPlan,
+        },
+        timezone: displayTimezone,
+      });
+      setScopeFlow((prev) => ({ ...prev, plan, isPlanning: false }));
+    } catch (err) {
+      if (isAuthenticationRequiredError(err)) {
+        handleSessionExpired();
+        return;
+      }
+      setScopeFlow((prev) => ({
+        ...prev,
+        isPlanning: false,
+        error: err?.message || "Unable to preview impact for this edit.",
+      }));
+    }
+  };
 
   const buildScheduleAndReminder = () => {
     const errors = {};
@@ -391,6 +522,36 @@ export default function TaskEditorModal({
     setFormError(null);
 
     try {
+      if (isRecurringEdit) {
+        const changes = buildRecurringChangesDiff(
+          trimmedTitle,
+          schedulePayload,
+          reminderPayload,
+        );
+        if (Object.keys(changes).length === 0) {
+          setFormError("Make at least one change before saving.");
+          return;
+        }
+        const options = await getOccurrenceEditOptions({
+          occurrenceId: initialTask.id,
+          occurrenceRef: initialTask.occurrence_ref,
+          expectedVersion: initialTask.version,
+          changes,
+          timezone: displayTimezone,
+        });
+        const allowed = options?.allowed_scopes || [];
+        setScopeFlow({
+          isOpen: true,
+          pendingChanges: changes,
+          allowedScopes: allowed,
+          disabledReasons: options?.disabled_reasons || {},
+          selectedScope: allowed[0] || "",
+          plan: null,
+          isPlanning: false,
+          error: null,
+        });
+        return;
+      }
       if (recurrenceRule && draft.scheduleKind !== "unscheduled") {
         const pattern = buildRecurrencePattern();
         if (!pattern) {
@@ -1057,6 +1218,35 @@ export default function TaskEditorModal({
           </Button>
         </div>
       </form>
+
+      <RecurrenceScopeDialog
+        isOpen={scopeFlow.isOpen}
+        title="Edit repeating task"
+        subtitle="Apply changes to:"
+        allowedScopes={scopeFlow.allowedScopes}
+        disabledReasons={scopeFlow.disabledReasons}
+        selectedScope={scopeFlow.selectedScope}
+        onSelectScope={(nextScope) =>
+          setScopeFlow((prev) => ({
+            ...prev,
+            selectedScope: nextScope,
+            plan: null,
+            error: null,
+          }))
+        }
+        plan={scopeFlow.plan}
+        isPlanning={scopeFlow.isPlanning}
+        error={scopeFlow.error}
+        onContinue={handleContinueScope}
+        onCancel={() =>
+          setScopeFlow((prev) => ({
+            ...prev,
+            isOpen: false,
+            plan: null,
+            error: null,
+          }))
+        }
+      />
     </aside>
   );
 }

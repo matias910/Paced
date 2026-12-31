@@ -291,6 +291,40 @@ class RecurrenceMappingAmbiguousAPIError(PacedAPIError):
         )
 
 
+class PlanStaleAPIError(PacedAPIError):
+    """Structured 409 PLAN_STALE error when plan expired or impact drifted."""
+
+    def __init__(
+        self,
+        message: str = (
+            "Previewed impact changed or plan expired before commit; "
+            "generate a fresh plan."
+        ),
+    ) -> None:
+        super().__init__(
+            status_code=status.HTTP_409_CONFLICT,
+            code="PLAN_STALE",
+            message=message,
+        )
+
+
+class SeriesStoppedAPIError(PacedAPIError):
+    """Structured 409 SERIES_STOPPED error (PD-01 Option A)."""
+
+    def __init__(
+        self,
+        message: str = (
+            "A stopped recurring series cannot be resumed or extended; "
+            "create a new series instead."
+        ),
+    ) -> None:
+        super().__init__(
+            status_code=status.HTTP_409_CONFLICT,
+            code="SERIES_STOPPED",
+            message=message,
+        )
+
+
 def build_error_payload(
     *,
     code: str,

@@ -558,7 +558,7 @@ export default function TaskDetailModal({
             <Button type="button" variant="secondary" onClick={onClose}>
               Close
             </Button>
-            {task && onEdit && !isOccurrence ? (
+            {task && onEdit ? (
               <Button type="button" onClick={() => onEdit(task)}>
                 Edit
               </Button>

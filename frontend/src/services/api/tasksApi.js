@@ -313,3 +313,49 @@ export async function getDuplicateOccurrenceDraft({
     },
   );
 }
+
+export async function getOccurrenceEditOptions({
+  occurrenceId,
+  occurrenceRef,
+  expectedVersion,
+  changes,
+  timezone,
+  signal,
+}) {
+  const tz = encodeURIComponent(timezone || getBrowserTimezone());
+  const ref = encodeURIComponent(occurrenceRef || "");
+  return apiRequest(
+    `/occurrences/${occurrenceId}/edit-options/?timezone=${tz}&occurrence_ref=${ref}`,
+    {
+      method: "POST",
+      headers: {
+        "X-Expected-Version": String(expectedVersion),
+      },
+      body: { changes },
+      signal,
+    },
+  );
+}
+
+export async function planOccurrenceMutation({
+  occurrenceId,
+  occurrenceRef,
+  expectedVersion,
+  requestBody,
+  timezone,
+  signal,
+}) {
+  const tz = encodeURIComponent(timezone || getBrowserTimezone());
+  const ref = encodeURIComponent(occurrenceRef || "");
+  return apiRequest(
+    `/occurrences/${occurrenceId}/plan/?timezone=${tz}&occurrence_ref=${ref}`,
+    {
+      method: "POST",
+      headers: {
+        "X-Expected-Version": String(expectedVersion),
+      },
+      body: requestBody,
+      signal,
+    },
+  );
+}
