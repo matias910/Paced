@@ -75,9 +75,7 @@ describe("React authentication lifecycle, Figma UI, and theme", () => {
         screen.getByRole("heading", { name: "Welcome back.", level: 1 }),
       ).toBeVisible();
     });
-    expect(
-      screen.queryByRole("heading", { name: "Timeline", level: 1 }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Timeline view")).not.toBeInTheDocument();
   });
 
   it("treats backend/network outage as unavailable, not signed out", async () => {
@@ -105,9 +103,7 @@ describe("React authentication lifecycle, Figma UI, and theme", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry verification" }));
 
     await waitFor(() => {
-      expect(
-        screen.getByRole("heading", { name: "Timeline", level: 1 }),
-      ).toBeVisible();
+      expect(screen.getByLabelText("Timeline view")).toBeVisible();
     });
     expect(screen.getByText("user@example.com")).toBeVisible();
     const accountCalls = fetchMock.mock.calls.filter(([url]) =>
@@ -124,9 +120,7 @@ describe("React authentication lifecycle, Figma UI, and theme", () => {
     renderAppAt(["/timeline"]);
 
     await waitFor(() => {
-      expect(
-        screen.getByRole("heading", { name: "Timeline", level: 1 }),
-      ).toBeVisible();
+      expect(screen.getByLabelText("Timeline view")).toBeVisible();
     });
     expect(screen.getByText("direct@example.com")).toBeVisible();
     expect(screen.getByText(/uuid-direct/)).toBeVisible();
@@ -209,9 +203,7 @@ describe("React authentication lifecycle, Figma UI, and theme", () => {
     fireEvent.click(screen.getByRole("button", { name: "Log in" }));
 
     await waitFor(() => {
-      expect(
-        screen.getByRole("heading", { name: "Timeline", level: 1 }),
-      ).toBeVisible();
+      expect(screen.getByLabelText("Timeline view")).toBeVisible();
     });
     expect(screen.getByText("matias@example.com")).toBeVisible();
     expect(getCsrfToken()).toBe("csrf-login-rotated");
@@ -309,9 +301,7 @@ describe("React authentication lifecycle, Figma UI, and theme", () => {
     });
 
     await waitFor(() => {
-      expect(
-        screen.getByRole("heading", { name: "Timeline", level: 1 }),
-      ).toBeVisible();
+      expect(screen.getByLabelText("Timeline view")).toBeVisible();
     });
     expect(screen.getByText("new@example.com")).toBeVisible();
   });
