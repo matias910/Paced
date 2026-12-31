@@ -21,12 +21,45 @@ export async function listInboxTasks({ timezone, signal } = {}) {
   return Array.isArray(data?.results) ? data.results : [];
 }
 
-export async function listActivities({ timezone, signal } = {}) {
-  const tz = encodeURIComponent(timezone || getBrowserTimezone());
-  const data = await apiRequest(`/activities/?timezone=${tz}`, {
+export async function fetchActivitiesPage({
+  timezone,
+  search,
+  category,
+  priority,
+  effort,
+  status,
+  startDate,
+  endDate,
+  sort,
+  direction,
+  cursor,
+  pageSize,
+  signal,
+} = {}) {
+  const params = new URLSearchParams();
+  params.set("timezone", timezone || getBrowserTimezone());
+  if (search && search.trim()) params.set("search", search.trim());
+  if (category && category !== "all") params.set("category", category);
+  if (priority && priority !== "all") params.set("priority", priority);
+  if (effort && effort !== "all") params.set("effort", effort);
+  if (status && status !== "all") params.set("status", status);
+  if (startDate && endDate) {
+    params.set("start_date", startDate);
+    params.set("end_date", endDate);
+  }
+  if (sort) params.set("sort", sort);
+  if (direction) params.set("direction", direction);
+  if (cursor) params.set("cursor", cursor);
+  if (pageSize) params.set("page_size", String(pageSize));
+
+  return apiRequest(`/activities/?${params.toString()}`, {
     method: "GET",
     signal,
   });
+}
+
+export async function listActivities({ timezone, signal } = {}) {
+  const data = await fetchActivitiesPage({ timezone, signal });
   const rows = Array.isArray(data?.results) ? data.results : [];
   return rows.map((entry) =>
     entry && typeof entry === "object" && entry.activity

@@ -815,27 +815,53 @@ def _matches_activities_filter(
 def _sort_activities(
     items: list[dict[str, Any]], *, sort_by: str, direction: str
 ) -> list[dict[str, Any]]:
-    reverse = direction == "desc"
-    if sort_by == "title":
-        return sorted(
-            items,
-            key=lambda a: (a["title"].casefold(), a["id"]),
-            reverse=reverse,
-        )
-    if sort_by == "priority":
-        return sorted(
-            items,
-            key=lambda a: (PRIORITY_RANK.get(a.get("priority"), 0), a["id"]),
-            reverse=reverse,
-        )
-    if sort_by == "effort":
-        return sorted(
-            items,
-            key=lambda a: (EFFORT_RANK.get(a.get("effort"), 0), a["id"]),
-            reverse=reverse,
-        )
-    # Default: due_at
-    return sorted(items, key=_due_sort_key, reverse=reverse)
+    """Sort activities with missing values ALWAYS last and stable UUID tie-break."""
+    from functools import cmp_to_key
+
+    desc = direction == "desc"
+
+    def _cmp_values(a_val: Any, b_val: Any) -> int:
+        if a_val == b_val:
+            return 0
+        res = -1 if a_val < b_val else 1
+        return -res if desc else res
+
+    def _extract_sort_value(act: dict[str, Any]) -> tuple[bool, Any]:
+        if sort_by == "title":
+            return (False, (act.get("title") or "").casefold())
+        if sort_by == "priority":
+            raw = act.get("priority")
+            if raw is None:
+                return (True, 0)
+            return (False, PRIORITY_RANK.get(raw, 0))
+        if sort_by == "effort":
+            raw = act.get("effort")
+            if raw is None:
+                return (True, 0)
+            return (False, EFFORT_RANK.get(raw, 0))
+        # Default: due_at (unscheduled is missing -> always last!)
+        sched = act.get("schedule") or {}
+        kind = sched.get("kind")
+        if kind == "timed":
+            return (False, (sched.get("due_at", ""), sched.get("start_at", "")))
+        if kind == "all_day":
+            d = sched.get("date", "")
+            return (False, (f"{d}T23:59:59Z", f"{d}T00:00:00Z"))
+        return (True, ("", ""))
+
+    def _cmp(a: dict[str, Any], b: dict[str, Any]) -> int:
+        a_miss, a_val = _extract_sort_value(a)
+        b_miss, b_val = _extract_sort_value(b)
+        if a_miss != b_miss:
+            return 1 if a_miss else -1  # Missing values ALWAYS last
+        if not a_miss:
+            v_cmp = _cmp_values(a_val, b_val)
+            if v_cmp != 0:
+                return v_cmp
+        # Deterministic stable UUID tie-breaker (always ascending)
+        return -1 if a["id"] < b["id"] else (1 if a["id"] > b["id"] else 0)
+
+    return sorted(items, key=cmp_to_key(_cmp))
 
 
 def query_activities(

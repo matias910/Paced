@@ -66,6 +66,15 @@ describe("TasksPage & Shared Task Editor (T03/T04 Figma UI)", () => {
       if (path.endsWith("/api/v1/categories/") && method === "GET") {
         return jsonResponse({ results: categories });
       }
+      if (path.includes("/api/v1/overview/") && method === "GET") {
+        return jsonResponse({
+          as_of: "2026-12-31T00:00:00.000Z",
+          display_timezone: "UTC",
+          pending: tasks.filter((t) => t.status === "pending").length,
+          overdue: 0,
+          completed: tasks.filter((t) => t.status === "completed").length,
+        });
+      }
       if (path.includes("/api/v1/inbox/") && method === "GET") {
         return jsonResponse({
           as_of: "2026-12-31T00:00:00.000Z",
