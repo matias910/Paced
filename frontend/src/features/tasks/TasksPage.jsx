@@ -24,9 +24,11 @@ import {
   isCsrfFailedError,
 } from "../../services/api/errors.js";
 import {
+  completeTask,
   getBrowserTimezone,
   listActivities,
   listInboxTasks,
+  reopenTask,
 } from "../../services/api/tasksApi.js";
 import {
   activitiesQueryKey,
@@ -69,7 +71,9 @@ export default function TasksPage() {
     isOpen: false,
     mode: "create",
     task: null,
+    duplicateDraft: null,
   });
+  const [togglingTaskId, setTogglingTaskId] = useState(null);
   const [selectedTaskId, setSelectedTaskId] = useState(null);
 
   const inboxKey = inboxQueryKey(account?.id, authGeneration);
@@ -252,23 +256,83 @@ export default function TasksPage() {
   };
 
   const handleTaskSaved = async (savedTask) => {
-    setEditorState({ isOpen: false, mode: "create", task: null });
+    setEditorState({
+      isOpen: false,
+      mode: "create",
+      task: null,
+      duplicateDraft: null,
+    });
     await refreshTaskQueries(savedTask?.id);
   };
 
   const openCreateEditor = () => {
     setSelectedTaskId(null);
-    setEditorState({ isOpen: true, mode: "create", task: null });
+    setEditorState({
+      isOpen: true,
+      mode: "create",
+      task: null,
+      duplicateDraft: null,
+    });
   };
 
   const openDetail = (taskId) => {
-    setEditorState({ isOpen: false, mode: "create", task: null });
+    setEditorState({
+      isOpen: false,
+      mode: "create",
+      task: null,
+      duplicateDraft: null,
+    });
     setSelectedTaskId(taskId);
   };
 
   const openEditFromDetail = (task) => {
     setSelectedTaskId(null);
-    setEditorState({ isOpen: true, mode: "edit", task });
+    setEditorState({
+      isOpen: true,
+      mode: "edit",
+      task,
+      duplicateDraft: null,
+    });
+  };
+
+  const openDuplicateFromDetail = (draftTask) => {
+    setSelectedTaskId(null);
+    setEditorState({
+      isOpen: true,
+      mode: "duplicate",
+      task: null,
+      duplicateDraft: draftTask,
+    });
+  };
+
+  const handleQuickToggleComplete = async (event, task) => {
+    event.stopPropagation();
+    if (togglingTaskId) return;
+    setTogglingTaskId(task.id);
+    try {
+      if (task.status === "completed") {
+        await reopenTask({
+          taskId: task.id,
+          expectedVersion: task.version,
+          timezone: displayTimezone,
+        });
+      } else {
+        await completeTask({
+          taskId: task.id,
+          expectedVersion: task.version,
+          timezone: displayTimezone,
+        });
+      }
+      await refreshTaskQueries(task.id);
+    } catch (err) {
+      if (isAuthenticationRequiredError(err)) {
+        handleSessionExpired();
+      } else {
+        await refreshTaskQueries(task.id);
+      }
+    } finally {
+      setTogglingTaskId(null);
+    }
   };
 
   return (
@@ -443,16 +507,30 @@ export default function TasksPage() {
                     className="grid grid-cols-1 items-center gap-2 py-2.5 md:grid-cols-[minmax(0,1fr)_180px_150px_110px] md:gap-4"
                   >
                     {/* Figma TaskRow inner card */}
-                    <button
-                      type="button"
-                      onClick={() => openDetail(task.id)}
-                      className="flex w-full min-w-0 cursor-pointer items-center justify-between gap-3 rounded-[12px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-3 py-2.5 text-left transition-colors hover:bg-[var(--color-bg-hover)]"
-                    >
-                      <div className="flex min-w-0 items-center gap-2.5">
+                    <div className="flex w-full min-w-0 items-center justify-between gap-2 rounded-[12px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-3 py-2.5 transition-colors hover:bg-[var(--color-bg-hover)]">
+                      <button
+                        type="button"
+                        role="checkbox"
+                        aria-checked={isCompleted}
+                        onClick={(e) => handleQuickToggleComplete(e, task)}
+                        disabled={togglingTaskId === task.id}
+                        aria-label={
+                          isCompleted
+                            ? `Reopen ${task.title}`
+                            : `Complete ${task.title}`
+                        }
+                        className="flex shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 disabled:opacity-60"
+                      >
                         <TaskCompletionCircle
                           status={task.status}
                           isOverdue={task.is_overdue}
                         />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openDetail(task.id)}
+                        className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-3 border-0 bg-transparent p-0 text-left"
+                      >
                         <span
                           className={[
                             "truncate text-[14px] leading-[20px] font-medium",
@@ -463,17 +541,17 @@ export default function TasksPage() {
                         >
                           {task.title}
                         </span>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-2">
-                        <PriorityBadge priority={task.priority} />
-                        <DotsThree
-                          size={20}
-                          weight="bold"
-                          className="text-[var(--color-text-muted)]"
-                          aria-hidden="true"
-                        />
-                      </div>
-                    </button>
+                        <div className="flex shrink-0 items-center gap-2">
+                          <PriorityBadge priority={task.priority} />
+                          <DotsThree
+                            size={20}
+                            weight="bold"
+                            className="text-[var(--color-text-muted)]"
+                            aria-hidden="true"
+                          />
+                        </div>
+                      </button>
+                    </div>
 
                     {/* Schedule column */}
                     <div className="px-1 text-[14px] leading-[20px] text-[var(--color-text-secondary)] md:px-0">
@@ -528,13 +606,19 @@ export default function TasksPage() {
       {/* Non-modal floating right-side TaskEditor (45:1564 + 63:4265) */}
       {editorState.isOpen ? (
         <TaskEditorModal
-          key={`${editorState.mode}-${editorState.task?.id || "new"}-${editorState.task?.version || "0"}`}
+          key={`${editorState.mode}-${editorState.task?.id || "new"}-${editorState.task?.version || "0"}-${editorState.duplicateDraft?.title || ""}`}
           isOpen={editorState.isOpen}
           mode={editorState.mode}
           initialTask={editorState.task}
+          duplicateDraft={editorState.duplicateDraft}
           categories={categories}
           onClose={() =>
-            setEditorState({ isOpen: false, mode: "create", task: null })
+            setEditorState({
+              isOpen: false,
+              mode: "create",
+              task: null,
+              duplicateDraft: null,
+            })
           }
           onSaved={handleTaskSaved}
           onVersionConflict={() => refreshTaskQueries(editorState.task?.id)}
@@ -547,6 +631,10 @@ export default function TasksPage() {
         taskId={selectedTaskId}
         onClose={() => setSelectedTaskId(null)}
         onEdit={openEditFromDetail}
+        onDuplicate={openDuplicateFromDetail}
+        onStatusChanged={async (updatedTask) => {
+          await refreshTaskQueries(updatedTask?.id);
+        }}
         onDeleted={async (deletedId) => {
           setSelectedTaskId(null);
           await refreshTaskQueries(deletedId);
