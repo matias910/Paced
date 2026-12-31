@@ -144,13 +144,8 @@ def _verify_token(token: str, *, purpose: str) -> dict[str, Any]:
         f"{ver}.{b64_payload}".encode("ascii"),
         hashlib.sha256,
     ).digest()
-    try:
-        supplied_sig = _b64u_decode(b64_sig)
-    except Exception as exc:
-        raise ReminderRefError(
-            "Invalid reminder reference signature encoding."
-        ) from exc
-    if not hmac.compare_digest(expected_sig, supplied_sig):
+    expected_sig_b64 = _b64u_encode(expected_sig)
+    if not hmac.compare_digest(expected_sig_b64, b64_sig):
         raise ReminderRefError("Reminder reference signature verification failed.")
     try:
         payload = json.loads(_b64u_decode(b64_payload).decode("utf-8"))
