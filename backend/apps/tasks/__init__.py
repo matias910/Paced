@@ -1,0 +1,1 @@
+"""Standalone tasks domain app."""

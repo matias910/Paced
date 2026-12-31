@@ -230,6 +230,20 @@ class VersionConflictAPIError(PacedAPIError):
         )
 
 
+class ReminderIncompatibleAPIError(PacedAPIError):
+    """Structured 400 REMINDER_INCOMPATIBLE error."""
+
+    def __init__(
+        self,
+        message: str = "Reminder configuration is incompatible with the task schedule.",
+    ) -> None:
+        super().__init__(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            code="REMINDER_INCOMPATIBLE",
+            message=message,
+        )
+
+
 def build_error_payload(
     *,
     code: str,
