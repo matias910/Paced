@@ -620,6 +620,16 @@ def list_standalone_activities(
             )
             snapshot_parts.append(f"{task.id}:{task.version}")
 
+        from apps.tasks.recurrence.services import list_series_initial_occurrences
+
+        occ_items, occ_snap = list_series_initial_occurrences(
+            user_id=auth_ctx.user_id,
+            now=now,
+            display_tz=display_tz,
+        )
+        results.extend(occ_items)
+        snapshot_parts.extend(occ_snap)
+
         snapshot = hashlib.sha256("|".join(snapshot_parts).encode("utf-8")).hexdigest()[
             :16
         ]

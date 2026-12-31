@@ -2,6 +2,12 @@
 
 from django.urls import path
 
+from apps.tasks.api.recurrence_views import (
+    SeriesCollectionView,
+    SeriesDetailView,
+    SeriesPreviewView,
+    TaskConvertToSeriesView,
+)
 from apps.tasks.api.views import (
     ActivitiesView,
     InboxView,
@@ -30,6 +36,14 @@ urlpatterns = [
         TaskDuplicateDraftView.as_view(),
         name="tasks-duplicate-draft",
     ),
+    path(
+        "tasks/<str:task_id>/convert-to-series/",
+        TaskConvertToSeriesView.as_view(),
+        name="tasks-convert-to-series",
+    ),
+    path("series/preview/", SeriesPreviewView.as_view(), name="series-preview"),
+    path("series/", SeriesCollectionView.as_view(), name="series-collection"),
+    path("series/<str:series_id>/", SeriesDetailView.as_view(), name="series-detail"),
     path("inbox/", InboxView.as_view(), name="inbox"),
     path("activities/", ActivitiesView.as_view(), name="activities"),
 ]

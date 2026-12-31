@@ -4,6 +4,7 @@ import {
   Folder,
   MagnifyingGlass,
   Plus,
+  Repeat,
   X,
 } from "@phosphor-icons/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -542,6 +543,16 @@ export default function TasksPage() {
                           {task.title}
                         </span>
                         <div className="flex shrink-0 items-center gap-2">
+                          {task.type === "recurring_occurrence" ? (
+                            <span
+                              title="Recurring series"
+                              aria-label="Recurring series"
+                              className="inline-flex items-center gap-1 rounded-full bg-[var(--color-bg-hover)] px-2 py-0.5 text-[11px] font-medium text-[var(--color-text-secondary)]"
+                            >
+                              <Repeat size={13} aria-hidden="true" />
+                              <span>Repeats</span>
+                            </span>
+                          ) : null}
                           <PriorityBadge priority={task.priority} />
                           <DotsThree
                             size={20}

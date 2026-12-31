@@ -152,3 +152,88 @@ export async function getDuplicateTaskDraft({ taskId, timezone, signal }) {
     signal,
   });
 }
+
+export async function previewSeries({ pattern, rule, signal }) {
+  return apiRequest("/series/preview/", {
+    method: "POST",
+    body: { pattern, rule },
+    signal,
+  });
+}
+
+export async function createSeries({
+  title,
+  description,
+  categoryId,
+  priority,
+  effort,
+  pattern,
+  rule,
+  reminder = { mode: "off" },
+  idempotencyKey,
+  timezone,
+  signal,
+}) {
+  const tz = encodeURIComponent(timezone || getBrowserTimezone());
+  const body = {
+    title,
+    pattern,
+    rule,
+    reminder,
+  };
+  if (description !== undefined && description !== "") {
+    body.description = description;
+  }
+  if (categoryId) {
+    body.category_id = categoryId;
+  }
+  if (priority) {
+    body.priority = priority;
+  }
+  if (effort) {
+    body.effort = effort;
+  }
+
+  return apiRequest(`/series/?timezone=${tz}`, {
+    method: "POST",
+    headers: {
+      "Idempotency-Key": idempotencyKey,
+    },
+    body,
+    signal,
+  });
+}
+
+export async function getSeries({ seriesId, signal }) {
+  return apiRequest(`/series/${seriesId}/`, {
+    method: "GET",
+    signal,
+  });
+}
+
+export async function convertTaskToSeries({
+  taskId,
+  expectedVersion,
+  pattern,
+  rule,
+  changes,
+  idempotencyKey,
+  timezone,
+  signal,
+}) {
+  const tz = encodeURIComponent(timezone || getBrowserTimezone());
+  const body = { pattern, rule };
+  if (changes && Object.keys(changes).length > 0) {
+    body.changes = changes;
+  }
+
+  return apiRequest(`/tasks/${taskId}/convert-to-series/?timezone=${tz}`, {
+    method: "POST",
+    headers: {
+      "X-Expected-Version": String(expectedVersion),
+      "Idempotency-Key": idempotencyKey,
+    },
+    body,
+    signal,
+  });
+}

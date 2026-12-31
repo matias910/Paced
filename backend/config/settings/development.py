@@ -35,3 +35,7 @@ PACED_IDEMPOTENCY_KEY = os.environ.get(
     "PACED_IDEMPOTENCY_KEY",
     "paced-dev-only-independent-idempotency-hmac-key-not-for-prod",
 )
+PACED_OCCURRENCE_LOCATOR_KEY = os.environ.get(
+    "PACED_OCCURRENCE_LOCATOR_KEY",
+    "paced-dev-only-independent-occurrence-locator-hmac-key-not-for-prod",
+)
