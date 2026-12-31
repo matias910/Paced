@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from django.db import IntegrityError
+from django.db import IntegrityError, connection, transaction
 from django.db.models import F
 from django.db.models.functions import Lower
 from django.utils import timezone
@@ -46,6 +46,18 @@ class DuplicateCategoryNameError(CategoryValidationError):
         self, message: str = "A category with this name already exists."
     ) -> None:
         super().__init__("name", message)
+
+
+class CategoryNotFoundError(CategoryError):
+    """Raised when a category does not exist or belongs to another owner."""
+
+
+class CategoryVersionConflictError(CategoryError):
+    """Raised when X-Expected-Version does not match the locked category version."""
+
+    def __init__(self, *, current_version: int) -> None:
+        self.current_version = current_version
+        super().__init__(f"Category version conflict (current={current_version}).")
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,6 +161,135 @@ def create_owned_category(
         operation="POST",
         normalized_path="/api/v1/categories/",
         payload={"name": normalized_name},
+        mutate_fn=_mutate,
+        now_fn=now_fn,
+        before_commit_hook=before_commit_hook,
+    )
+
+
+def rename_owned_category(
+    *,
+    session_key: str,
+    category_id: UUID,
+    expected_version: int,
+    name: str,
+    now_fn: Callable[[], datetime] = timezone.now,
+) -> CategoryRecord:
+    """Atomically rename an owned category under Rank 4 row lock with version check.
+
+    Lock order: Rank 1 (account_security FOR SHARE) -> Rank 2 (session FOR SHARE)
+    -> Rank 4 (categories FOR UPDATE).
+    """
+    normalized_name = normalize_category_name(name)
+
+    with transaction.atomic():
+        with authorized_session(session_key=session_key, now_fn=now_fn) as auth_ctx:
+            with connection.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT id, name, version
+                    FROM categories
+                    WHERE id = %s AND user_id = %s
+                    FOR UPDATE
+                    """,
+                    (category_id, auth_ctx.user_id),
+                )
+                row = cur.fetchone()
+                if row is None:
+                    raise CategoryNotFoundError("Category not found.")
+
+                _, _, current_version = row
+                if int(current_version) != expected_version:
+                    raise CategoryVersionConflictError(
+                        current_version=int(current_version)
+                    )
+
+                new_version = int(current_version) + 1
+                now = now_fn()
+                try:
+                    cur.execute(
+                        """
+                        UPDATE categories
+                        SET name = %s, version = %s, updated_at = %s
+                        WHERE id = %s AND user_id = %s
+                        """,
+                        (
+                            normalized_name,
+                            new_version,
+                            now,
+                            category_id,
+                            auth_ctx.user_id,
+                        ),
+                    )
+                except IntegrityError as exc:
+                    err_text = str(exc).lower()
+                    if "categories_user_name_ci_uq" in err_text or "unique" in err_text:
+                        raise DuplicateCategoryNameError() from exc
+                    raise
+
+            return CategoryRecord(
+                id=category_id,
+                name=normalized_name,
+                version=new_version,
+            )
+
+
+def delete_owned_category(
+    *,
+    session_key: str,
+    category_id: UUID,
+    expected_version: int,
+    idempotency_key: str,
+    now_fn: Callable[[], datetime] = timezone.now,
+    before_commit_hook: Callable[[], None] | None = None,
+) -> IdempotentExecutionOutcome:
+    """Atomically delete an owned category under Rank 3 idempotency & Rank 4 lock.
+
+    Preliminary Phase 06.3 T02 scope:
+      Because standalone tasks and recurring series do not exist yet, this
+      operation currently deletes only the owned `categories` row itself under
+      Rank 4 `FOR UPDATE`.
+      Explicit follow-up:
+      - T05: atomically clear `tasks.category_id` to NULL (Uncategorized) and
+        increment affected task versions before deleting the category.
+      - R10/R11: atomically clear `recurrence_segments` and `occurrence_states`
+        category references per approved PD-02 Option A before deletion.
+    """
+
+    def _mutate(auth_ctx: AuthorizedSession) -> IdempotentMutationResult:
+        with connection.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, version
+                FROM categories
+                WHERE id = %s AND user_id = %s
+                FOR UPDATE
+                """,
+                (category_id, auth_ctx.user_id),
+            )
+            row = cur.fetchone()
+            if row is None:
+                raise CategoryNotFoundError("Category not found.")
+
+            _, current_version = row
+            if int(current_version) != expected_version:
+                raise CategoryVersionConflictError(current_version=int(current_version))
+
+            cur.execute(
+                "DELETE FROM categories WHERE id = %s AND user_id = %s",
+                (category_id, auth_ctx.user_id),
+            )
+
+        return IdempotentMutationResult(status_code=204, body=None)
+
+    return execute_idempotent_mutation(
+        session_key=session_key,
+        idempotency_key=idempotency_key,
+        operation="DELETE",
+        normalized_path=f"/api/v1/categories/{category_id}/",
+        target_id=category_id,
+        expected_version=expected_version,
+        payload={},
         mutate_fn=_mutate,
         now_fn=now_fn,
         before_commit_hook=before_commit_hook,

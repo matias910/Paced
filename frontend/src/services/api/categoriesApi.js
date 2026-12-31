@@ -28,3 +28,35 @@ export async function createCategory({ name, idempotencyKey, signal }) {
     signal,
   });
 }
+
+export async function renameCategory({
+  categoryId,
+  name,
+  expectedVersion,
+  signal,
+}) {
+  return apiRequest(`/categories/${categoryId}/`, {
+    method: "PATCH",
+    headers: {
+      "X-Expected-Version": String(expectedVersion),
+    },
+    body: { name },
+    signal,
+  });
+}
+
+export async function deleteCategory({
+  categoryId,
+  expectedVersion,
+  idempotencyKey,
+  signal,
+}) {
+  return apiRequest(`/categories/${categoryId}/`, {
+    method: "DELETE",
+    headers: {
+      "X-Expected-Version": String(expectedVersion),
+      "Idempotency-Key": idempotencyKey,
+    },
+    signal,
+  });
+}

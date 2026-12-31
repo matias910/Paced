@@ -140,4 +140,82 @@ describe("CategoryManagementPanel (T01)", () => {
       expect(screen.getByText("Health")).toBeInTheDocument();
     });
   });
+
+  it("supports inline rename with X-Expected-Version and confirmed delete with Idempotency-Key", async () => {
+    let categories = [
+      {
+        id: "00000000-0000-4000-8000-000000000031",
+        name: "Work",
+        version: "1",
+      },
+    ];
+    let patchVersionHeader = null;
+    let deleteHeaders = null;
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      const path = String(url);
+      const method = (init?.method || "GET").toUpperCase();
+
+      if (path.endsWith("/api/v1/account/") && method === "GET") {
+        return jsonResponse({
+          id: "00000000-0000-4000-8000-000000000010",
+          email: "t02@example.com",
+        });
+      }
+      if (path.endsWith("/api/v1/auth/csrf/") && method === "GET") {
+        return jsonResponse({ csrf_token: "test-csrf-token" });
+      }
+      if (path.endsWith("/api/v1/categories/") && method === "GET") {
+        return jsonResponse({ results: categories });
+      }
+      if (
+        path.endsWith(
+          "/api/v1/categories/00000000-0000-4000-8000-000000000031/",
+        ) &&
+        method === "PATCH"
+      ) {
+        patchVersionHeader = init?.headers?.["X-Expected-Version"];
+        const body = JSON.parse(init.body);
+        categories = [{ ...categories[0], name: body.name, version: "2" }];
+        return jsonResponse(categories[0], 200);
+      }
+      if (
+        path.endsWith(
+          "/api/v1/categories/00000000-0000-4000-8000-000000000031/",
+        ) &&
+        method === "DELETE"
+      ) {
+        deleteHeaders = init?.headers;
+        categories = [];
+        return new Response(null, { status: 204 });
+      }
+      throw new Error(`Unexpected fetch: ${method} ${path}`);
+    });
+
+    renderPanel();
+
+    await expect(screen.findByText("Work")).resolves.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+    fireEvent.change(screen.getByLabelText("New category name"), {
+      target: { value: "Deep Work" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await expect(screen.findByText("Deep Work")).resolves.toBeInTheDocument();
+    expect(patchVersionHeader).toBe("1");
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Delete category?",
+    });
+    expect(dialog).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Delete category" }));
+
+    await expect(
+      screen.findByText("No categories yet"),
+    ).resolves.toBeInTheDocument();
+    expect(deleteHeaders["X-Expected-Version"]).toBe("2");
+    expect(deleteHeaders["Idempotency-Key"]).toBeTruthy();
+  });
 });
