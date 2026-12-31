@@ -19,6 +19,7 @@ INSTALLED_APPS = [
     "apps.accounts.apps.AccountsConfig",
     "apps.categories.apps.CategoriesConfig",
     "apps.tasks.apps.TasksConfig",
+    "apps.reminders.apps.RemindersConfig",
 ]
 
 MIDDLEWARE = [

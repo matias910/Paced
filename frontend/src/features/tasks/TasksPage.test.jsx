@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthProvider } from "../../app/providers/AuthProvider.jsx";
@@ -70,6 +70,15 @@ describe("TasksPage & Shared Task Editor (T03)", () => {
         return jsonResponse({
           as_of: "2026-12-31T00:00:00.000Z",
           display_timezone: "UTC",
+          results: tasks.filter((t) => t.schedule?.kind === "unscheduled"),
+        });
+      }
+      if (path.includes("/api/v1/activities/") && method === "GET") {
+        return jsonResponse({
+          as_of: "2026-12-31T00:00:00.000Z",
+          display_timezone: "UTC",
+          snapshot: "snap1",
+          next_cursor: null,
           results: tasks,
         });
       }
@@ -141,6 +150,8 @@ describe("TasksPage & Shared Task Editor (T03)", () => {
     expect(
       await screen.findByText("Check T03 constraints"),
     ).toBeInTheDocument();
-    expect(screen.getByText("Unscheduled (Inbox)")).toBeInTheDocument();
+    expect(
+      within(detailDialog).getByText("Unscheduled (Inbox)"),
+    ).toBeInTheDocument();
   });
 });

@@ -4,11 +4,16 @@ import { useAuth } from "../../app/providers/AuthProvider.jsx";
 import AlertBanner from "../../components/ui/AlertBanner.jsx";
 import Button from "../../components/ui/Button.jsx";
 import { isAuthenticationRequiredError } from "../../services/api/errors.js";
-import { getTask } from "../../services/api/tasksApi.js";
+import { getBrowserTimezone, getTask } from "../../services/api/tasksApi.js";
 import { taskDetailQueryKey } from "../../services/queries/queryClient.js";
+import {
+  formatReminderSummary,
+  formatTaskSchedule,
+} from "../../utils/dateUtils.js";
 
-export default function TaskDetailModal({ taskId, onClose }) {
+export default function TaskDetailModal({ taskId, onClose, onEdit }) {
   const { account, authGeneration, handleSessionExpired } = useAuth();
+  const displayTimezone = getBrowserTimezone();
 
   const {
     data: task,
@@ -21,7 +26,7 @@ export default function TaskDetailModal({ taskId, onClose }) {
     enabled: Boolean(account?.id && taskId),
     queryFn: async ({ signal }) => {
       try {
-        return await getTask({ taskId, signal });
+        return await getTask({ taskId, timezone: displayTimezone, signal });
       } catch (err) {
         if (isAuthenticationRequiredError(err)) {
           handleSessionExpired();
@@ -103,9 +108,15 @@ export default function TaskDetailModal({ taskId, onClose }) {
                   Schedule
                 </dt>
                 <dd className="m-0 mt-0.5 text-[var(--color-text-primary)]">
-                  {task.schedule?.kind === "unscheduled"
-                    ? "Unscheduled (Inbox)"
-                    : task.schedule?.kind}
+                  {formatTaskSchedule(task.schedule, displayTimezone)}
+                </dd>
+              </div>
+              <div>
+                <dt className="font-medium text-[var(--color-text-muted)]">
+                  Reminder
+                </dt>
+                <dd className="m-0 mt-0.5 text-[var(--color-text-primary)]">
+                  {formatReminderSummary(task.reminder)}
                 </dd>
               </div>
               <div>
@@ -138,13 +149,19 @@ export default function TaskDetailModal({ taskId, onClose }) {
                 </dt>
                 <dd className="m-0 mt-0.5 capitalize text-[var(--color-text-primary)]">
                   {task.status}
+                  {task.is_overdue ? " (Overdue)" : ""}
                 </dd>
               </div>
             </dl>
           </div>
         ) : null}
 
-        <div className="flex justify-end">
+        <div className="flex items-center justify-end gap-3">
+          {task && onEdit ? (
+            <Button type="button" onClick={() => onEdit(task)}>
+              Edit task
+            </Button>
+          ) : null}
           <Button type="button" variant="secondary" onClick={onClose}>
             Close
           </Button>

@@ -1,4 +1,4 @@
-"""Tasks and minimal Inbox API views (create, detail read, and Inbox list)."""
+"""Tasks and standalone workspace API views (create, get, patch, inbox, activities)."""
 
 from __future__ import annotations
 
@@ -21,8 +21,10 @@ from apps.core.common.api.errors import (
     IdempotencyKeyReusedAPIError,
     ReminderIncompatibleAPIError,
     ResourceNotFoundAPIError,
+    VersionConflictAPIError,
 )
 from apps.core.common.api.timezones import extract_display_timezone
+from apps.core.common.api.versions import extract_expected_version
 from apps.core.idempotency import (
     IdempotencyConfigurationError,
     IdempotencyKeyExpiredError,
@@ -32,14 +34,18 @@ from apps.core.idempotency import (
 from apps.tasks.api.serializers import (
     enforce_bounded_task_body,
     validate_task_create_payload,
+    validate_task_patch_payload,
 )
 from apps.tasks.services import (
     TaskNotFoundError,
     TaskReminderIncompatibleError,
     TaskValidationError,
+    TaskVersionConflictError,
     create_standalone_task,
+    edit_standalone_task,
     get_owned_task,
     list_inbox_tasks,
+    list_standalone_activities,
 )
 
 
@@ -80,9 +86,12 @@ class TaskCollectionView(APIView):
                 priority=validated.priority,
                 effort=validated.effort,
                 schedule=validated.schedule,
+                reminder=validated.reminder,
             )
         except SessionAuthenticationError as exc:
             raise AuthenticationRequiredAPIError() from exc
+        except TaskReminderIncompatibleError as exc:
+            raise ReminderIncompatibleAPIError(str(exc)) from exc
         except TaskValidationError as exc:
             raise drf_exceptions.ValidationError({exc.field: [exc.message]}) from exc
         except (IdempotencyKeyReusedError, IdempotencyKeyExpiredError) as exc:
@@ -109,7 +118,7 @@ class TaskCollectionView(APIView):
 
 
 class TaskDetailView(APIView):
-    """GET /api/v1/tasks/{task_id}/?timezone=<IANA> — Read independent task."""
+    """GET & PATCH /api/v1/tasks/{task_id}/?timezone=<IANA>."""
 
     def get(self, request: Any, task_id: str) -> Response:
         auth_session = request.auth
@@ -146,6 +155,62 @@ class TaskDetailView(APIView):
             )
         return response
 
+    def patch(self, request: Any, task_id: str) -> Response:
+        auth_session = request.auth
+        if auth_session is None:
+            raise AuthenticationRequiredAPIError()
+
+        parsed_id = _parse_task_uuid(task_id)
+        _, tz_info = extract_display_timezone(request)
+        expected_version = extract_expected_version(request)
+        enforce_bounded_task_body(request)
+
+        try:
+            validated = validate_task_patch_payload(request.data)
+        except TaskReminderIncompatibleError as exc:
+            raise ReminderIncompatibleAPIError(str(exc)) from exc
+
+        try:
+            payload = edit_standalone_task(
+                session_key=auth_session.session_key,
+                task_id=parsed_id,
+                expected_version=expected_version,
+                display_tz=tz_info,
+                title=validated.title,
+                description=validated.description,
+                category_id=validated.category_id,
+                priority=validated.priority,
+                effort=validated.effort,
+                schedule=validated.schedule,
+                reminder=validated.reminder,
+            )
+        except SessionAuthenticationError as exc:
+            raise AuthenticationRequiredAPIError() from exc
+        except TaskNotFoundError as exc:
+            raise ResourceNotFoundAPIError() from exc
+        except TaskVersionConflictError as exc:
+            raise VersionConflictAPIError(current_version=exc.current_version) from exc
+        except TaskReminderIncompatibleError as exc:
+            raise ReminderIncompatibleAPIError(str(exc)) from exc
+        except TaskValidationError as exc:
+            raise drf_exceptions.ValidationError({exc.field: [exc.message]}) from exc
+
+        renewed = renew_session_activity(session_key=auth_session.session_key)
+        detach_django_session_middleware(request)
+
+        response = Response(
+            payload,
+            status=status.HTTP_200_OK,
+            headers={"Cache-Control": "no-store"},
+        )
+        if renewed is not None:
+            apply_authenticated_session_cookie(
+                response,
+                session_key=renewed.session_key,
+                expires_at=renewed.idle_expires_at,
+            )
+        return response
+
 
 class InboxView(APIView):
     """GET /api/v1/inbox/?timezone=<IANA> — List unscheduled independent tasks."""
@@ -159,6 +224,42 @@ class InboxView(APIView):
 
         try:
             payload = list_inbox_tasks(
+                session_key=auth_session.session_key,
+                display_timezone=tz_name,
+                display_tz=tz_info,
+            )
+        except SessionAuthenticationError as exc:
+            raise AuthenticationRequiredAPIError() from exc
+
+        renewed = renew_session_activity(session_key=auth_session.session_key)
+        detach_django_session_middleware(request)
+
+        response = Response(
+            payload,
+            status=status.HTTP_200_OK,
+            headers={"Cache-Control": "no-store"},
+        )
+        if renewed is not None:
+            apply_authenticated_session_cookie(
+                response,
+                session_key=renewed.session_key,
+                expires_at=renewed.idle_expires_at,
+            )
+        return response
+
+
+class ActivitiesView(APIView):
+    """GET /api/v1/activities/?timezone=<IANA> — Standalone tasks projection."""
+
+    def get(self, request: Any) -> Response:
+        auth_session = request.auth
+        if auth_session is None:
+            raise AuthenticationRequiredAPIError()
+
+        tz_name, tz_info = extract_display_timezone(request)
+
+        try:
+            payload = list_standalone_activities(
                 session_key=auth_session.session_key,
                 display_timezone=tz_name,
                 display_tz=tz_info,

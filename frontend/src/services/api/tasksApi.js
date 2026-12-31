@@ -21,12 +21,23 @@ export async function listInboxTasks({ timezone, signal } = {}) {
   return Array.isArray(data?.results) ? data.results : [];
 }
 
+export async function listActivities({ timezone, signal } = {}) {
+  const tz = encodeURIComponent(timezone || getBrowserTimezone());
+  const data = await apiRequest(`/activities/?timezone=${tz}`, {
+    method: "GET",
+    signal,
+  });
+  return Array.isArray(data?.results) ? data.results : [];
+}
+
 export async function createTask({
   title,
   description,
   categoryId,
   priority,
   effort,
+  schedule = { kind: "unscheduled" },
+  reminder = { mode: "off" },
   idempotencyKey,
   timezone,
   signal,
@@ -34,8 +45,8 @@ export async function createTask({
   const tz = encodeURIComponent(timezone || getBrowserTimezone());
   const body = {
     title,
-    schedule: { kind: "unscheduled" },
-    reminder: { mode: "off" },
+    schedule,
+    reminder,
   };
   if (description !== undefined && description !== "") {
     body.description = description;
@@ -56,6 +67,24 @@ export async function createTask({
       "Idempotency-Key": idempotencyKey,
     },
     body,
+    signal,
+  });
+}
+
+export async function editTask({
+  taskId,
+  expectedVersion,
+  patch,
+  timezone,
+  signal,
+}) {
+  const tz = encodeURIComponent(timezone || getBrowserTimezone());
+  return apiRequest(`/tasks/${taskId}/?timezone=${tz}`, {
+    method: "PATCH",
+    headers: {
+      "X-Expected-Version": String(expectedVersion),
+    },
+    body: patch,
     signal,
   });
 }
