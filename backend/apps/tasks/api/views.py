@@ -17,6 +17,7 @@ from apps.core.common.api.cookies import (
 )
 from apps.core.common.api.errors import (
     AuthenticationRequiredAPIError,
+    CursorStaleAPIError,
     DataUnavailableAPIError,
     IdempotencyKeyReusedAPIError,
     ReminderIncompatibleAPIError,
@@ -47,9 +48,16 @@ from apps.tasks.services import (
     duplicate_task_draft,
     edit_standalone_task,
     get_owned_task,
-    list_inbox_tasks,
-    list_standalone_activities,
     reopen_standalone_task,
+)
+from apps.tasks.workspace import (
+    CursorStaleError,
+    WorkspaceValidationError,
+    query_activities,
+    query_inbox,
+    query_overdue,
+    query_overview,
+    query_timeline,
 )
 
 
@@ -384,73 +392,134 @@ class TaskDuplicateDraftView(APIView):
         return response
 
 
-class InboxView(APIView):
-    """GET /api/v1/inbox/?timezone=<IANA> — List unscheduled independent tasks."""
+def _workspace_get_response(request: Any, payload: dict[str, Any]) -> Response:
+    auth_session = request.auth
+    renewed = renew_session_activity(session_key=auth_session.session_key)
+    detach_django_session_middleware(request)
+    response = Response(
+        payload,
+        status=status.HTTP_200_OK,
+        headers={"Cache-Control": "no-store"},
+    )
+    if renewed is not None:
+        apply_authenticated_session_cookie(
+            response,
+            session_key=renewed.session_key,
+            expires_at=renewed.idle_expires_at,
+        )
+    return response
+
+
+class TimelineView(APIView):
+    """GET /api/v1/timeline/?timezone=<IANA>&start_date=&end_date=."""
 
     def get(self, request: Any) -> Response:
         auth_session = request.auth
         if auth_session is None:
             raise AuthenticationRequiredAPIError()
-
         tz_name, tz_info = extract_display_timezone(request)
-
         try:
-            payload = list_inbox_tasks(
+            payload = query_timeline(
+                session_key=auth_session.session_key,
+                display_timezone=tz_name,
+                display_tz=tz_info,
+                raw_start_date=request.query_params.get("start_date"),
+                raw_end_date=request.query_params.get("end_date"),
+            )
+        except SessionAuthenticationError as exc:
+            raise AuthenticationRequiredAPIError() from exc
+        except WorkspaceValidationError as exc:
+            raise drf_exceptions.ValidationError({exc.field: [exc.message]}) from exc
+        return _workspace_get_response(request, payload)
+
+
+class InboxView(APIView):
+    """GET /api/v1/inbox/?timezone=<IANA> — Independent unscheduled pending tasks."""
+
+    def get(self, request: Any) -> Response:
+        auth_session = request.auth
+        if auth_session is None:
+            raise AuthenticationRequiredAPIError()
+        tz_name, tz_info = extract_display_timezone(request)
+        try:
+            payload = query_inbox(
                 session_key=auth_session.session_key,
                 display_timezone=tz_name,
                 display_tz=tz_info,
             )
         except SessionAuthenticationError as exc:
             raise AuthenticationRequiredAPIError() from exc
+        return _workspace_get_response(request, payload)
 
-        renewed = renew_session_activity(session_key=auth_session.session_key)
-        detach_django_session_middleware(request)
 
-        response = Response(
-            payload,
-            status=status.HTTP_200_OK,
-            headers={"Cache-Control": "no-store"},
-        )
-        if renewed is not None:
-            apply_authenticated_session_cookie(
-                response,
-                session_key=renewed.session_key,
-                expires_at=renewed.idle_expires_at,
+class OverdueView(APIView):
+    """GET /api/v1/overdue/?timezone=<IANA> — All eligible pending overdue items."""
+
+    def get(self, request: Any) -> Response:
+        auth_session = request.auth
+        if auth_session is None:
+            raise AuthenticationRequiredAPIError()
+        tz_name, tz_info = extract_display_timezone(request)
+        try:
+            payload = query_overdue(
+                session_key=auth_session.session_key,
+                display_timezone=tz_name,
+                display_tz=tz_info,
             )
-        return response
+        except SessionAuthenticationError as exc:
+            raise AuthenticationRequiredAPIError() from exc
+        return _workspace_get_response(request, payload)
+
+
+class OverviewView(APIView):
+    """GET /api/v1/overview/?timezone=<IANA> — Exact workspace-wide counters."""
+
+    def get(self, request: Any) -> Response:
+        auth_session = request.auth
+        if auth_session is None:
+            raise AuthenticationRequiredAPIError()
+        tz_name, tz_info = extract_display_timezone(request)
+        try:
+            payload = query_overview(
+                session_key=auth_session.session_key,
+                display_timezone=tz_name,
+                display_tz=tz_info,
+            )
+        except SessionAuthenticationError as exc:
+            raise AuthenticationRequiredAPIError() from exc
+        return _workspace_get_response(request, payload)
 
 
 class ActivitiesView(APIView):
-    """GET /api/v1/activities/?timezone=<IANA> — Standalone tasks projection."""
+    """GET /api/v1/activities/?timezone=<IANA> — Bounded Tasks view + signed cursor."""
 
     def get(self, request: Any) -> Response:
         auth_session = request.auth
         if auth_session is None:
             raise AuthenticationRequiredAPIError()
-
         tz_name, tz_info = extract_display_timezone(request)
-
+        qp = request.query_params
         try:
-            payload = list_standalone_activities(
+            payload = query_activities(
                 session_key=auth_session.session_key,
                 display_timezone=tz_name,
                 display_tz=tz_info,
+                search=qp.get("search"),
+                category=qp.get("category"),
+                priority=qp.get("priority"),
+                effort=qp.get("effort"),
+                status_filter=qp.get("status"),
+                raw_start_date=qp.get("start_date"),
+                raw_end_date=qp.get("end_date"),
+                sort_by=qp.get("sort"),
+                direction=qp.get("direction"),
+                cursor=qp.get("cursor"),
+                raw_page_size=qp.get("page_size"),
             )
         except SessionAuthenticationError as exc:
             raise AuthenticationRequiredAPIError() from exc
-
-        renewed = renew_session_activity(session_key=auth_session.session_key)
-        detach_django_session_middleware(request)
-
-        response = Response(
-            payload,
-            status=status.HTTP_200_OK,
-            headers={"Cache-Control": "no-store"},
-        )
-        if renewed is not None:
-            apply_authenticated_session_cookie(
-                response,
-                session_key=renewed.session_key,
-                expires_at=renewed.idle_expires_at,
-            )
-        return response
+        except WorkspaceValidationError as exc:
+            raise drf_exceptions.ValidationError({exc.field: [exc.message]}) from exc
+        except CursorStaleError as exc:
+            raise CursorStaleAPIError(str(exc)) from exc
+        return _workspace_get_response(request, payload)

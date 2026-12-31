@@ -176,7 +176,12 @@ def test_edit_following_split_preserves_identity_and_earlier_defaults() -> None:
         secure=True,
         **HTTPS_HEADERS,
     )
-    acts = client.get("/api/v1/activities/?timezone=UTC", secure=True).json()["results"]
+    acts = [
+        e["activity"]
+        for e in client.get("/api/v1/activities/?timezone=UTC", secure=True).json()[
+            "results"
+        ]
+    ]
     slot1 = next(a for a in acts if a["schedule"]["date"] == "2027-08-02")
     slot1_id_before = slot1["id"]
 
@@ -243,8 +248,11 @@ def test_edit_all_structural_detaches_completed_and_preserves_survivor_identity(
         secure=True,
         **HTTPS_HEADERS,
     ).json()
-    acts1 = client.get("/api/v1/activities/?timezone=UTC", secure=True).json()[
-        "results"
+    acts1 = [
+        e["activity"]
+        for e in client.get("/api/v1/activities/?timezone=UTC", secure=True).json()[
+            "results"
+        ]
     ]
     slot1 = next(a for a in acts1 if a["schedule"]["date"] == "2027-09-02")
     c1 = client.post(

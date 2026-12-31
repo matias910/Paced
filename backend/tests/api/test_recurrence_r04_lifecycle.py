@@ -119,7 +119,7 @@ def test_complete_and_reopen_selected_occurrence_sparse_state_and_snapshot() -> 
     # Activities now returns BOTH completed slot 0 (Mar 1) and next slot 1 (Mar 2)!
     act_resp = client_a.get("/api/v1/activities/?timezone=UTC", secure=True)
     assert act_resp.status_code == 200
-    acts = act_resp.json()["results"]
+    acts = [e["activity"] for e in act_resp.json()["results"]]
     assert len(acts) == 2
     by_date = {a["schedule"]["date"]: a for a in acts}
     assert by_date["2027-03-01"]["status"] == "completed"

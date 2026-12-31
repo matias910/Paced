@@ -27,7 +27,43 @@ export async function listActivities({ timezone, signal } = {}) {
     method: "GET",
     signal,
   });
-  return Array.isArray(data?.results) ? data.results : [];
+  const rows = Array.isArray(data?.results) ? data.results : [];
+  return rows.map((entry) =>
+    entry && typeof entry === "object" && entry.activity
+      ? entry.activity
+      : entry,
+  );
+}
+
+export async function getTimeline({
+  startDate,
+  endDate,
+  timezone,
+  signal,
+} = {}) {
+  const tz = encodeURIComponent(timezone || getBrowserTimezone());
+  const s = encodeURIComponent(startDate || "");
+  const e = encodeURIComponent(endDate || "");
+  return apiRequest(`/timeline/?timezone=${tz}&start_date=${s}&end_date=${e}`, {
+    method: "GET",
+    signal,
+  });
+}
+
+export async function getOverdue({ timezone, signal } = {}) {
+  const tz = encodeURIComponent(timezone || getBrowserTimezone());
+  return apiRequest(`/overdue/?timezone=${tz}`, {
+    method: "GET",
+    signal,
+  });
+}
+
+export async function getOverview({ timezone, signal } = {}) {
+  const tz = encodeURIComponent(timezone || getBrowserTimezone());
+  return apiRequest(`/overview/?timezone=${tz}`, {
+    method: "GET",
+    signal,
+  });
 }
 
 export async function createTask({

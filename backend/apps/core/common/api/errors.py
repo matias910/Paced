@@ -308,6 +308,22 @@ class PlanStaleAPIError(PacedAPIError):
         )
 
 
+class CursorStaleAPIError(PacedAPIError):
+    """Structured 409 CURSOR_STALE error for expired, invalid, or drifted cursors."""
+
+    def __init__(
+        self,
+        message: str = (
+            "Cursor is expired, invalid, or no longer matches the current projection."
+        ),
+    ) -> None:
+        super().__init__(
+            status_code=status.HTTP_409_CONFLICT,
+            code="CURSOR_STALE",
+            message=message,
+        )
+
+
 class SeriesStoppedAPIError(PacedAPIError):
     """Structured 409 SERIES_STOPPED error (PD-01 Option A)."""
 
