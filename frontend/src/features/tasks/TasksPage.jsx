@@ -13,6 +13,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../app/providers/AuthProvider.jsx";
+import { useTimeBoundaryRefresh } from "../../hooks/useTimeBoundaryRefresh.js";
 import AlertBanner from "../../components/ui/AlertBanner.jsx";
 import Button from "../../components/ui/Button.jsx";
 import {
@@ -498,6 +499,11 @@ export default function TasksPage() {
         : []),
     ]);
   };
+
+  useTimeBoundaryRefresh(() => {
+    queryClient.invalidateQueries({ queryKey: overviewKey });
+    queryClient.invalidateQueries({ queryKey: overdueKey });
+  }, Boolean(account?.id));
 
   const handleLoadMoreCompleted = async () => {
     if (!activeNextCursor || paginationState.isLoadingMore) return;

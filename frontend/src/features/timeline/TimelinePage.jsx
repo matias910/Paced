@@ -13,6 +13,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../../app/providers/AuthProvider.jsx";
+import { useTimeBoundaryRefresh } from "../../hooks/useTimeBoundaryRefresh.js";
 import AlertBanner from "../../components/ui/AlertBanner.jsx";
 import Button from "../../components/ui/Button.jsx";
 import {
@@ -248,6 +249,8 @@ export default function TimelinePage() {
       }),
     ]);
   }, [queryClient, account?.id, authGeneration]);
+
+  useTimeBoundaryRefresh(invalidateWorkspace, Boolean(account?.id));
 
   const stepRange = (dir) => {
     const delta = viewMode === "week" ? 7 * dir : dir;
