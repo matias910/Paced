@@ -127,7 +127,7 @@ export default function TimelineShellPage() {
               Timeline
             </h1>
             <p className="m-0 text-[14px] leading-[20px] text-[var(--color-text-secondary)]">
-              Standalone task overview for {account?.email} ({displayTimezone}).
+              Your standalone task overview ({displayTimezone}).
             </p>
           </div>
           <Link
