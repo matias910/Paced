@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowCounterClockwise,
   Bell,
@@ -70,6 +70,21 @@ export default function TaskDetailModal({
   const [isDeleting, setIsDeleting] = useState(false);
   const pendingDeleteKeyRef = useRef(null);
   const pendingDeleteTargetRef = useRef(null);
+
+  useEffect(() => {
+    if (!taskId) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") {
+        if (confirmingDelete && !isDeleting) {
+          setConfirmingDelete(false);
+        } else if (!confirmingDelete) {
+          onClose();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [taskId, confirmingDelete, isDeleting, onClose]);
 
   const {
     data: task,
@@ -267,7 +282,7 @@ export default function TaskDetailModal({
         role="dialog"
         aria-modal="false"
         aria-labelledby="task-detail-title"
-        className="fixed top-6 right-6 z-40 flex max-h-[calc(100vh-3rem)] w-[400px] max-w-[calc(100vw-2rem)] flex-col gap-5 overflow-y-auto rounded-[24px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-6 shadow-[var(--shadow-high)]"
+        className="fixed inset-x-3 bottom-3 z-40 flex max-h-[85vh] flex-col gap-5 overflow-y-auto rounded-[24px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-5 shadow-[var(--shadow-high)] sm:inset-x-auto sm:top-6 sm:right-6 sm:bottom-auto sm:max-h-[calc(100vh-3rem)] sm:w-[400px] sm:p-6"
       >
         <div className="flex items-start justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">
