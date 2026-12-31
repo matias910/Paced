@@ -26,6 +26,7 @@ import {
   isNetworkOrUnavailableError,
 } from "../../services/api/errors.js";
 import {
+  commitOccurrenceDelete,
   completeOccurrence,
   completeTask,
   deleteTask,
@@ -34,6 +35,7 @@ import {
   getDuplicateTaskDraft,
   getOccurrence,
   getTask,
+  planOccurrenceMutation,
   reopenOccurrence,
   reopenTask,
 } from "../../services/api/tasksApi.js";
@@ -42,6 +44,7 @@ import {
   formatReminderSummary,
   formatTaskSchedule,
 } from "../../utils/dateUtils.js";
+import RecurrenceScopeDialog from "./RecurrenceScopeDialog.jsx";
 import { formatRecurrenceSummary } from "./RecurrenceSelector.jsx";
 
 function semanticValueTone(level) {
@@ -77,6 +80,14 @@ export default function TaskDetailModal({
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [deleteError, setDeleteError] = useState(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [deleteScopeFlow, setDeleteScopeFlow] = useState({
+    isOpen: false,
+    selectedScope: "this",
+    plan: null,
+    isPlanning: false,
+    isCommitting: false,
+    error: null,
+  });
   const pendingDeleteKeyRef = useRef(null);
   const pendingDeleteTargetRef = useRef(null);
 
@@ -240,7 +251,111 @@ export default function TaskDetailModal({
     setDeleteError(null);
     pendingDeleteKeyRef.current = null;
     pendingDeleteTargetRef.current = null;
+    if (isOccurrence) {
+      setDeleteScopeFlow({
+        isOpen: true,
+        selectedScope: "this",
+        plan: null,
+        isPlanning: false,
+        isCommitting: false,
+        error: null,
+      });
+      return;
+    }
     setConfirmingDelete(true);
+  };
+
+  const handlePlanOccurrenceDelete = async () => {
+    if (!task || deleteScopeFlow.isPlanning) return;
+    setDeleteScopeFlow((prev) => ({ ...prev, isPlanning: true, error: null }));
+    try {
+      const plan = await planOccurrenceMutation({
+        occurrenceId: task.id,
+        occurrenceRef: task.occurrence_ref || occurrenceRef,
+        expectedVersion: task.version,
+        requestBody: {
+          operation: "delete",
+          scope: deleteScopeFlow.selectedScope,
+        },
+        timezone: displayTimezone,
+      });
+      setDeleteScopeFlow((prev) => ({ ...prev, plan, isPlanning: false }));
+    } catch (err) {
+      if (isAuthenticationRequiredError(err)) {
+        handleSessionExpired();
+        return;
+      }
+      setDeleteScopeFlow((prev) => ({
+        ...prev,
+        isPlanning: false,
+        error: err?.message || "Unable to preview delete impact.",
+      }));
+    }
+  };
+
+  const handleConfirmOccurrenceDelete = async (plan) => {
+    if (!task || !plan || deleteScopeFlow.isCommitting) return;
+    const targetSignature = `delete:${plan.confirmation_token}`;
+    if (
+      !pendingDeleteKeyRef.current ||
+      pendingDeleteTargetRef.current !== targetSignature
+    ) {
+      pendingDeleteKeyRef.current = generateIdempotencyKey();
+      pendingDeleteTargetRef.current = targetSignature;
+    }
+    setDeleteScopeFlow((prev) => ({
+      ...prev,
+      isCommitting: true,
+      error: null,
+    }));
+    try {
+      await commitOccurrenceDelete({
+        occurrenceId: task.id,
+        occurrenceRef: task.occurrence_ref || occurrenceRef,
+        expectedVersion: plan.expected_version,
+        confirmationToken: plan.confirmation_token,
+        idempotencyKey: pendingDeleteKeyRef.current,
+        timezone: displayTimezone,
+      });
+      pendingDeleteKeyRef.current = null;
+      pendingDeleteTargetRef.current = null;
+      setDeleteScopeFlow({
+        isOpen: false,
+        selectedScope: "this",
+        plan: null,
+        isPlanning: false,
+        isCommitting: false,
+        error: null,
+      });
+      if (onDeleted) {
+        await onDeleted(task.id);
+      } else {
+        onClose();
+      }
+    } catch (err) {
+      if (isAuthenticationRequiredError(err)) {
+        handleSessionExpired();
+        return;
+      }
+      if (isCsrfFailedError(err)) {
+        bootstrapCsrf().catch(() => {});
+        setDeleteScopeFlow((prev) => ({
+          ...prev,
+          isCommitting: false,
+          error:
+            "Your security token expired and has been refreshed. Click Delete again.",
+        }));
+        return;
+      }
+      if (err?.code === "VERSION_CONFLICT" || err?.code === "PLAN_STALE") {
+        refetch();
+      }
+      setDeleteScopeFlow((prev) => ({
+        ...prev,
+        isCommitting: false,
+        error: err?.message || "Unable to delete recurring occurrence.",
+      }));
+    }
   };
 
   const closeDeleteConfirm = () => {
@@ -538,17 +653,15 @@ export default function TaskDetailModal({
                 </button>
               ) : null}
 
-              {!isOccurrence ? (
-                <button
-                  type="button"
-                  onClick={openDeleteConfirm}
-                  aria-label="Delete"
-                  className="inline-flex h-[40px] cursor-pointer items-center gap-1.5 rounded-[12px] border-0 bg-[var(--color-status-error-bg)] px-3 text-[14px] leading-[20px] font-medium text-[var(--color-status-error-text)] transition-opacity hover:opacity-90"
-                >
-                  <Trash size={16} aria-hidden="true" />
-                  <span>Delete</span>
-                </button>
-              ) : null}
+              <button
+                type="button"
+                onClick={openDeleteConfirm}
+                aria-label="Delete"
+                className="inline-flex h-[40px] cursor-pointer items-center gap-1.5 rounded-[12px] border-0 bg-[var(--color-status-error-bg)] px-3 text-[14px] leading-[20px] font-medium text-[var(--color-status-error-text)] transition-opacity hover:opacity-90"
+              >
+                <Trash size={16} aria-hidden="true" />
+                <span>Delete</span>
+              </button>
             </div>
           ) : (
             <span />
@@ -620,6 +733,38 @@ export default function TaskDetailModal({
           </div>
         </div>
       ) : null}
+      <RecurrenceScopeDialog
+        isOpen={deleteScopeFlow.isOpen}
+        title="Delete repeating task"
+        subtitle="Delete:"
+        allowedScopes={["this", "following", "all"]}
+        selectedScope={deleteScopeFlow.selectedScope}
+        onSelectScope={(nextScope) =>
+          setDeleteScopeFlow((prev) => ({
+            ...prev,
+            selectedScope: nextScope,
+            plan: null,
+            error: null,
+          }))
+        }
+        plan={deleteScopeFlow.plan}
+        isPlanning={deleteScopeFlow.isPlanning}
+        isCommitting={deleteScopeFlow.isCommitting}
+        error={deleteScopeFlow.error}
+        primaryLabel="Continue"
+        confirmLabel="Delete"
+        destructive
+        onContinue={handlePlanOccurrenceDelete}
+        onConfirmPlan={handleConfirmOccurrenceDelete}
+        onCancel={() =>
+          setDeleteScopeFlow((prev) => ({
+            ...prev,
+            isOpen: false,
+            plan: null,
+            error: null,
+          }))
+        }
+      />
     </>
   );
 }

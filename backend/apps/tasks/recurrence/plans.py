@@ -516,6 +516,17 @@ def compute_impact_for_plan(
 
         affected = _sum_affected_slots(resolver, subsequent_segs)
         detached_completed = 0
+        for st in resolver.states_by_id.values():
+            if st.disposition != "active" or st.status != "completed":
+                continue
+            st_seg = resolver.segments_by_id.get(st.last_segment_id)
+            if st_seg is None or st_seg.active_order is None:
+                continue
+            st_order = int(st_seg.active_order)
+            if st_order > sel_order or (
+                st_order == sel_order and st.last_slot_index > resolved.slot_index
+            ):
+                detached_completed += 1
         removed_overdue = 0
 
         for seg, start_idx in subsequent_segs:
@@ -533,8 +544,8 @@ def compute_impact_for_plan(
                 if occ is None:
                     continue
                 if occ.status == "completed":
-                    detached_completed += 1
-                elif occ.is_overdue:
+                    continue
+                if occ.is_overdue:
                     removed_overdue += 1
                 elif (
                     occ.schedule_kind == "all_day"
@@ -590,6 +601,7 @@ def compute_impact_for_plan(
         seg_starts = _affected_segments_for_scope(resolver, resolved, scope)
         affected = _sum_affected_slots(resolver, seg_starts)
         removed_overdue = 0
+        detached_completed = 0
         if scope == "this":
             if resolved.is_overdue:
                 removed_overdue = 1
@@ -600,6 +612,23 @@ def compute_impact_for_plan(
                 }
             )
         else:
+            sel_order = int(resolved.live_segment.active_order or 0)
+            for st in resolver.states_by_id.values():
+                if st.disposition != "active" or st.status != "completed":
+                    continue
+                st_seg = resolver.segments_by_id.get(st.last_segment_id)
+                if st_seg is None or st_seg.active_order is None:
+                    continue
+                st_order = int(st_seg.active_order)
+                if (
+                    scope == "all"
+                    or st_order > sel_order
+                    or (
+                        st_order == sel_order
+                        and st.last_slot_index >= resolved.slot_index
+                    )
+                ):
+                    detached_completed += 1
             for seg, start_idx in seg_starts:
                 rule = resolver.rules_by_segment[seg.id]
                 hi = (
@@ -640,10 +669,20 @@ def compute_impact_for_plan(
                     ),
                 }
             )
+            if detached_completed > 0:
+                warnings.append(
+                    {
+                        "code": "COMPLETED_OCCURRENCES_DETACHED",
+                        "message": (
+                            f"{detached_completed} completed occurrence(s) will be "
+                            "preserved as standalone tasks."
+                        ),
+                    }
+                )
 
         return ImpactSummary(
             affected_slots=affected,
-            detached_protected_count=0,
+            detached_protected_count=detached_completed,
             removed_overdue_count=removed_overdue,
             invalidated_future_pending=affected,
             requires_explicit_confirmation=True,
