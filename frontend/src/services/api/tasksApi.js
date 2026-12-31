@@ -96,3 +96,19 @@ export async function getTask({ taskId, timezone, signal }) {
     signal,
   });
 }
+
+export async function deleteTask({
+  taskId,
+  expectedVersion,
+  idempotencyKey,
+  signal,
+}) {
+  return apiRequest(`/tasks/${taskId}/`, {
+    method: "DELETE",
+    headers: {
+      "X-Expected-Version": String(expectedVersion),
+      "Idempotency-Key": idempotencyKey,
+    },
+    signal,
+  });
+}

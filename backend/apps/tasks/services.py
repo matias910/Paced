@@ -632,6 +632,61 @@ def list_standalone_activities(
         }
 
 
+def delete_standalone_task(
+    *,
+    session_key: str,
+    task_id: UUID,
+    expected_version: int,
+    idempotency_key: str,
+    now_fn: Callable[[], datetime] = timezone.now,
+    before_commit_hook: Callable[[], None] | None = None,
+) -> IdempotentExecutionOutcome:
+    """Hard-delete an owned standalone task under Rank 3 idempotency & Rank 5 lock.
+
+    Associated `reminders` rows are removed atomically via the database
+    composite FK `(user_id, task_id) ON DELETE CASCADE`.
+    """
+
+    def _mutate(auth_ctx: AuthorizedSession) -> IdempotentMutationResult:
+        with connection.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, version
+                FROM tasks
+                WHERE id = %s AND user_id = %s
+                FOR UPDATE
+                """,
+                (task_id, auth_ctx.user_id),
+            )
+            row = cur.fetchone()
+            if row is None:
+                raise TaskNotFoundError("Task not found.")
+
+            _, current_version = row
+            if int(current_version) != expected_version:
+                raise TaskVersionConflictError(current_version=int(current_version))
+
+            cur.execute(
+                "DELETE FROM tasks WHERE id = %s AND user_id = %s",
+                (task_id, auth_ctx.user_id),
+            )
+
+        return IdempotentMutationResult(status_code=204, body=None)
+
+    return execute_idempotent_mutation(
+        session_key=session_key,
+        idempotency_key=idempotency_key,
+        operation="DELETE",
+        normalized_path=f"/api/v1/tasks/{task_id}/",
+        target_id=task_id,
+        expected_version=expected_version,
+        payload={},
+        mutate_fn=_mutate,
+        now_fn=now_fn,
+        before_commit_hook=before_commit_hook,
+    )
+
+
 __all__ = [
     "MAX_TIMED_DURATION",
     "TASK_DESCRIPTION_MAX_LENGTH",
@@ -648,6 +703,7 @@ __all__ = [
     "TaskValidationError",
     "TaskVersionConflictError",
     "create_standalone_task",
+    "delete_standalone_task",
     "edit_standalone_task",
     "get_owned_task",
     "list_inbox_tasks",
