@@ -387,3 +387,87 @@ export async function commitOccurrenceEdit({
     },
   );
 }
+
+export async function commitOccurrenceDelete({
+  occurrenceId,
+  occurrenceRef,
+  expectedVersion,
+  confirmationToken,
+  idempotencyKey,
+  timezone,
+  signal,
+}) {
+  const tz = encodeURIComponent(timezone || getBrowserTimezone());
+  const ref = encodeURIComponent(occurrenceRef || "");
+  return apiRequest(
+    `/occurrences/${occurrenceId}/delete/?timezone=${tz}&occurrence_ref=${ref}`,
+    {
+      method: "POST",
+      headers: {
+        "X-Expected-Version": String(expectedVersion),
+        "Idempotency-Key": idempotencyKey,
+      },
+      body: {
+        confirmation_token: confirmationToken,
+        confirmed: true,
+      },
+      signal,
+    },
+  );
+}
+
+export async function commitStopRepeating({
+  occurrenceId,
+  occurrenceRef,
+  expectedVersion,
+  confirmationToken,
+  idempotencyKey,
+  timezone,
+  signal,
+}) {
+  const tz = encodeURIComponent(timezone || getBrowserTimezone());
+  const ref = encodeURIComponent(occurrenceRef || "");
+  return apiRequest(
+    `/occurrences/${occurrenceId}/stop-repeating/?timezone=${tz}&occurrence_ref=${ref}`,
+    {
+      method: "POST",
+      headers: {
+        "X-Expected-Version": String(expectedVersion),
+        "Idempotency-Key": idempotencyKey,
+      },
+      body: {
+        confirmation_token: confirmationToken,
+        confirmed: true,
+      },
+      signal,
+    },
+  );
+}
+
+export async function commitOccurrenceDetach({
+  occurrenceId,
+  occurrenceRef,
+  expectedVersion,
+  confirmationToken,
+  idempotencyKey,
+  timezone,
+  signal,
+}) {
+  const tz = encodeURIComponent(timezone || getBrowserTimezone());
+  const ref = encodeURIComponent(occurrenceRef || "");
+  return apiRequest(
+    `/occurrences/${occurrenceId}/detach/?timezone=${tz}&occurrence_ref=${ref}`,
+    {
+      method: "POST",
+      headers: {
+        "X-Expected-Version": String(expectedVersion),
+        "Idempotency-Key": idempotencyKey,
+      },
+      body: {
+        confirmation_token: confirmationToken,
+        confirmed: true,
+      },
+      signal,
+    },
+  );
+}

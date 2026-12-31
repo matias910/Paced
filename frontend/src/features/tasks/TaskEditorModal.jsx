@@ -21,7 +21,9 @@ import {
   isNetworkOrUnavailableError,
 } from "../../services/api/errors.js";
 import {
+  commitOccurrenceDetach,
   commitOccurrenceEdit,
+  commitStopRepeating,
   convertTaskToSeries,
   createSeries,
   createTask,
@@ -193,6 +195,7 @@ export default function TaskEditorModal({
   const [showRecurrenceSelector, setShowRecurrenceSelector] = useState(false);
   const [scopeFlow, setScopeFlow] = useState({
     isOpen: false,
+    operation: "edit",
     pendingChanges: null,
     allowedScopes: ["this", "following", "all"],
     disabledReasons: {},
@@ -371,16 +374,23 @@ export default function TaskEditorModal({
     return changes;
   };
 
-  const handleConfirmEditPlan = async (plan) => {
+  const handleConfirmPlan = async (plan, operationOverride = null) => {
     if (!plan || scopeFlow.isCommitting) return;
+    const activeOp = operationOverride || scopeFlow.operation || "edit";
     setScopeFlow((prev) => ({ ...prev, isCommitting: true, error: null }));
     try {
-      const signature = `edit:${plan.confirmation_token}`;
+      const signature = `${activeOp}:${plan.confirmation_token}`;
       if (!pendingKeyRef.current || pendingSignatureRef.current !== signature) {
         pendingKeyRef.current = generateIdempotencyKey();
         pendingSignatureRef.current = signature;
       }
-      const res = await commitOccurrenceEdit({
+      const commitFn =
+        activeOp === "stop_repeating"
+          ? commitStopRepeating
+          : activeOp === "detach"
+            ? commitOccurrenceDetach
+            : commitOccurrenceEdit;
+      const res = await commitFn({
         occurrenceId: initialTask.id,
         occurrenceRef: initialTask.occurrence_ref,
         expectedVersion: plan.expected_version,
@@ -418,7 +428,7 @@ export default function TaskEditorModal({
       setScopeFlow((prev) => ({
         ...prev,
         isCommitting: false,
-        error: err?.message || "Unable to commit recurring edit.",
+        error: err?.message || "Unable to commit recurring change.",
       }));
     }
   };
@@ -452,7 +462,7 @@ export default function TaskEditorModal({
         (!plan.warnings || plan.warnings.length === 0)
       ) {
         setScopeFlow((prev) => ({ ...prev, plan, isPlanning: false }));
-        await handleConfirmEditPlan(plan);
+        await handleConfirmPlan(plan, "edit");
         return;
       }
       setScopeFlow((prev) => ({ ...prev, plan, isPlanning: false }));
@@ -590,6 +600,73 @@ export default function TaskEditorModal({
           schedulePayload,
           reminderPayload,
         );
+        if (draft.scheduleKind === "unscheduled") {
+          const detachChanges = { ...changes };
+          delete detachChanges.schedule;
+          delete detachChanges.reminder;
+          delete detachChanges.rule_patch;
+          const plan = await planOccurrenceMutation({
+            occurrenceId: initialTask.id,
+            occurrenceRef: initialTask.occurrence_ref,
+            expectedVersion: initialTask.version,
+            requestBody: {
+              operation: "detach",
+              ...(Object.keys(detachChanges).length > 0
+                ? { changes: detachChanges }
+                : {}),
+            },
+            timezone: displayTimezone,
+          });
+          if (
+            !plan.requires_explicit_confirmation &&
+            (!plan.warnings || plan.warnings.length === 0)
+          ) {
+            await handleConfirmPlan(plan, "detach");
+            return;
+          }
+          setScopeFlow({
+            isOpen: true,
+            operation: "detach",
+            pendingChanges: detachChanges,
+            allowedScopes: ["this"],
+            disabledReasons: {},
+            selectedScope: "this",
+            plan,
+            isPlanning: false,
+            isCommitting: false,
+            error: null,
+          });
+          return;
+        }
+        if (!recurrenceRule) {
+          const stopChanges = { ...changes };
+          delete stopChanges.rule_patch;
+          const plan = await planOccurrenceMutation({
+            occurrenceId: initialTask.id,
+            occurrenceRef: initialTask.occurrence_ref,
+            expectedVersion: initialTask.version,
+            requestBody: {
+              operation: "stop_repeating",
+              ...(Object.keys(stopChanges).length > 0
+                ? { changes: stopChanges }
+                : {}),
+            },
+            timezone: displayTimezone,
+          });
+          setScopeFlow({
+            isOpen: true,
+            operation: "stop_repeating",
+            pendingChanges: stopChanges,
+            allowedScopes: ["following"],
+            disabledReasons: {},
+            selectedScope: "following",
+            plan,
+            isPlanning: false,
+            isCommitting: false,
+            error: null,
+          });
+          return;
+        }
         if (Object.keys(changes).length === 0) {
           setFormError("Make at least one change before saving.");
           return;
@@ -604,12 +681,14 @@ export default function TaskEditorModal({
         const allowed = options?.allowed_scopes || [];
         setScopeFlow({
           isOpen: true,
+          operation: "edit",
           pendingChanges: changes,
           allowedScopes: allowed,
           disabledReasons: options?.disabled_reasons || {},
           selectedScope: allowed[0] || "",
           plan: null,
           isPlanning: false,
+          isCommitting: false,
           error: null,
         });
         return;
@@ -1283,7 +1362,13 @@ export default function TaskEditorModal({
 
       <RecurrenceScopeDialog
         isOpen={scopeFlow.isOpen}
-        title="Edit repeating task"
+        title={
+          scopeFlow.operation === "stop_repeating"
+            ? "Stop repeating"
+            : scopeFlow.operation === "detach"
+              ? "Move to Inbox"
+              : "Edit repeating task"
+        }
         subtitle="Apply changes to:"
         allowedScopes={scopeFlow.allowedScopes}
         disabledReasons={scopeFlow.disabledReasons}
@@ -1300,8 +1385,16 @@ export default function TaskEditorModal({
         isPlanning={scopeFlow.isPlanning}
         isCommitting={scopeFlow.isCommitting}
         error={scopeFlow.error}
+        confirmLabel={
+          scopeFlow.operation === "stop_repeating"
+            ? "Stop repeating"
+            : scopeFlow.operation === "detach"
+              ? "Move to Inbox"
+              : "Confirm changes"
+        }
+        destructive={scopeFlow.operation === "stop_repeating"}
         onContinue={handleContinueScope}
-        onConfirmPlan={handleConfirmEditPlan}
+        onConfirmPlan={(plan) => handleConfirmPlan(plan)}
         onCancel={() =>
           setScopeFlow((prev) => ({
             ...prev,

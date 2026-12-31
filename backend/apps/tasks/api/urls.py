@@ -4,12 +4,15 @@ from django.urls import path
 
 from apps.tasks.api.recurrence_views import (
     OccurrenceCompleteView,
+    OccurrenceDeleteCommitView,
+    OccurrenceDetachCommitView,
     OccurrenceDetailView,
     OccurrenceDuplicateDraftView,
     OccurrenceEditCommitView,
     OccurrenceEditOptionsView,
     OccurrencePlanView,
     OccurrenceReopenView,
+    OccurrenceStopRepeatingCommitView,
     SeriesCollectionView,
     SeriesDetailView,
     SeriesPreviewView,
@@ -85,6 +88,21 @@ urlpatterns = [
         "occurrences/<str:occurrence_id>/edit/",
         OccurrenceEditCommitView.as_view(),
         name="occurrences-edit",
+    ),
+    path(
+        "occurrences/<str:occurrence_id>/delete/",
+        OccurrenceDeleteCommitView.as_view(),
+        name="occurrences-delete",
+    ),
+    path(
+        "occurrences/<str:occurrence_id>/stop-repeating/",
+        OccurrenceStopRepeatingCommitView.as_view(),
+        name="occurrences-stop-repeating",
+    ),
+    path(
+        "occurrences/<str:occurrence_id>/detach/",
+        OccurrenceDetachCommitView.as_view(),
+        name="occurrences-detach",
     ),
     path("inbox/", InboxView.as_view(), name="inbox"),
     path("activities/", ActivitiesView.as_view(), name="activities"),

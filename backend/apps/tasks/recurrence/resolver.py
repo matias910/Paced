@@ -577,15 +577,30 @@ class SeriesResolver:
             self._provenance_memo[coord] = result
             return result
 
-        # 3. Newly born slot in this segment
+        # 3. Newly born slot in this segment (still check series exclusion ranges
+        # so deleted suffixes NEVER resurrect when a series is later extended)
+        series_excluded = self._is_date_excluded_by_series_range(nom_date)
         result = ProvenanceTrace(
             origin_segment_id=segment_id,
             original_slot_date=nom_date,
             occurrence_id=derive_occurrence_id(segment_id, nom_date),
-            is_range_excluded=directly_excluded,
+            is_range_excluded=directly_excluded or series_excluded,
         )
         self._provenance_memo[coord] = result
         return result
+
+    def _is_date_excluded_by_series_range(self, nom_date: date) -> bool:
+        for excl_seg_id, ranges in self.exclusions_by_segment.items():
+            excl_rule = self.rules_by_segment.get(excl_seg_id)
+            if excl_rule is None:
+                continue
+            excl_idx = index_for_exact_date(excl_rule, nom_date)
+            if excl_idx is None:
+                continue
+            for rng in ranges:
+                if _in_slice(excl_idx, rng.start_index, rng.end_index_exclusive):
+                    return True
+        return False
 
     def resolve_provenance(self, segment_id: UUID, slot_index: int) -> ProvenanceTrace:
         """Public entrypoint to trace birth identity & range exclusion."""
