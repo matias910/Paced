@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Bell,
   CalendarBlank,
@@ -178,6 +178,17 @@ export default function TaskEditorModal({
 
   const pendingKeyRef = useRef(null);
   const pendingSignatureRef = useRef(null);
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === "Escape" && !isSubmitting) {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, isSubmitting, onClose]);
 
   if (!isOpen) {
     return null;
@@ -438,7 +449,7 @@ export default function TaskEditorModal({
       role="dialog"
       aria-modal="false"
       aria-labelledby="task-editor-title"
-      className="fixed top-6 right-6 z-40 flex max-h-[calc(100vh-3rem)] w-[460px] max-w-[calc(100vw-2rem)] flex-col gap-5 overflow-y-auto rounded-[24px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-6 shadow-[var(--shadow-high)]"
+      className="fixed inset-x-3 bottom-3 z-40 flex max-h-[85vh] flex-col gap-5 overflow-y-auto rounded-[24px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-5 shadow-[var(--shadow-high)] sm:inset-x-auto sm:top-6 sm:right-6 sm:bottom-auto sm:max-h-[calc(100vh-3rem)] sm:w-[460px] sm:p-6"
     >
       {/* Top bar */}
       <div className="flex items-center justify-between gap-3">
@@ -480,6 +491,7 @@ export default function TaskEditorModal({
               id="task-title"
               aria-label="Title"
               type="text"
+              autoFocus
               maxLength={200}
               placeholder="Task title"
               value={draft.title}

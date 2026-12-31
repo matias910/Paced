@@ -110,7 +110,10 @@ describe("React authentication lifecycle, Figma UI, and theme", () => {
       ).toBeVisible();
     });
     expect(screen.getByText("user@example.com")).toBeVisible();
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const accountCalls = fetchMock.mock.calls.filter(([url]) =>
+      String(url).includes("/api/v1/account/"),
+    );
+    expect(accountCalls).toHaveLength(2);
   });
 
   it("revalidates session on direct /timeline load and renders verified identity", async () => {

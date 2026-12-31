@@ -4,9 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { useAuth } from "../../app/providers/AuthProvider.jsx";
 import AlertBanner from "../../components/ui/AlertBanner.jsx";
 import Button from "../../components/ui/Button.jsx";
-import PacedBrandMark from "../../components/ui/PacedBrandMark.jsx";
-import TextLink from "../../components/ui/TextLink.jsx";
-import ThemeSwitcher from "../../components/ui/ThemeSwitcher.jsx";
+import WorkspaceSidebar from "../../components/ui/WorkspaceSidebar.jsx";
 import { isCsrfFailedError } from "../../services/api/errors.js";
 import ChangePasswordModal from "./ChangePasswordModal.jsx";
 import DeleteAccountModal from "./DeleteAccountModal.jsx";
@@ -42,22 +40,14 @@ export default function MyAccountPage() {
   };
 
   return (
-    <div className="flex min-h-screen flex-col bg-[var(--color-bg-default)] text-[var(--color-text-primary)]">
-      <header className="flex w-full flex-wrap items-center justify-between gap-3 border-b border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-6 py-4 sm:px-8">
-        <div className="flex items-center gap-6">
-          <PacedBrandMark />
-          <nav
-            aria-label="Workspace navigation"
-            className="flex items-center gap-4"
-          >
-            <TextLink to="/timeline">Timeline</TextLink>
-            <TextLink to="/tasks">Tasks</TextLink>
-          </nav>
-        </div>
-        <ThemeSwitcher />
-      </header>
+    <div className="flex min-h-screen flex-col bg-[var(--color-bg-default)] text-[var(--color-text-primary)] lg:flex-row">
+      <WorkspaceSidebar
+        activeNav="account"
+        onLogout={handleLogout}
+        isLoggingOut={isLoggingOut}
+      />
 
-      <main className="mx-auto flex w-full max-w-[920px] flex-1 flex-col gap-6 px-6 py-8 sm:px-8">
+      <main className="mx-auto flex w-full max-w-[920px] flex-1 flex-col gap-6 px-5 py-6 sm:px-8 lg:p-8">
         <header className="flex flex-col gap-1">
           <h1 className="m-0 text-[28px] leading-[36px] font-semibold text-[var(--color-text-primary)]">
             My account
