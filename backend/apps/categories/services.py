@@ -304,6 +304,64 @@ def delete_owned_category(
                     (now, auth_ctx.user_id, affected_task_ids),
                 )
 
+            # Rank 5b (PD-02 Option A): lock affected recurring_series in deterministic
+            # UUID order, clear segment defaults and occurrence explicit overrides
+            # (preserving completed snapshots and explicit-null mask semantics), and
+            # bump series.version so stale plans/cursors fail closed.
+            cur.execute(
+                """
+                SELECT DISTINCT series_id
+                FROM (
+                    SELECT series_id
+                    FROM recurrence_segments
+                    WHERE user_id = %s AND category_id = %s
+                    UNION
+                    SELECT series_id
+                    FROM occurrence_states
+                    WHERE user_id = %s AND override_category_id = %s
+                ) affected
+                ORDER BY series_id ASC
+                """,
+                (auth_ctx.user_id, category_id, auth_ctx.user_id, category_id),
+            )
+            affected_series_ids = [r[0] for r in cur.fetchall()]
+
+            if affected_series_ids:
+                cur.execute(
+                    """
+                    SELECT id
+                    FROM recurring_series
+                    WHERE user_id = %s AND id = ANY(%s)
+                    ORDER BY id ASC
+                    FOR UPDATE
+                    """,
+                    (auth_ctx.user_id, affected_series_ids),
+                )
+                cur.execute(
+                    """
+                    UPDATE recurrence_segments
+                    SET category_id = NULL, updated_at = %s
+                    WHERE user_id = %s AND category_id = %s
+                    """,
+                    (now, auth_ctx.user_id, category_id),
+                )
+                cur.execute(
+                    """
+                    UPDATE occurrence_states
+                    SET override_category_id = NULL, updated_at = %s
+                    WHERE user_id = %s AND override_category_id = %s
+                    """,
+                    (now, auth_ctx.user_id, category_id),
+                )
+                cur.execute(
+                    """
+                    UPDATE recurring_series
+                    SET version = version + 1, updated_at = %s
+                    WHERE user_id = %s AND id = ANY(%s)
+                    """,
+                    (now, auth_ctx.user_id, affected_series_ids),
+                )
+
             cur.execute(
                 "DELETE FROM categories WHERE id = %s AND user_id = %s",
                 (category_id, auth_ctx.user_id),

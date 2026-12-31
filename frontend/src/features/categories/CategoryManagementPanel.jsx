@@ -137,6 +137,9 @@ export default function CategoryManagementPanel() {
         queryClient.invalidateQueries({ queryKey }),
         queryClient.invalidateQueries({ queryKey: activitiesKey }),
         queryClient.invalidateQueries({ queryKey: inboxKey }),
+        queryClient.invalidateQueries({ queryKey: ["timeline", account?.id] }),
+        queryClient.invalidateQueries({ queryKey: ["overview", account?.id] }),
+        queryClient.invalidateQueries({ queryKey: ["overdue", account?.id] }),
       ]);
     } catch (err) {
       if (isAuthenticationRequiredError(err)) {
@@ -219,6 +222,9 @@ export default function CategoryManagementPanel() {
         queryClient.invalidateQueries({ queryKey }),
         queryClient.invalidateQueries({ queryKey: activitiesKey }),
         queryClient.invalidateQueries({ queryKey: inboxKey }),
+        queryClient.invalidateQueries({ queryKey: ["timeline", account?.id] }),
+        queryClient.invalidateQueries({ queryKey: ["overview", account?.id] }),
+        queryClient.invalidateQueries({ queryKey: ["overdue", account?.id] }),
       ]);
     } catch (err) {
       if (isAuthenticationRequiredError(err)) {
@@ -320,6 +326,9 @@ export default function CategoryManagementPanel() {
         queryClient.invalidateQueries({ queryKey }),
         queryClient.invalidateQueries({ queryKey: activitiesKey }),
         queryClient.invalidateQueries({ queryKey: inboxKey }),
+        queryClient.invalidateQueries({ queryKey: ["timeline", account?.id] }),
+        queryClient.invalidateQueries({ queryKey: ["overview", account?.id] }),
+        queryClient.invalidateQueries({ queryKey: ["overdue", account?.id] }),
       ]);
     } catch (err) {
       if (isAuthenticationRequiredError(err)) {
