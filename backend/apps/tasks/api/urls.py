@@ -21,11 +21,14 @@ from apps.tasks.api.recurrence_views import (
 from apps.tasks.api.views import (
     ActivitiesView,
     InboxView,
+    OverdueView,
+    OverviewView,
     TaskCollectionView,
     TaskCompleteView,
     TaskDetailView,
     TaskDuplicateDraftView,
     TaskReopenView,
+    TimelineView,
 )
 
 urlpatterns = [
@@ -104,6 +107,9 @@ urlpatterns = [
         OccurrenceDetachCommitView.as_view(),
         name="occurrences-detach",
     ),
+    path("timeline/", TimelineView.as_view(), name="timeline"),
     path("inbox/", InboxView.as_view(), name="inbox"),
+    path("overdue/", OverdueView.as_view(), name="overdue"),
+    path("overview/", OverviewView.as_view(), name="overview"),
     path("activities/", ActivitiesView.as_view(), name="activities"),
 ]

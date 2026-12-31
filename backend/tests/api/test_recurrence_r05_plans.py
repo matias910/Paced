@@ -79,7 +79,12 @@ def test_edit_options_scope_intersection_and_zero_writes() -> None:
         secure=True,
         **HTTPS_HEADERS,
     )
-    acts = client.get("/api/v1/activities/?timezone=UTC", secure=True).json()["results"]
+    acts = [
+        e["activity"]
+        for e in client.get("/api/v1/activities/?timezone=UTC", secure=True).json()[
+            "results"
+        ]
+    ]
     slot1 = next(a for a in acts if a["schedule"]["date"] == "2027-07-02")
     assert slot1["recurrence"]["is_first_original_slot"] is False
 
