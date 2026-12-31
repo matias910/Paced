@@ -8,6 +8,7 @@ import {
   Copy,
   Flag,
   Folder,
+  Repeat,
   Trash,
   WarningCircle,
   X,
@@ -25,11 +26,15 @@ import {
   isNetworkOrUnavailableError,
 } from "../../services/api/errors.js";
 import {
+  completeOccurrence,
   completeTask,
   deleteTask,
   getBrowserTimezone,
+  getDuplicateOccurrenceDraft,
   getDuplicateTaskDraft,
+  getOccurrence,
   getTask,
+  reopenOccurrence,
   reopenTask,
 } from "../../services/api/tasksApi.js";
 import { taskDetailQueryKey } from "../../services/queries/queryClient.js";
@@ -37,6 +42,7 @@ import {
   formatReminderSummary,
   formatTaskSchedule,
 } from "../../utils/dateUtils.js";
+import { formatRecurrenceSummary } from "./RecurrenceSelector.jsx";
 
 function semanticValueTone(level) {
   if (level === "high") return "text-[var(--color-status-error-text)]";
@@ -53,6 +59,8 @@ function statusValueTone(status, isOverdue) {
 
 export default function TaskDetailModal({
   taskId,
+  activityType = "task",
+  occurrenceRef = null,
   onClose,
   onEdit,
   onDeleted,
@@ -61,6 +69,7 @@ export default function TaskDetailModal({
 }) {
   const { account, authGeneration, handleSessionExpired } = useAuth();
   const displayTimezone = getBrowserTimezone();
+  const isOccurrence = activityType === "recurring_occurrence";
 
   const [actionError, setActionError] = useState(null);
   const [isTogglingStatus, setIsTogglingStatus] = useState(false);
@@ -93,10 +102,24 @@ export default function TaskDetailModal({
     error,
     refetch,
   } = useQuery({
-    queryKey: taskDetailQueryKey(account?.id, authGeneration, taskId),
-    enabled: Boolean(account?.id && taskId),
+    queryKey: [
+      ...taskDetailQueryKey(account?.id, authGeneration, taskId),
+      activityType,
+      occurrenceRef || "",
+    ],
+    enabled: Boolean(
+      account?.id && taskId && (!isOccurrence || Boolean(occurrenceRef)),
+    ),
     queryFn: async ({ signal }) => {
       try {
+        if (isOccurrence) {
+          return await getOccurrence({
+            occurrenceId: taskId,
+            occurrenceRef,
+            timezone: displayTimezone,
+            signal,
+          });
+        }
         return await getTask({ taskId, timezone: displayTimezone, signal });
       } catch (err) {
         if (isAuthenticationRequiredError(err)) {
@@ -123,18 +146,37 @@ export default function TaskDetailModal({
     setIsTogglingStatus(true);
     setActionError(null);
     try {
-      const updated =
-        task.status === "completed"
-          ? await reopenTask({
-              taskId: task.id,
-              expectedVersion: task.version,
-              timezone: displayTimezone,
-            })
-          : await completeTask({
-              taskId: task.id,
-              expectedVersion: task.version,
-              timezone: displayTimezone,
-            });
+      let updated;
+      if (isOccurrence) {
+        const activeRef = task.occurrence_ref || occurrenceRef;
+        updated =
+          task.status === "completed"
+            ? await reopenOccurrence({
+                occurrenceId: task.id,
+                occurrenceRef: activeRef,
+                expectedVersion: task.version,
+                timezone: displayTimezone,
+              })
+            : await completeOccurrence({
+                occurrenceId: task.id,
+                occurrenceRef: activeRef,
+                expectedVersion: task.version,
+                timezone: displayTimezone,
+              });
+      } else {
+        updated =
+          task.status === "completed"
+            ? await reopenTask({
+                taskId: task.id,
+                expectedVersion: task.version,
+                timezone: displayTimezone,
+              })
+            : await completeTask({
+                taskId: task.id,
+                expectedVersion: task.version,
+                timezone: displayTimezone,
+              });
+      }
       if (onStatusChanged) {
         await onStatusChanged(updated);
       } else {
@@ -170,10 +212,16 @@ export default function TaskDetailModal({
     setIsDuplicating(true);
     setActionError(null);
     try {
-      const res = await getDuplicateTaskDraft({
-        taskId: task.id,
-        timezone: displayTimezone,
-      });
+      const res = isOccurrence
+        ? await getDuplicateOccurrenceDraft({
+            occurrenceId: task.id,
+            occurrenceRef: task.occurrence_ref || occurrenceRef,
+            timezone: displayTimezone,
+          })
+        : await getDuplicateTaskDraft({
+            taskId: task.id,
+            timezone: displayTimezone,
+          });
       if (res?.task) {
         onDuplicate(res.task);
       }
@@ -356,6 +404,18 @@ export default function TaskDetailModal({
                 <span>{formatReminderSummary(task.reminder)}</span>
               </li>
 
+              {task.type === "recurring_occurrence" && task.recurrence?.rule ? (
+                <li className="flex items-center gap-3 text-[var(--color-text-primary)]">
+                  <Repeat
+                    size={20}
+                    weight="regular"
+                    className="shrink-0 text-[var(--color-text-secondary)]"
+                    aria-hidden="true"
+                  />
+                  <span>{formatRecurrenceSummary(task.recurrence.rule)}</span>
+                </li>
+              ) : null}
+
               <li className="flex items-center gap-3">
                 <WarningCircle
                   size={20}
@@ -478,15 +538,17 @@ export default function TaskDetailModal({
                 </button>
               ) : null}
 
-              <button
-                type="button"
-                onClick={openDeleteConfirm}
-                aria-label="Delete"
-                className="inline-flex h-[40px] cursor-pointer items-center gap-1.5 rounded-[12px] border-0 bg-[var(--color-status-error-bg)] px-3 text-[14px] leading-[20px] font-medium text-[var(--color-status-error-text)] transition-opacity hover:opacity-90"
-              >
-                <Trash size={16} aria-hidden="true" />
-                <span>Delete</span>
-              </button>
+              {!isOccurrence ? (
+                <button
+                  type="button"
+                  onClick={openDeleteConfirm}
+                  aria-label="Delete"
+                  className="inline-flex h-[40px] cursor-pointer items-center gap-1.5 rounded-[12px] border-0 bg-[var(--color-status-error-bg)] px-3 text-[14px] leading-[20px] font-medium text-[var(--color-status-error-text)] transition-opacity hover:opacity-90"
+                >
+                  <Trash size={16} aria-hidden="true" />
+                  <span>Delete</span>
+                </button>
+              ) : null}
             </div>
           ) : (
             <span />
@@ -496,7 +558,7 @@ export default function TaskDetailModal({
             <Button type="button" variant="secondary" onClick={onClose}>
               Close
             </Button>
-            {task && onEdit ? (
+            {task && onEdit && !isOccurrence ? (
               <Button type="button" onClick={() => onEdit(task)}>
                 Edit
               </Button>

@@ -1,4 +1,4 @@
-"""Recurrence API views for R02 (preview, create, summary, standalone conversion)."""
+"""Recurrence API views for R02-R04 (preview, create, resolve, complete, reopen)."""
 
 from __future__ import annotations
 
@@ -40,6 +40,10 @@ from apps.tasks.api.recurrence_serializers import (
     validate_series_create_payload,
 )
 from apps.tasks.api.serializers import enforce_bounded_task_body
+from apps.tasks.recurrence.lifecycle import (
+    complete_occurrence,
+    reopen_occurrence,
+)
 from apps.tasks.recurrence.resolver import (
     AmbiguousProvenanceError,
     OccurrenceNotFoundError,
@@ -175,7 +179,7 @@ class SeriesCollectionView(APIView):
 
 
 class SeriesDetailView(APIView):
-    """GET /api/v1/series/{series_id}/ — Read lineage identity and aggregate version."""
+    """GET /api/v1/series/{series_id}/ — Read lineage identity and version."""
 
     def get(self, request: Any, series_id: str) -> Response:
         auth_session = request.auth
@@ -327,6 +331,94 @@ class OccurrenceDuplicateDraftView(APIView):
             raise RecurrenceMappingAmbiguousAPIError(str(exc)) from exc
         except OccurrenceNotFoundError as exc:
             raise ResourceNotFoundAPIError() from exc
+
+        return _finalize_response(
+            request,
+            auth_session.session_key,
+            body,
+            status_code=status.HTTP_200_OK,
+        )
+
+
+class OccurrenceCompleteView(APIView):
+    """POST /api/v1/occurrences/{occurrence_id}/complete/."""
+
+    def post(self, request: Any, occurrence_id: str) -> Response:
+        auth_session = request.auth
+        if auth_session is None:
+            raise AuthenticationRequiredAPIError()
+
+        parsed_id = _parse_uuid_or_404(occurrence_id)
+        _, tz_info = extract_display_timezone(request)
+        expected_version = extract_expected_version(request)
+        raw_ref = request.query_params.get("occurrence_ref")
+
+        try:
+            body = complete_occurrence(
+                session_key=auth_session.session_key,
+                occurrence_id=parsed_id,
+                occurrence_ref=raw_ref,
+                expected_version=expected_version,
+                display_tz=tz_info,
+            )
+        except SessionAuthenticationError as exc:
+            raise AuthenticationRequiredAPIError() from exc
+        except OccurrenceRefRequiredError as exc:
+            raise OccurrenceRefRequiredAPIError(str(exc)) from exc
+        except OccurrenceRefStaleError as exc:
+            raise OccurrenceRefStaleAPIError(str(exc)) from exc
+        except AmbiguousProvenanceError as exc:
+            raise RecurrenceMappingAmbiguousAPIError(str(exc)) from exc
+        except OccurrenceNotFoundError as exc:
+            raise ResourceNotFoundAPIError() from exc
+        except TaskVersionConflictError as exc:
+            raise VersionConflictAPIError(
+                current_version=str(exc.current_version)
+            ) from exc
+
+        return _finalize_response(
+            request,
+            auth_session.session_key,
+            body,
+            status_code=status.HTTP_200_OK,
+        )
+
+
+class OccurrenceReopenView(APIView):
+    """POST /api/v1/occurrences/{occurrence_id}/reopen/."""
+
+    def post(self, request: Any, occurrence_id: str) -> Response:
+        auth_session = request.auth
+        if auth_session is None:
+            raise AuthenticationRequiredAPIError()
+
+        parsed_id = _parse_uuid_or_404(occurrence_id)
+        _, tz_info = extract_display_timezone(request)
+        expected_version = extract_expected_version(request)
+        raw_ref = request.query_params.get("occurrence_ref")
+
+        try:
+            body = reopen_occurrence(
+                session_key=auth_session.session_key,
+                occurrence_id=parsed_id,
+                occurrence_ref=raw_ref,
+                expected_version=expected_version,
+                display_tz=tz_info,
+            )
+        except SessionAuthenticationError as exc:
+            raise AuthenticationRequiredAPIError() from exc
+        except OccurrenceRefRequiredError as exc:
+            raise OccurrenceRefRequiredAPIError(str(exc)) from exc
+        except OccurrenceRefStaleError as exc:
+            raise OccurrenceRefStaleAPIError(str(exc)) from exc
+        except AmbiguousProvenanceError as exc:
+            raise RecurrenceMappingAmbiguousAPIError(str(exc)) from exc
+        except OccurrenceNotFoundError as exc:
+            raise ResourceNotFoundAPIError() from exc
+        except TaskVersionConflictError as exc:
+            raise VersionConflictAPIError(
+                current_version=str(exc.current_version)
+            ) from exc
 
         return _finalize_response(
             request,
