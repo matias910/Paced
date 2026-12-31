@@ -153,24 +153,26 @@ export function formatTaskSchedule(schedule, timeZone) {
 }
 
 export function formatReminderSummary(reminder) {
-  if (!reminder || reminder.mode === "off" || !reminder.effective_timing) {
+  if (!reminder || reminder.mode === "off") {
     return "Off";
   }
   const timing = reminder.effective_timing;
+  if (!timing) {
+    return reminder.mode === "inherit" ? "Inherit (Off)" : "Off";
+  }
+  let timingLabel = "Off";
   if (timing.kind === "timed") {
     if (timing.offset_minutes === 0) {
-      return "At start time";
+      timingLabel = "At start time";
+    } else if (timing.offset_minutes === 60) {
+      timingLabel = "1 hour before";
+    } else if (timing.offset_minutes === 1440) {
+      timingLabel = "1 day before";
+    } else {
+      timingLabel = `${timing.offset_minutes} minutes before`;
     }
-    if (timing.offset_minutes === 60) {
-      return "1 hour before";
-    }
-    if (timing.offset_minutes === 1440) {
-      return "1 day before";
-    }
-    return `${timing.offset_minutes} minutes before`;
+  } else if (timing.kind === "all_day") {
+    timingLabel = `On the day at ${timing.local_time}`;
   }
-  if (timing.kind === "all_day") {
-    return `On the day at ${timing.local_time}`;
-  }
-  return "Off";
+  return reminder.mode === "inherit" ? `Inherit (${timingLabel})` : timingLabel;
 }

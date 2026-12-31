@@ -12,6 +12,7 @@ import {
 import { useAuth } from "../../app/providers/AuthProvider.jsx";
 import AlertBanner from "../../components/ui/AlertBanner.jsx";
 import Button from "../../components/ui/Button.jsx";
+import ReminderSelector from "../../components/ui/ReminderSelector.jsx";
 import { EffortBadge, PriorityBadge } from "../../components/ui/TaskBadges.jsx";
 import { bootstrapCsrf } from "../../services/api/authApi.js";
 import { generateIdempotencyKey } from "../../services/api/categoriesApi.js";
@@ -37,18 +38,14 @@ import RecurrenceSelector, {
   formatRecurrenceSummary,
 } from "./RecurrenceSelector.jsx";
 import {
+  formatReminderSummary,
   localWallTimeToUtcIso,
   utcIsoToLocalParts,
 } from "../../utils/dateUtils.js";
-
-const TIMED_REMINDER_PRESETS = [
-  { value: "0", label: "At start time" },
-  { value: "5", label: "5 minutes before" },
-  { value: "15", label: "15 minutes before" },
-  { value: "30", label: "30 minutes before" },
-  { value: "60", label: "1 hour before" },
-  { value: "1440", label: "1 day before" },
-];
+import {
+  draftReminderFromDefaults,
+  loadReminderDefaults,
+} from "../../utils/reminderDefaults.js";
 
 const LEVEL_OPTIONS = [
   { value: "", label: "None" },
@@ -138,6 +135,13 @@ function buildInitialDraft(initialTask, duplicateDraft, timeZone) {
 
   const rem = initialTask.reminder || { mode: "off", effective_timing: null };
   const timing = rem.effective_timing;
+  const isOccurrenceTask = initialTask.type === "recurring_occurrence";
+  const initialRemMode =
+    rem.mode === "custom"
+      ? "custom"
+      : isOccurrenceTask && rem.mode === "inherit"
+        ? "inherit"
+        : "off";
 
   return {
     title: initialTask.title || "",
@@ -151,7 +155,7 @@ function buildInitialDraft(initialTask, duplicateDraft, timeZone) {
     startTime: startParts.time,
     dueDate: dueParts.date,
     dueTime: dueParts.time,
-    reminderMode: rem.mode === "custom" ? "custom" : "off",
+    reminderMode: initialRemMode,
     reminderOffset:
       timing?.kind === "timed" ? String(timing.offset_minutes) : "30",
     reminderLocalTime: timing?.kind === "all_day" ? timing.local_time : "09:00",
@@ -168,14 +172,16 @@ export default function TaskEditorModal({
   onSaved,
   onVersionConflict,
 }) {
-  const { handleSessionExpired } = useAuth();
+  const { account, handleSessionExpired } = useAuth();
   const displayTimezone = getBrowserTimezone();
   const isEdit = mode === "edit" && Boolean(initialTask);
   const isDuplicate = mode === "duplicate" && Boolean(duplicateDraft);
+  const reminderDefaults = loadReminderDefaults(account?.id);
 
   const [draft, setDraft] = useState(() =>
     buildInitialDraft(initialTask, duplicateDraft, displayTimezone),
   );
+  const [showReminderSelector, setShowReminderSelector] = useState(false);
   const [showMoreProperties, setShowMoreProperties] = useState(() =>
     Boolean(
       initialTask?.priority ||
@@ -227,14 +233,22 @@ export default function TaskEditorModal({
   const updateField = (field, value) => {
     setDraft((prev) => {
       const next = { ...prev, [field]: value };
-      if (field === "scheduleKind" && value === "unscheduled") {
-        next.reminderMode = "off";
+      if (field === "scheduleKind") {
+        if (value === "unscheduled") {
+          next.reminderMode = "off";
+        } else if (!isEdit && !isDuplicate) {
+          const defRem = draftReminderFromDefaults(value, reminderDefaults);
+          next.reminderMode = defRem.reminderMode;
+          next.reminderOffset = defRem.reminderOffset;
+          next.reminderLocalTime = defRem.reminderLocalTime;
+        }
       }
       return next;
     });
     if (field === "scheduleKind" && value === "unscheduled") {
       setRecurrenceRule(null);
       setShowRecurrenceSelector(false);
+      setShowReminderSelector(false);
     }
     if (fieldErrors[field]) {
       setFieldErrors((prev) => ({ ...prev, [field]: undefined }));
@@ -362,14 +376,9 @@ export default function TaskEditorModal({
     const origRemNorm =
       origRem?.mode === "custom"
         ? { mode: "custom", timing: origRem.effective_timing }
-        : { mode: origRem?.mode || "off" };
-    if (
-      reminderPayload.mode === "custom" &&
-      JSON.stringify(reminderPayload) !== JSON.stringify(origRemNorm)
-    ) {
+        : { mode: origRem?.mode || "inherit" };
+    if (JSON.stringify(reminderPayload) !== JSON.stringify(origRemNorm)) {
       changes.reminder = reminderPayload;
-    } else if (reminderPayload.mode === "off" && origRem?.mode === "custom") {
-      changes.reminder = { mode: "off" };
     }
     return changes;
   };
@@ -530,29 +539,30 @@ export default function TaskEditorModal({
     }
 
     let reminderPayload = { mode: "off" };
-    if (
-      draft.scheduleKind !== "unscheduled" &&
-      draft.reminderMode === "custom"
-    ) {
-      if (draft.scheduleKind === "timed") {
-        reminderPayload = {
-          mode: "custom",
-          timing: {
-            kind: "timed",
-            offset_minutes: Number.parseInt(draft.reminderOffset, 10),
-          },
-        };
-      } else if (draft.scheduleKind === "all_day") {
-        if (!/^([01]\d|2[0-3]):([0-5]\d)$/.test(draft.reminderLocalTime)) {
-          errors.reminderLocalTime = "Enter a valid HH:MM reminder time.";
-        } else {
+    if (draft.scheduleKind !== "unscheduled") {
+      if (draft.reminderMode === "inherit" && isRecurringEdit) {
+        reminderPayload = { mode: "inherit" };
+      } else if (draft.reminderMode === "custom") {
+        if (draft.scheduleKind === "timed") {
           reminderPayload = {
             mode: "custom",
             timing: {
-              kind: "all_day",
-              local_time: draft.reminderLocalTime,
+              kind: "timed",
+              offset_minutes: Number.parseInt(draft.reminderOffset, 10),
             },
           };
+        } else if (draft.scheduleKind === "all_day") {
+          if (!/^([01]\d|2[0-3]):([0-5]\d)$/.test(draft.reminderLocalTime)) {
+            errors.reminderLocalTime = "Enter a valid HH:MM reminder time.";
+          } else {
+            reminderPayload = {
+              mode: "custom",
+              timing: {
+                kind: "all_day",
+                local_time: draft.reminderLocalTime,
+              },
+            };
+          }
         }
       }
     }
@@ -1090,66 +1100,80 @@ export default function TaskEditorModal({
                 </div>
               ) : null}
 
-              {/* Row 3: Reminder pill */}
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="flex flex-1 items-center gap-2 rounded-[8px] bg-[var(--color-bg-hover)] px-3 py-2">
-                  <Bell
-                    size={18}
+              {/* Row 3: Reminder pill + Figma ReminderSelector (28:1180) */}
+              <div className="flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowReminderSelector((prev) => !prev)}
+                  disabled={isSubmitting}
+                  aria-expanded={showReminderSelector}
+                  aria-label="Reminder"
+                  className="flex h-[40px] w-full cursor-pointer items-center justify-between gap-2 rounded-[8px] border-0 bg-[var(--color-bg-hover)] px-3 text-left text-[14px] text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-bg-default)] disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <span className="flex items-center gap-2">
+                    <Bell
+                      size={18}
+                      className="shrink-0 text-[var(--color-text-secondary)]"
+                      aria-hidden="true"
+                    />
+                    <span>
+                      Reminder:{" "}
+                      {formatReminderSummary({
+                        mode: draft.reminderMode,
+                        effective_timing:
+                          draft.reminderMode === "custom"
+                            ? draft.scheduleKind === "timed"
+                              ? {
+                                  kind: "timed",
+                                  offset_minutes: Number.parseInt(
+                                    draft.reminderOffset,
+                                    10,
+                                  ),
+                                }
+                              : {
+                                  kind: "all_day",
+                                  local_time: draft.reminderLocalTime,
+                                }
+                            : draft.reminderMode === "inherit"
+                              ? initialTask?.reminder?.effective_timing || null
+                              : null,
+                      })}
+                    </span>
+                  </span>
+                  <CaretDown
+                    size={16}
                     className="shrink-0 text-[var(--color-text-secondary)]"
                     aria-hidden="true"
                   />
-                  <select
-                    id="task-reminder-mode"
-                    aria-label="Reminder"
-                    value={draft.reminderMode}
-                    onChange={(e) =>
-                      updateField("reminderMode", e.target.value)
+                </button>
+
+                {showReminderSelector ? (
+                  <ReminderSelector
+                    scheduleKind={draft.scheduleKind}
+                    allowInherit={isRecurringEdit}
+                    inheritedSummary={
+                      initialTask?.reminder?.effective_timing
+                        ? formatReminderSummary({
+                            mode: "custom",
+                            effective_timing:
+                              initialTask.reminder.effective_timing,
+                          })
+                        : "Off"
                     }
-                    disabled={isSubmitting}
-                    className="w-full cursor-pointer border-0 bg-transparent text-[14px] text-[var(--color-text-primary)] focus:outline-none"
-                  >
-                    <option value="off">Reminder: Off</option>
-                    <option value="custom">Reminder: Custom</option>
-                  </select>
-                </div>
-
-                {draft.reminderMode === "custom" &&
-                draft.scheduleKind === "timed" ? (
-                  <div className="flex flex-1 items-center rounded-[8px] bg-[var(--color-bg-hover)] px-3 py-2">
-                    <select
-                      id="task-reminder-offset"
-                      aria-label="Remind me"
-                      value={draft.reminderOffset}
-                      onChange={(e) =>
-                        updateField("reminderOffset", e.target.value)
-                      }
-                      disabled={isSubmitting}
-                      className="w-full cursor-pointer border-0 bg-transparent text-[14px] text-[var(--color-text-primary)] focus:outline-none"
-                    >
-                      {TIMED_REMINDER_PRESETS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                ) : null}
-
-                {draft.reminderMode === "custom" &&
-                draft.scheduleKind === "all_day" ? (
-                  <div className="flex items-center gap-1.5 rounded-[8px] bg-[var(--color-bg-hover)] px-3 py-2">
-                    <input
-                      id="task-reminder-time"
-                      aria-label="Reminder time"
-                      type="time"
-                      value={draft.reminderLocalTime}
-                      onChange={(e) =>
-                        updateField("reminderLocalTime", e.target.value)
-                      }
-                      disabled={isSubmitting}
-                      className="border-0 bg-transparent text-[14px] text-[var(--color-text-primary)] focus:outline-none"
-                    />
-                  </div>
+                    initialMode={draft.reminderMode}
+                    initialOffset={draft.reminderOffset}
+                    initialLocalTime={draft.reminderLocalTime}
+                    onApply={({ mode: nextMode, offset, localTime }) => {
+                      setDraft((prev) => ({
+                        ...prev,
+                        reminderMode: nextMode,
+                        reminderOffset: offset,
+                        reminderLocalTime: localTime,
+                      }));
+                      setShowReminderSelector(false);
+                    }}
+                    onCancel={() => setShowReminderSelector(false)}
+                  />
                 ) : null}
               </div>
               {fieldErrors.reminderLocalTime ? (

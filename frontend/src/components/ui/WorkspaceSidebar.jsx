@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import {
   CheckCircle,
   Clock,
+  Gear,
   House,
   List,
   ListChecks,
@@ -254,6 +255,17 @@ export default function WorkspaceSidebar({
         <div className="px-2 pb-2">
           <ThemeSwitcher />
         </div>
+        <Link
+          to="/settings"
+          onClick={() => setMobileOpen(false)}
+          aria-current={activeNav === "settings" ? "page" : undefined}
+          className={navItemClass(activeNav === "settings")}
+        >
+          <span className="flex items-center gap-3">
+            <Gear size={20} weight="regular" aria-hidden="true" />
+            <span>Settings</span>
+          </span>
+        </Link>
         <Link
           to="/account"
           onClick={() => setMobileOpen(false)}
