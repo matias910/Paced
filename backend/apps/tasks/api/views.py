@@ -41,12 +41,15 @@ from apps.tasks.services import (
     TaskReminderIncompatibleError,
     TaskValidationError,
     TaskVersionConflictError,
+    complete_standalone_task,
     create_standalone_task,
     delete_standalone_task,
+    duplicate_task_draft,
     edit_standalone_task,
     get_owned_task,
     list_inbox_tasks,
     list_standalone_activities,
+    reopen_standalone_task,
 )
 
 
@@ -246,6 +249,131 @@ class TaskDetailView(APIView):
         response = Response(
             status=outcome.status_code,
             headers=headers,
+        )
+        if renewed is not None:
+            apply_authenticated_session_cookie(
+                response,
+                session_key=renewed.session_key,
+                expires_at=renewed.idle_expires_at,
+            )
+        return response
+
+
+class TaskCompleteView(APIView):
+    """POST /api/v1/tasks/{task_id}/complete/?timezone=<IANA>."""
+
+    def post(self, request: Any, task_id: str) -> Response:
+        auth_session = request.auth
+        if auth_session is None:
+            raise AuthenticationRequiredAPIError()
+
+        parsed_id = _parse_task_uuid(task_id)
+        _, tz_info = extract_display_timezone(request)
+        expected_version = extract_expected_version(request)
+
+        try:
+            payload = complete_standalone_task(
+                session_key=auth_session.session_key,
+                task_id=parsed_id,
+                expected_version=expected_version,
+                display_tz=tz_info,
+            )
+        except SessionAuthenticationError as exc:
+            raise AuthenticationRequiredAPIError() from exc
+        except TaskNotFoundError as exc:
+            raise ResourceNotFoundAPIError() from exc
+        except TaskVersionConflictError as exc:
+            raise VersionConflictAPIError(current_version=exc.current_version) from exc
+
+        renewed = renew_session_activity(session_key=auth_session.session_key)
+        detach_django_session_middleware(request)
+
+        response = Response(
+            payload,
+            status=status.HTTP_200_OK,
+            headers={"Cache-Control": "no-store"},
+        )
+        if renewed is not None:
+            apply_authenticated_session_cookie(
+                response,
+                session_key=renewed.session_key,
+                expires_at=renewed.idle_expires_at,
+            )
+        return response
+
+
+class TaskReopenView(APIView):
+    """POST /api/v1/tasks/{task_id}/reopen/?timezone=<IANA>."""
+
+    def post(self, request: Any, task_id: str) -> Response:
+        auth_session = request.auth
+        if auth_session is None:
+            raise AuthenticationRequiredAPIError()
+
+        parsed_id = _parse_task_uuid(task_id)
+        _, tz_info = extract_display_timezone(request)
+        expected_version = extract_expected_version(request)
+
+        try:
+            payload = reopen_standalone_task(
+                session_key=auth_session.session_key,
+                task_id=parsed_id,
+                expected_version=expected_version,
+                display_tz=tz_info,
+            )
+        except SessionAuthenticationError as exc:
+            raise AuthenticationRequiredAPIError() from exc
+        except TaskNotFoundError as exc:
+            raise ResourceNotFoundAPIError() from exc
+        except TaskVersionConflictError as exc:
+            raise VersionConflictAPIError(current_version=exc.current_version) from exc
+
+        renewed = renew_session_activity(session_key=auth_session.session_key)
+        detach_django_session_middleware(request)
+
+        response = Response(
+            payload,
+            status=status.HTTP_200_OK,
+            headers={"Cache-Control": "no-store"},
+        )
+        if renewed is not None:
+            apply_authenticated_session_cookie(
+                response,
+                session_key=renewed.session_key,
+                expires_at=renewed.idle_expires_at,
+            )
+        return response
+
+
+class TaskDuplicateDraftView(APIView):
+    """GET /api/v1/tasks/{task_id}/duplicate-draft/?timezone=<IANA>."""
+
+    def get(self, request: Any, task_id: str) -> Response:
+        auth_session = request.auth
+        if auth_session is None:
+            raise AuthenticationRequiredAPIError()
+
+        parsed_id = _parse_task_uuid(task_id)
+        _, tz_info = extract_display_timezone(request)
+
+        try:
+            payload = duplicate_task_draft(
+                session_key=auth_session.session_key,
+                task_id=parsed_id,
+                display_tz=tz_info,
+            )
+        except SessionAuthenticationError as exc:
+            raise AuthenticationRequiredAPIError() from exc
+        except TaskNotFoundError as exc:
+            raise ResourceNotFoundAPIError() from exc
+
+        renewed = renew_session_activity(session_key=auth_session.session_key)
+        detach_django_session_middleware(request)
+
+        response = Response(
+            payload,
+            status=status.HTTP_200_OK,
+            headers={"Cache-Control": "no-store"},
         )
         if renewed is not None:
             apply_authenticated_session_cookie(

@@ -64,9 +64,40 @@ function formatDurationLabel(startDate, startTime, dueDate, dueTime, timeZone) {
   return `${h}h ${m} min`;
 }
 
-function buildInitialDraft(initialTask, timeZone) {
+function buildInitialDraft(initialTask, duplicateDraft, timeZone) {
+  const today = todayLocalIsoDate(timeZone);
+
+  if (duplicateDraft) {
+    const sched = duplicateDraft.schedule || { kind: "unscheduled" };
+    let startParts = { date: today, time: "09:00" };
+    let dueParts = { date: today, time: "10:00" };
+    if (sched.kind === "timed") {
+      startParts = utcIsoToLocalParts(sched.start_at, timeZone);
+      dueParts = utcIsoToLocalParts(sched.due_at, timeZone);
+    }
+    const rem = duplicateDraft.reminder || { mode: "off" };
+    const timing = rem.timing || null;
+    return {
+      title: duplicateDraft.title || "",
+      description: duplicateDraft.description || "",
+      categoryId: duplicateDraft.category_id || "",
+      priority: duplicateDraft.priority || "",
+      effort: duplicateDraft.effort || "",
+      scheduleKind: sched.kind || "unscheduled",
+      allDayDate: sched.kind === "all_day" ? sched.date : today,
+      startDate: startParts.date,
+      startTime: startParts.time,
+      dueDate: dueParts.date,
+      dueTime: dueParts.time,
+      reminderMode: rem.mode === "custom" ? "custom" : "off",
+      reminderOffset:
+        timing?.kind === "timed" ? String(timing.offset_minutes) : "30",
+      reminderLocalTime:
+        timing?.kind === "all_day" ? timing.local_time : "09:00",
+    };
+  }
+
   if (!initialTask) {
-    const today = todayLocalIsoDate(timeZone);
     return {
       title: "",
       description: "",
@@ -85,7 +116,6 @@ function buildInitialDraft(initialTask, timeZone) {
     };
   }
 
-  const today = todayLocalIsoDate(timeZone);
   const sched = initialTask.schedule || { kind: "unscheduled" };
   let startParts = { date: today, time: "09:00" };
   let dueParts = { date: today, time: "10:00" };
@@ -120,6 +150,7 @@ export default function TaskEditorModal({
   isOpen,
   mode = "create",
   initialTask = null,
+  duplicateDraft = null,
   categories = [],
   onClose,
   onSaved,
@@ -128,12 +159,18 @@ export default function TaskEditorModal({
   const { handleSessionExpired } = useAuth();
   const displayTimezone = getBrowserTimezone();
   const isEdit = mode === "edit" && Boolean(initialTask);
+  const isDuplicate = mode === "duplicate" && Boolean(duplicateDraft);
 
   const [draft, setDraft] = useState(() =>
-    buildInitialDraft(initialTask, displayTimezone),
+    buildInitialDraft(initialTask, duplicateDraft, displayTimezone),
   );
   const [showMoreProperties, setShowMoreProperties] = useState(() =>
-    Boolean(initialTask?.priority || initialTask?.effort),
+    Boolean(
+      initialTask?.priority ||
+      initialTask?.effort ||
+      duplicateDraft?.priority ||
+      duplicateDraft?.effort,
+    ),
   );
   const [fieldErrors, setFieldErrors] = useState({});
   const [formError, setFormError] = useState(null);
@@ -409,7 +446,11 @@ export default function TaskEditorModal({
           id="task-editor-title"
           className="m-0 text-[14px] leading-[20px] font-medium text-[var(--color-text-secondary)]"
         >
-          {isEdit ? "Edit task" : "Create task"}
+          {isEdit
+            ? "Edit task"
+            : isDuplicate
+              ? "Duplicate task"
+              : "Create task"}
         </h2>
         <button
           type="button"
@@ -425,7 +466,9 @@ export default function TaskEditorModal({
       <form
         onSubmit={handleSubmit}
         noValidate
-        aria-label={isEdit ? "Edit task" : "Create task"}
+        aria-label={
+          isEdit ? "Edit task" : isDuplicate ? "Duplicate task" : "Create task"
+        }
         className="flex flex-col gap-4"
       >
         {formError ? <AlertBanner tone="error">{formError}</AlertBanner> : null}

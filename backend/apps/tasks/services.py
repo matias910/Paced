@@ -687,6 +687,181 @@ def delete_standalone_task(
     )
 
 
+def complete_standalone_task(
+    *,
+    session_key: str,
+    task_id: UUID,
+    expected_version: int,
+    display_tz: ZoneInfo,
+    now_fn: Callable[[], datetime] = timezone.now,
+) -> dict[str, Any]:
+    """Mark an owned standalone task completed under Rank 5 lock with version check.
+
+    Preserves schedule, category, priority, effort, and reminder configuration.
+    """
+    now = now_fn()
+    with transaction.atomic():
+        with authorized_session(session_key=session_key, now_fn=now_fn) as auth_ctx:
+            try:
+                task = (
+                    Task.objects.select_for_update(of=("self",))
+                    .select_related("category", "reminder_config")
+                    .get(id=task_id, user_id=auth_ctx.user_id)
+                )
+            except Task.DoesNotExist as exc:
+                raise TaskNotFoundError("Task not found.") from exc
+
+            if int(task.version) != expected_version:
+                raise TaskVersionConflictError(current_version=int(task.version))
+
+            task.status = "completed"
+            if task.completed_at is None:
+                task.completed_at = now
+            task.version = int(task.version) + 1
+            task.updated_at = now
+            task.save(update_fields=["status", "completed_at", "version", "updated_at"])
+
+            cat_record = (
+                CategoryRecord(
+                    id=task.category.id,
+                    name=task.category.name,
+                    version=task.category.version,
+                )
+                if task.category is not None
+                else None
+            )
+            return serialize_task_activity(
+                task,
+                category=cat_record,
+                reminder=_get_reminder_safe(task),
+                now=now,
+                display_tz=display_tz,
+            )
+
+
+def reopen_standalone_task(
+    *,
+    session_key: str,
+    task_id: UUID,
+    expected_version: int,
+    display_tz: ZoneInfo,
+    now_fn: Callable[[], datetime] = timezone.now,
+) -> dict[str, Any]:
+    """Reopen an owned standalone task to pending under Rank 5 lock with version check.
+
+    Clears `completed_at` while preserving schedule, category, priority, effort,
+    and reminder configuration.
+    """
+    now = now_fn()
+    with transaction.atomic():
+        with authorized_session(session_key=session_key, now_fn=now_fn) as auth_ctx:
+            try:
+                task = (
+                    Task.objects.select_for_update(of=("self",))
+                    .select_related("category", "reminder_config")
+                    .get(id=task_id, user_id=auth_ctx.user_id)
+                )
+            except Task.DoesNotExist as exc:
+                raise TaskNotFoundError("Task not found.") from exc
+
+            if int(task.version) != expected_version:
+                raise TaskVersionConflictError(current_version=int(task.version))
+
+            task.status = "pending"
+            task.completed_at = None
+            task.version = int(task.version) + 1
+            task.updated_at = now
+            task.save(update_fields=["status", "completed_at", "version", "updated_at"])
+
+            cat_record = (
+                CategoryRecord(
+                    id=task.category.id,
+                    name=task.category.name,
+                    version=task.category.version,
+                )
+                if task.category is not None
+                else None
+            )
+            return serialize_task_activity(
+                task,
+                category=cat_record,
+                reminder=_get_reminder_safe(task),
+                now=now,
+                display_tz=display_tz,
+            )
+
+
+def duplicate_task_draft(
+    *,
+    session_key: str,
+    task_id: UUID,
+    display_tz: ZoneInfo,
+    now_fn: Callable[[], datetime] = timezone.now,
+) -> dict[str, Any]:
+    """Read-only projection of an unsaved independent duplicate draft.
+
+    Performs ZERO database writes. Copies approved fields (title, description,
+    category_id, priority, effort, schedule, compatible reminder) with no ID,
+    no saved status/completed_at, and no recurrence.
+    """
+    del display_tz  # Wire schedule uses canonical UTC Z / floating YYYY-MM-DD
+    with authorized_session(session_key=session_key, now_fn=now_fn) as auth_ctx:
+        try:
+            task = Task.objects.select_related("reminder_config").get(
+                id=task_id, user_id=auth_ctx.user_id
+            )
+        except Task.DoesNotExist as exc:
+            raise TaskNotFoundError("Task not found.") from exc
+
+        sched_kind = _schedule_kind_of_task(task)
+        if sched_kind == "timed":
+            schedule_wire: dict[str, Any] = {
+                "kind": "timed",
+                "start_at": _format_utc_z(task.start_at),
+                "due_at": _format_utc_z(task.due_at),
+            }
+        elif sched_kind == "all_day":
+            schedule_wire = {
+                "kind": "all_day",
+                "date": task.all_day_date.isoformat(),
+            }
+        else:
+            schedule_wire = {"kind": "unscheduled"}
+
+        reminder_row = _get_reminder_safe(task)
+        if reminder_row is None or sched_kind == "unscheduled":
+            reminder_wire: dict[str, Any] = {"mode": "off"}
+        elif sched_kind == "timed" and reminder_row.offset_minutes is not None:
+            reminder_wire = {
+                "mode": "custom",
+                "timing": {
+                    "kind": "timed",
+                    "offset_minutes": int(reminder_row.offset_minutes),
+                },
+            }
+        elif sched_kind == "all_day" and reminder_row.local_reminder_time is not None:
+            reminder_wire = {
+                "mode": "custom",
+                "timing": {
+                    "kind": "all_day",
+                    "local_time": reminder_row.local_reminder_time.strftime("%H:%M"),
+                },
+            }
+        else:
+            reminder_wire = {"mode": "off"}
+
+        draft_task: dict[str, Any] = {
+            "title": task.title,
+            "description": task.description,
+            "category_id": str(task.category_id) if task.category_id else None,
+            "priority": task.priority,
+            "effort": task.effort,
+            "schedule": schedule_wire,
+            "reminder": reminder_wire,
+        }
+        return {"task": draft_task}
+
+
 __all__ = [
     "MAX_TIMED_DURATION",
     "TASK_DESCRIPTION_MAX_LENGTH",
@@ -702,10 +877,13 @@ __all__ = [
     "TaskScheduleInput",
     "TaskValidationError",
     "TaskVersionConflictError",
+    "complete_standalone_task",
     "create_standalone_task",
     "delete_standalone_task",
+    "duplicate_task_draft",
     "edit_standalone_task",
     "get_owned_task",
     "list_inbox_tasks",
     "list_standalone_activities",
+    "reopen_standalone_task",
 ]

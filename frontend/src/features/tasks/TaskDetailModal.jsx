@@ -1,8 +1,11 @@
 import { useRef, useState } from "react";
 import {
+  ArrowCounterClockwise,
   Bell,
   ChartBar,
+  CheckCircle,
   Clock,
+  Copy,
   Flag,
   Folder,
   Trash,
@@ -22,9 +25,12 @@ import {
   isNetworkOrUnavailableError,
 } from "../../services/api/errors.js";
 import {
+  completeTask,
   deleteTask,
   getBrowserTimezone,
+  getDuplicateTaskDraft,
   getTask,
+  reopenTask,
 } from "../../services/api/tasksApi.js";
 import { taskDetailQueryKey } from "../../services/queries/queryClient.js";
 import {
@@ -50,10 +56,15 @@ export default function TaskDetailModal({
   onClose,
   onEdit,
   onDeleted,
+  onStatusChanged,
+  onDuplicate,
 }) {
   const { account, authGeneration, handleSessionExpired } = useAuth();
   const displayTimezone = getBrowserTimezone();
 
+  const [actionError, setActionError] = useState(null);
+  const [isTogglingStatus, setIsTogglingStatus] = useState(false);
+  const [isDuplicating, setIsDuplicating] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [deleteError, setDeleteError] = useState(null);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -91,6 +102,76 @@ export default function TaskDetailModal({
       : task?.is_overdue
         ? "Overdue"
         : "Pending";
+
+  const handleToggleStatus = async () => {
+    if (!task || isTogglingStatus) return;
+    setIsTogglingStatus(true);
+    setActionError(null);
+    try {
+      const updated =
+        task.status === "completed"
+          ? await reopenTask({
+              taskId: task.id,
+              expectedVersion: task.version,
+              timezone: displayTimezone,
+            })
+          : await completeTask({
+              taskId: task.id,
+              expectedVersion: task.version,
+              timezone: displayTimezone,
+            });
+      if (onStatusChanged) {
+        await onStatusChanged(updated);
+      } else {
+        await refetch();
+      }
+    } catch (err) {
+      if (isAuthenticationRequiredError(err)) {
+        handleSessionExpired();
+        return;
+      }
+      if (isCsrfFailedError(err)) {
+        bootstrapCsrf().catch(() => {});
+        setActionError(
+          "Your security token expired and has been refreshed. Please try again.",
+        );
+        return;
+      }
+      if (err?.code === "VERSION_CONFLICT") {
+        setActionError(
+          "This task was modified elsewhere. The details have been refreshed.",
+        );
+        await refetch();
+        return;
+      }
+      setActionError(err?.message || "Unable to update task status.");
+    } finally {
+      setIsTogglingStatus(false);
+    }
+  };
+
+  const handleDuplicate = async () => {
+    if (!task || isDuplicating || !onDuplicate) return;
+    setIsDuplicating(true);
+    setActionError(null);
+    try {
+      const res = await getDuplicateTaskDraft({
+        taskId: task.id,
+        timezone: displayTimezone,
+      });
+      if (res?.task) {
+        onDuplicate(res.task);
+      }
+    } catch (err) {
+      if (isAuthenticationRequiredError(err)) {
+        handleSessionExpired();
+        return;
+      }
+      setActionError(err?.message || "Unable to load duplicate draft.");
+    } finally {
+      setIsDuplicating(false);
+    }
+  };
 
   const openDeleteConfirm = () => {
     setDeleteError(null);
@@ -212,6 +293,10 @@ export default function TaskDetailModal({
             <X size={20} aria-hidden="true" />
           </button>
         </div>
+
+        {actionError ? (
+          <AlertBanner tone="error">{actionError}</AlertBanner>
+        ) : null}
 
         {isPending ? (
           <p
@@ -344,21 +429,55 @@ export default function TaskDetailModal({
           </div>
         ) : null}
 
-        <div className="flex items-center justify-between gap-3 pt-1">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
           {task ? (
-            <button
-              type="button"
-              onClick={openDeleteConfirm}
-              className="inline-flex h-[40px] cursor-pointer items-center gap-1.5 rounded-[12px] border-0 bg-[var(--color-status-error-bg)] px-3.5 text-[14px] leading-[20px] font-medium text-[var(--color-status-error-text)] transition-opacity hover:opacity-90"
-            >
-              <Trash size={16} aria-hidden="true" />
-              <span>Delete</span>
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleToggleStatus}
+                disabled={isTogglingStatus}
+                className="inline-flex h-[40px] cursor-pointer items-center gap-1.5 rounded-[12px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-3 text-[14px] leading-[20px] font-medium text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-bg-hover)] disabled:opacity-60"
+              >
+                {task.status === "completed" ? (
+                  <>
+                    <ArrowCounterClockwise size={16} aria-hidden="true" />
+                    <span>{isTogglingStatus ? "Updating..." : "Reopen"}</span>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle size={16} aria-hidden="true" />
+                    <span>{isTogglingStatus ? "Updating..." : "Complete"}</span>
+                  </>
+                )}
+              </button>
+
+              {onDuplicate ? (
+                <button
+                  type="button"
+                  onClick={handleDuplicate}
+                  disabled={isDuplicating}
+                  className="inline-flex h-[40px] cursor-pointer items-center gap-1.5 rounded-[12px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-3 text-[14px] leading-[20px] font-medium text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-bg-hover)] disabled:opacity-60"
+                >
+                  <Copy size={16} aria-hidden="true" />
+                  <span>{isDuplicating ? "Loading..." : "Duplicate"}</span>
+                </button>
+              ) : null}
+
+              <button
+                type="button"
+                onClick={openDeleteConfirm}
+                aria-label="Delete"
+                className="inline-flex h-[40px] cursor-pointer items-center gap-1.5 rounded-[12px] border-0 bg-[var(--color-status-error-bg)] px-3 text-[14px] leading-[20px] font-medium text-[var(--color-status-error-text)] transition-opacity hover:opacity-90"
+              >
+                <Trash size={16} aria-hidden="true" />
+                <span>Delete</span>
+              </button>
+            </div>
           ) : (
             <span />
           )}
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2">
             <Button type="button" variant="secondary" onClick={onClose}>
               Close
             </Button>

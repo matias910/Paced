@@ -112,3 +112,43 @@ export async function deleteTask({
     signal,
   });
 }
+
+export async function completeTask({
+  taskId,
+  expectedVersion,
+  timezone,
+  signal,
+}) {
+  const tz = encodeURIComponent(timezone || getBrowserTimezone());
+  return apiRequest(`/tasks/${taskId}/complete/?timezone=${tz}`, {
+    method: "POST",
+    headers: {
+      "X-Expected-Version": String(expectedVersion),
+    },
+    signal,
+  });
+}
+
+export async function reopenTask({
+  taskId,
+  expectedVersion,
+  timezone,
+  signal,
+}) {
+  const tz = encodeURIComponent(timezone || getBrowserTimezone());
+  return apiRequest(`/tasks/${taskId}/reopen/?timezone=${tz}`, {
+    method: "POST",
+    headers: {
+      "X-Expected-Version": String(expectedVersion),
+    },
+    signal,
+  });
+}
+
+export async function getDuplicateTaskDraft({ taskId, timezone, signal }) {
+  const tz = encodeURIComponent(timezone || getBrowserTimezone());
+  return apiRequest(`/tasks/${taskId}/duplicate-draft/?timezone=${tz}`, {
+    method: "GET",
+    signal,
+  });
+}
