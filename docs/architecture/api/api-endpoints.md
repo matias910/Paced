@@ -61,4 +61,12 @@ These are approved semantic behaviors, not additions to the wire contract. Keep 
 | POST | /account/change-password/ | changePassword | 204 | ChangePasswordRequest | — | Replace password and revoke all sessions |
 | POST | /account/delete/ | deleteAccount | 204 | DeleteAccountRequest | — | Irreversibly delete own account |
 
-SessionCookie is required for current account read, logout/change-password/delete; all unsafe calls require CsrfCookie + CsrfHeader, including pre-authentication. Recovery reset additionally requires ResetGrant (no authenticated session required). Bootstrap GET is public. No reminder delivery claim endpoint in this contract yet (Phase 05.9); all reminder configuration remains in editor payloads. No raw technical entity CRUD, history/snooze, cloud theme or closed-app delivery.
+## Open-session reminder delivery endpoints (Phase 06.5 M02 — 44 total operations)
+
+| Method | Path | Operation ID | Success | Request | Response | Headers | Purpose |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| GET | /reminder-delivery/upcoming/ | listUpcomingReminders | 200 | — | UpcomingRemindersResponse | — | Bounded 5-minute discovery of strictly future eligible pending reminders |
+| POST | /reminder-delivery/observe/ | observeReminders | 200 | ObserveRemindersRequest | ObserveRemindersResponse | — | Record or renew pre-trigger observation evidence (max 50 items/request, 30s max gap) |
+| POST | /reminder-delivery/claim/ | claimReminderDelivery | 200 | ClaimReminderRequest | ClaimReminderGrant | — | Atomically claim FR04 account-wide unique delivery admission within 60s grace |
+
+SessionCookie is required for current account read, logout/change-password/delete, and all reminder delivery endpoints; all unsafe calls require CsrfCookie + CsrfHeader, including pre-authentication. Recovery reset additionally requires ResetGrant (no authenticated session required). Bootstrap GET is public. All reminder delivery responses return `Cache-Control: no-store`. Denial responses on `claim` return HTTP 409 with structured subcodes (`REMINDER_ALREADY_CLAIMED`, `OBSERVATION_CONTINUITY_BROKEN`, `OUTSIDE_GRACE_WINDOW`, `ACTIVITY_NOT_ELIGIBLE`). No reminder history UI, snooze, read/unread center, cloud theme, or closed-app delivery.

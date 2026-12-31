@@ -1177,10 +1177,17 @@ def delete_account_permanently(
                 "DELETE FROM recovery_challenges WHERE user_id = %s", (user_id,)
             )
 
-            # 3. Delete Rank 3 idempotency ledger, Rank 6 reminders, full recurrence
-            #    lineage tables, Rank 5 tasks (before Rank 4 categories due to
-            #    ON DELETE RESTRICT), and categories in FK-safe order.
+            # 3. Delete Rank 3 idempotency ledger, Rank 6 reminder delivery technical
+            #    tables & reminder configs, full recurrence lineage tables, Rank 5
+            #    tasks (before Rank 4 categories due to ON DELETE RESTRICT), and
+            #    categories in FK-safe order.
             cur.execute("DELETE FROM idempotency_ledger WHERE user_id = %s", (user_id,))
+            cur.execute(
+                "DELETE FROM reminder_observations WHERE owner_id = %s", (user_id,)
+            )
+            cur.execute(
+                "DELETE FROM reminder_delivery_claims WHERE owner_id = %s", (user_id,)
+            )
             cur.execute("DELETE FROM reminders WHERE user_id = %s", (user_id,))
             cur.execute("DELETE FROM occurrence_states WHERE user_id = %s", (user_id,))
             cur.execute(
