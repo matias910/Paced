@@ -34,3 +34,6 @@ PACED_RECOVERY_OUTBOX_PREVIOUS_KEYS: dict[str, str] = {}
 PACED_IDEMPOTENCY_KEY = (
     "paced-test-only-independent-idempotency-hmac-key-not-for-deployment"
 )
+PACED_OCCURRENCE_LOCATOR_KEY = (
+    "paced-test-only-independent-occurrence-locator-hmac-key-not-for-prod"
+)

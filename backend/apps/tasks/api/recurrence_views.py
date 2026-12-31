@@ -1,0 +1,249 @@
+"""Recurrence API views for R02 (preview, create, summary, standalone conversion)."""
+
+from __future__ import annotations
+
+from typing import Any
+from uuid import UUID
+
+from rest_framework import exceptions as drf_exceptions
+from rest_framework import status
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from apps.accounts.sessions import SessionAuthenticationError, renew_session_activity
+from apps.core.common.api.cookies import (
+    apply_authenticated_session_cookie,
+    detach_django_session_middleware,
+)
+from apps.core.common.api.errors import (
+    AuthenticationRequiredAPIError,
+    DataUnavailableAPIError,
+    IdempotencyKeyReusedAPIError,
+    ReminderIncompatibleAPIError,
+    ResourceNotFoundAPIError,
+    VersionConflictAPIError,
+)
+from apps.core.common.api.timezones import extract_display_timezone
+from apps.core.common.api.versions import extract_expected_version
+from apps.core.idempotency import (
+    IdempotencyConfigurationError,
+    IdempotencyKeyExpiredError,
+    IdempotencyKeyReusedError,
+    extract_idempotency_key,
+)
+from apps.tasks.api.recurrence_serializers import (
+    validate_convert_to_series_payload,
+    validate_preview_series_payload,
+    validate_series_create_payload,
+)
+from apps.tasks.api.serializers import enforce_bounded_task_body
+from apps.tasks.recurrence.services import (
+    SeriesNotFoundError,
+    convert_task_to_series,
+    create_recurring_series,
+    get_owned_series_summary,
+    preview_recurring_series,
+)
+from apps.tasks.services import (
+    TaskNotFoundError,
+    TaskReminderIncompatibleError,
+    TaskValidationError,
+    TaskVersionConflictError,
+)
+
+
+def _parse_uuid_or_404(raw_id: str) -> UUID:
+    try:
+        return UUID(str(raw_id))
+    except ValueError as exc:
+        raise ResourceNotFoundAPIError() from exc
+
+
+def _finalize_response(
+    request: Any,
+    session_key: str,
+    body: Any,
+    *,
+    status_code: int,
+    extra_headers: dict[str, str] | None = None,
+) -> Response:
+    renewed = renew_session_activity(session_key=session_key)
+    detach_django_session_middleware(request)
+    headers = {"Cache-Control": "no-store", **(extra_headers or {})}
+    response = Response(body, status=status_code, headers=headers)
+    if renewed is not None:
+        apply_authenticated_session_cookie(
+            response,
+            session_key=renewed.session_key,
+            expires_at=renewed.idle_expires_at,
+        )
+    return response
+
+
+class SeriesPreviewView(APIView):
+    """POST /api/v1/series/preview/ — Read-only preview of up to 5 nominal slots."""
+
+    def post(self, request: Any) -> Response:
+        auth_session = request.auth
+        if auth_session is None:
+            raise AuthenticationRequiredAPIError()
+
+        enforce_bounded_task_body(request)
+        validated = validate_preview_series_payload(request.data)
+
+        try:
+            body = preview_recurring_series(
+                session_key=auth_session.session_key,
+                pattern=validated.pattern,
+                rule=validated.rule,
+            )
+        except SessionAuthenticationError as exc:
+            raise AuthenticationRequiredAPIError() from exc
+        except TaskValidationError as exc:
+            raise drf_exceptions.ValidationError({exc.field: [exc.message]}) from exc
+
+        return _finalize_response(
+            request,
+            auth_session.session_key,
+            body,
+            status_code=status.HTTP_200_OK,
+        )
+
+
+class SeriesCollectionView(APIView):
+    """POST /api/v1/series/?timezone=<IANA> — Save new recurring series."""
+
+    def post(self, request: Any) -> Response:
+        auth_session = request.auth
+        if auth_session is None:
+            raise AuthenticationRequiredAPIError()
+
+        tz_name, tz_info = extract_display_timezone(request)
+        idempotency_key = extract_idempotency_key(request)
+        enforce_bounded_task_body(request)
+
+        try:
+            validated = validate_series_create_payload(request.data)
+        except TaskReminderIncompatibleError as exc:
+            raise ReminderIncompatibleAPIError(str(exc)) from exc
+
+        try:
+            outcome = create_recurring_series(
+                session_key=auth_session.session_key,
+                idempotency_key=idempotency_key,
+                display_timezone=tz_name,
+                display_tz=tz_info,
+                raw_fingerprint_payload=validated.fingerprint_payload,
+                title=validated.title,
+                description=validated.description,
+                category_id=validated.category_id,
+                priority=validated.priority,
+                effort=validated.effort,
+                pattern=validated.pattern,
+                rule=validated.rule,
+                reminder=validated.reminder,
+            )
+        except SessionAuthenticationError as exc:
+            raise AuthenticationRequiredAPIError() from exc
+        except TaskReminderIncompatibleError as exc:
+            raise ReminderIncompatibleAPIError(str(exc)) from exc
+        except TaskValidationError as exc:
+            raise drf_exceptions.ValidationError({exc.field: [exc.message]}) from exc
+        except (IdempotencyKeyReusedError, IdempotencyKeyExpiredError) as exc:
+            raise IdempotencyKeyReusedAPIError(str(exc)) from exc
+        except IdempotencyConfigurationError as exc:
+            raise DataUnavailableAPIError() from exc
+
+        return _finalize_response(
+            request,
+            auth_session.session_key,
+            outcome.body,
+            status_code=outcome.status_code,
+            extra_headers=outcome.headers,
+        )
+
+
+class SeriesDetailView(APIView):
+    """GET /api/v1/series/{series_id}/ — Read lineage identity and aggregate version."""
+
+    def get(self, request: Any, series_id: str) -> Response:
+        auth_session = request.auth
+        if auth_session is None:
+            raise AuthenticationRequiredAPIError()
+
+        parsed_id = _parse_uuid_or_404(series_id)
+
+        try:
+            body = get_owned_series_summary(
+                session_key=auth_session.session_key,
+                series_id=parsed_id,
+            )
+        except SessionAuthenticationError as exc:
+            raise AuthenticationRequiredAPIError() from exc
+        except SeriesNotFoundError as exc:
+            raise ResourceNotFoundAPIError() from exc
+
+        return _finalize_response(
+            request,
+            auth_session.session_key,
+            body,
+            status_code=status.HTTP_200_OK,
+        )
+
+
+class TaskConvertToSeriesView(APIView):
+    """POST /api/v1/tasks/{task_id}/convert-to-series/?timezone=<IANA>."""
+
+    def post(self, request: Any, task_id: str) -> Response:
+        auth_session = request.auth
+        if auth_session is None:
+            raise AuthenticationRequiredAPIError()
+
+        parsed_id = _parse_uuid_or_404(task_id)
+        tz_name, tz_info = extract_display_timezone(request)
+        expected_version = extract_expected_version(request)
+        idempotency_key = extract_idempotency_key(request)
+        enforce_bounded_task_body(request)
+
+        try:
+            validated = validate_convert_to_series_payload(request.data)
+        except TaskReminderIncompatibleError as exc:
+            raise ReminderIncompatibleAPIError(str(exc)) from exc
+
+        try:
+            outcome = convert_task_to_series(
+                session_key=auth_session.session_key,
+                task_id=parsed_id,
+                expected_version=expected_version,
+                idempotency_key=idempotency_key,
+                display_timezone=tz_name,
+                display_tz=tz_info,
+                raw_fingerprint_payload=validated.fingerprint_payload,
+                pattern=validated.pattern,
+                rule=validated.rule,
+                changes=validated.changes,
+            )
+        except SessionAuthenticationError as exc:
+            raise AuthenticationRequiredAPIError() from exc
+        except TaskNotFoundError as exc:
+            raise ResourceNotFoundAPIError() from exc
+        except TaskVersionConflictError as exc:
+            raise VersionConflictAPIError(
+                current_version=str(exc.current_version)
+            ) from exc
+        except TaskReminderIncompatibleError as exc:
+            raise ReminderIncompatibleAPIError(str(exc)) from exc
+        except TaskValidationError as exc:
+            raise drf_exceptions.ValidationError({exc.field: [exc.message]}) from exc
+        except (IdempotencyKeyReusedError, IdempotencyKeyExpiredError) as exc:
+            raise IdempotencyKeyReusedAPIError(str(exc)) from exc
+        except IdempotencyConfigurationError as exc:
+            raise DataUnavailableAPIError() from exc
+
+        return _finalize_response(
+            request,
+            auth_session.session_key,
+            outcome.body,
+            status_code=outcome.status_code,
+            extra_headers=outcome.headers,
+        )

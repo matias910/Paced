@@ -5,6 +5,7 @@ import {
   CaretDown,
   CaretUp,
   Clock,
+  Repeat,
   Tray,
   X,
 } from "@phosphor-icons/react";
@@ -20,10 +21,15 @@ import {
   isNetworkOrUnavailableError,
 } from "../../services/api/errors.js";
 import {
+  convertTaskToSeries,
+  createSeries,
   createTask,
   editTask,
   getBrowserTimezone,
 } from "../../services/api/tasksApi.js";
+import RecurrenceSelector, {
+  formatRecurrenceSummary,
+} from "./RecurrenceSelector.jsx";
 import {
   localWallTimeToUtcIso,
   utcIsoToLocalParts,
@@ -175,6 +181,8 @@ export default function TaskEditorModal({
   const [fieldErrors, setFieldErrors] = useState({});
   const [formError, setFormError] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [recurrenceRule, setRecurrenceRule] = useState(null);
+  const [showRecurrenceSelector, setShowRecurrenceSelector] = useState(false);
 
   const pendingKeyRef = useRef(null);
   const pendingSignatureRef = useRef(null);
@@ -202,6 +210,10 @@ export default function TaskEditorModal({
       }
       return next;
     });
+    if (field === "scheduleKind" && value === "unscheduled") {
+      setRecurrenceRule(null);
+      setShowRecurrenceSelector(false);
+    }
     if (fieldErrors[field]) {
       setFieldErrors((prev) => ({ ...prev, [field]: undefined }));
     }
@@ -227,6 +239,42 @@ export default function TaskEditorModal({
           displayTimezone,
         )
       : null;
+
+  const buildRecurrencePattern = () => {
+    if (draft.scheduleKind === "all_day") {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(draft.allDayDate)) return null;
+      return { kind: "all_day", anchor_date: draft.allDayDate };
+    }
+    if (draft.scheduleKind === "timed") {
+      const s = localWallTimeToUtcIso(
+        draft.startDate,
+        draft.startTime,
+        displayTimezone,
+      );
+      const e = localWallTimeToUtcIso(
+        draft.dueDate,
+        draft.dueTime,
+        displayTimezone,
+      );
+      if (!s.ok || !e.ok) return null;
+      const diffMin = Math.round(
+        (Date.parse(e.utcIso) - Date.parse(s.utcIso)) / 60000,
+      );
+      if (diffMin <= 0 || diffMin > 23 * 60 + 59) return null;
+      return {
+        kind: "timed",
+        anchor_date: draft.startDate,
+        local_start_time: draft.startTime,
+        duration_minutes: diffMin,
+        origin_timezone: displayTimezone,
+      };
+    }
+    return null;
+  };
+
+  const currentPattern = buildRecurrencePattern();
+  const isCompletedStandaloneEdit =
+    isEdit && initialTask?.status === "completed";
 
   const buildScheduleAndReminder = () => {
     const errors = {};
@@ -343,7 +391,69 @@ export default function TaskEditorModal({
     setFormError(null);
 
     try {
-      if (isEdit) {
+      if (recurrenceRule && draft.scheduleKind !== "unscheduled") {
+        const pattern = buildRecurrencePattern();
+        if (!pattern) {
+          setFormError("Set a valid schedule before saving recurrence.");
+          return;
+        }
+        const signature = JSON.stringify({
+          mode: isEdit ? "convert" : "create_series",
+          taskId: isEdit ? initialTask.id : null,
+          title: trimmedTitle,
+          description: draft.description,
+          categoryId: draft.categoryId,
+          priority: draft.priority,
+          effort: draft.effort,
+          pattern,
+          rule: recurrenceRule,
+          reminder: reminderPayload,
+        });
+        if (
+          !pendingKeyRef.current ||
+          pendingSignatureRef.current !== signature
+        ) {
+          pendingKeyRef.current = generateIdempotencyKey();
+          pendingSignatureRef.current = signature;
+        }
+        if (isEdit) {
+          const converted = await convertTaskToSeries({
+            taskId: initialTask.id,
+            expectedVersion: initialTask.version,
+            pattern,
+            rule: recurrenceRule,
+            changes: {
+              title: trimmedTitle,
+              description: draft.description ? draft.description : null,
+              category_id: draft.categoryId || null,
+              priority: draft.priority || null,
+              effort: draft.effort || null,
+              reminder: reminderPayload,
+            },
+            idempotencyKey: pendingKeyRef.current,
+            timezone: displayTimezone,
+          });
+          pendingKeyRef.current = null;
+          pendingSignatureRef.current = null;
+          onSaved(converted);
+        } else {
+          const created = await createSeries({
+            title: trimmedTitle,
+            description: draft.description || undefined,
+            categoryId: draft.categoryId || undefined,
+            priority: draft.priority || undefined,
+            effort: draft.effort || undefined,
+            pattern,
+            rule: recurrenceRule,
+            reminder: reminderPayload,
+            idempotencyKey: pendingKeyRef.current,
+            timezone: displayTimezone,
+          });
+          pendingKeyRef.current = null;
+          pendingSignatureRef.current = null;
+          onSaved(created);
+        }
+      } else if (isEdit) {
         const patch = {
           title: trimmedTitle,
           description: draft.description ? draft.description : null,
@@ -748,6 +858,56 @@ export default function TaskEditorModal({
                   {fieldErrors.reminderLocalTime}
                 </p>
               ) : null}
+
+              {/* Row 3b: Repeat selector pill (Figma RecurrenceSelector 28:1117) */}
+              {isCompletedStandaloneEdit ? (
+                <div className="flex items-center gap-2 rounded-[8px] bg-[var(--color-bg-disabled)] px-3 py-2 text-[13px] text-[var(--color-text-muted)]">
+                  <Repeat size={18} aria-hidden="true" />
+                  <span>
+                    Reopen this task before converting it to a recurring series.
+                  </span>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowRecurrenceSelector((prev) => !prev)}
+                    disabled={isSubmitting || !currentPattern}
+                    aria-expanded={showRecurrenceSelector}
+                    className="flex h-[40px] w-full cursor-pointer items-center justify-between gap-2 rounded-[8px] border-0 bg-[var(--color-bg-hover)] px-3 text-left text-[14px] text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-bg-default)] disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Repeat
+                        size={18}
+                        className="shrink-0 text-[var(--color-text-secondary)]"
+                        aria-hidden="true"
+                      />
+                      <span>{formatRecurrenceSummary(recurrenceRule)}</span>
+                    </span>
+                    <CaretDown
+                      size={16}
+                      className="shrink-0 text-[var(--color-text-secondary)]"
+                      aria-hidden="true"
+                    />
+                  </button>
+
+                  {showRecurrenceSelector && currentPattern ? (
+                    <RecurrenceSelector
+                      pattern={currentPattern}
+                      initialRule={recurrenceRule}
+                      onApply={(nextRule) => {
+                        setRecurrenceRule(nextRule);
+                        setShowRecurrenceSelector(false);
+                      }}
+                      onClear={() => {
+                        setRecurrenceRule(null);
+                        setShowRecurrenceSelector(false);
+                      }}
+                      onCancel={() => setShowRecurrenceSelector(false)}
+                    />
+                  ) : null}
+                </div>
+              )}
 
               {/* Row 4: Move to Inbox bar (Figma 45:1564) */}
               <button

@@ -84,6 +84,9 @@ PACED_RATE_LIMIT_PREVIOUS_KEYS: dict[str, str] = {}
 # Independent HMAC key for Rank 3 idempotency ledger key digests (>= 32 bytes).
 PACED_IDEMPOTENCY_KEY = ""
 
+# Independent HMAC key for signed opaque owner-bound occurrence locators (>= 32 bytes).
+PACED_OCCURRENCE_LOCATOR_KEY = ""
+
 LANGUAGE_CODE = "en-us"
 TIME_ZONE = "UTC"
 USE_TZ = True
