@@ -12,6 +12,10 @@ export function inboxQueryKey(ownerId, generation) {
   return ["inbox", ownerId, generation];
 }
 
+export function activitiesQueryKey(ownerId, generation) {
+  return ["activities", ownerId, generation];
+}
+
 export function taskDetailQueryKey(ownerId, generation, taskId) {
   return ["task", ownerId, generation, taskId];
 }

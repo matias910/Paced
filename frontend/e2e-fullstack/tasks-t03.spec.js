@@ -18,16 +18,20 @@ test("Real full-stack Chromium acceptance (T03): create and open unscheduled tas
 
   await page.getByRole("link", { name: "Tasks" }).click();
   await expect(page).toHaveURL(/\/tasks$/);
-  await expect(page.getByText("Your Inbox is empty")).toBeVisible();
+  await expect(page.getByText("No tasks found")).toBeVisible();
 
   // Create a category first so we can assign it to the task
+  await page.getByRole("button", { name: "Categories" }).click();
   await page.getByLabel("Category name").fill("Product");
   await page.getByRole("button", { name: "Add category" }).click();
-  await expect(page.getByText("Product")).toBeVisible();
+  await expect(
+    page.getByRole("list", { name: "Owned categories" }).getByText("Product"),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Categories" }).click();
 
-  // Open shared Task Editor modal and create an unscheduled task
-  await page.getByRole("button", { name: "New task" }).click();
-  const editor = page.getByRole("dialog", { name: "New task" });
+  // Open floating TaskEditor and create an unscheduled task
+  await page.getByRole("button", { name: "Create task" }).click();
+  const editor = page.getByRole("dialog", { name: "Create task" });
   await expect(editor).toBeVisible();
 
   await editor.getByLabel("Title").fill("Ship T03 Inbox");
@@ -35,11 +39,12 @@ test("Real full-stack Chromium acceptance (T03): create and open unscheduled tas
     .getByLabel("Description")
     .fill("Verify real PostgreSQL persistence and detail view.");
   await editor.getByLabel("Category").selectOption({ label: "Product" });
-  await editor.getByLabel("Priority").selectOption("high");
-  await editor.getByLabel("Effort").selectOption("medium");
-  await editor.getByRole("button", { name: "Save task" }).click();
+  await editor.getByRole("button", { name: "More properties" }).click();
+  await editor.getByRole("button", { name: "Priority: High" }).click();
+  await editor.getByRole("button", { name: "Effort: Medium" }).click();
+  await editor.getByRole("button", { name: "Create task" }).click();
 
-  // Task appears in Inbox list
+  // Task appears in Tasks list and Inbox view
   const taskItem = page.getByRole("button", { name: /Ship T03 Inbox/i });
   await expect(taskItem).toBeVisible();
 
@@ -47,7 +52,7 @@ test("Real full-stack Chromium acceptance (T03): create and open unscheduled tas
   await page.reload();
   await expect(taskItem).toBeVisible();
 
-  // Click task to open authoritative GET /api/v1/tasks/{id}/ detail dialog
+  // Click task to open authoritative GET /api/v1/tasks/{id}/ detail panel
   await taskItem.click();
   const detail = page.getByRole("dialog", { name: "Ship T03 Inbox" });
   await expect(detail).toBeVisible();

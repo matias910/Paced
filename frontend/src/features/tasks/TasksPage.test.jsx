@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthProvider } from "../../app/providers/AuthProvider.jsx";
@@ -30,7 +30,7 @@ function renderTasksPage() {
   );
 }
 
-describe("TasksPage & Shared Task Editor (T03)", () => {
+describe("TasksPage & Shared Task Editor (T03/T04 Figma UI)", () => {
   beforeEach(() => {
     clearCsrfToken();
   });
@@ -70,6 +70,15 @@ describe("TasksPage & Shared Task Editor (T03)", () => {
         return jsonResponse({
           as_of: "2026-12-31T00:00:00.000Z",
           display_timezone: "UTC",
+          results: tasks.filter((t) => t.schedule?.kind === "unscheduled"),
+        });
+      }
+      if (path.includes("/api/v1/activities/") && method === "GET") {
+        return jsonResponse({
+          as_of: "2026-12-31T00:00:00.000Z",
+          display_timezone: "UTC",
+          snapshot: "snap1",
+          next_cursor: null,
           results: tasks,
         });
       }
@@ -106,33 +115,38 @@ describe("TasksPage & Shared Task Editor (T03)", () => {
     renderTasksPage();
 
     await expect(
-      screen.findByText("Your Inbox is empty"),
+      screen.findByText("No tasks found"),
     ).resolves.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "New task" }));
-    const editor = await screen.findByRole("dialog", { name: "New task" });
+    fireEvent.click(screen.getByRole("button", { name: "Create task" }));
+    const editor = await screen.findByRole("dialog", { name: "Create task" });
     expect(editor).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText("Title"), {
+    fireEvent.change(within(editor).getByLabelText("Title"), {
       target: { value: "Review architecture" },
     });
-    fireEvent.change(screen.getByLabelText("Description"), {
+    fireEvent.change(within(editor).getByLabelText("Description"), {
       target: { value: "Check T03 constraints" },
     });
-    fireEvent.change(screen.getByLabelText("Category"), {
+    fireEvent.change(within(editor).getByLabelText("Category"), {
       target: { value: categories[0].id },
     });
-    fireEvent.change(screen.getByLabelText("Priority"), {
-      target: { value: "high" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Save task" }));
+    fireEvent.click(
+      within(editor).getByRole("button", { name: "More properties" }),
+    );
+    fireEvent.click(
+      within(editor).getByRole("button", { name: "Priority: High" }),
+    );
+    fireEvent.click(
+      within(editor).getByRole("button", { name: "Create task" }),
+    );
 
     const taskButton = await screen.findByRole("button", {
       name: /Review architecture/i,
     });
     expect(seenIdempotencyKey).toBeTruthy();
 
-    // Open task detail modal -> triggers GET /api/v1/tasks/{id}/
+    // Open task detail panel -> triggers GET /api/v1/tasks/{id}/
     fireEvent.click(taskButton);
     const detailDialog = await screen.findByRole("dialog", {
       name: "Review architecture",
@@ -141,6 +155,8 @@ describe("TasksPage & Shared Task Editor (T03)", () => {
     expect(
       await screen.findByText("Check T03 constraints"),
     ).toBeInTheDocument();
-    expect(screen.getByText("Unscheduled (Inbox)")).toBeInTheDocument();
+    expect(
+      within(detailDialog).getByText("Unscheduled (Inbox)"),
+    ).toBeInTheDocument();
   });
 });

@@ -17,19 +17,28 @@ test("Real full-stack Chromium acceptance (T01): create & list categories in Tas
   await page.getByRole("button", { name: "Create account" }).click();
   await expect(page).toHaveURL(/\/timeline$/);
 
-  // Navigate to Tasks workspace (category management lives inside Tasks panel)
+  // Navigate to Tasks workspace and open inline Categories panel
   await page.getByRole("link", { name: "Tasks" }).click();
   await expect(page).toHaveURL(/\/tasks$/);
+  await page.getByRole("button", { name: "Categories" }).click();
   await expect(page.getByText("No categories yet")).toBeVisible();
 
   // Create two categories out of alphabetical order
   await page.getByLabel("Category name").fill("Zebra Projects");
   await page.getByRole("button", { name: "Add category" }).click();
-  await expect(page.getByText("Zebra Projects")).toBeVisible();
+  await expect(
+    page
+      .getByRole("list", { name: "Owned categories" })
+      .getByText("Zebra Projects"),
+  ).toBeVisible();
 
   await page.getByLabel("Category name").fill("Alpha Focus");
   await page.getByRole("button", { name: "Add category" }).click();
-  await expect(page.getByText("Alpha Focus")).toBeVisible();
+  await expect(
+    page
+      .getByRole("list", { name: "Owned categories" })
+      .getByText("Alpha Focus"),
+  ).toBeVisible();
 
   // Verify deterministic case-insensitive alphabetical ordering
   const items = page
@@ -48,6 +57,7 @@ test("Real full-stack Chromium acceptance (T01): create & list categories in Tas
 
   // Reloading /tasks persists categories from real PostgreSQL
   await page.reload();
+  await page.getByRole("button", { name: "Categories" }).click();
   await expect(items).toHaveCount(2);
   await expect(items.nth(0)).toContainText("Alpha Focus");
 

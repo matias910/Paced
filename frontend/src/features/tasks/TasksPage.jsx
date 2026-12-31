@@ -1,38 +1,101 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import {
+  DotsThree,
+  Folder,
+  MagnifyingGlass,
+  Plus,
+  X,
+} from "@phosphor-icons/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../app/providers/AuthProvider.jsx";
 import AlertBanner from "../../components/ui/AlertBanner.jsx";
 import Button from "../../components/ui/Button.jsx";
-import PacedBrandMark from "../../components/ui/PacedBrandMark.jsx";
-import TextLink from "../../components/ui/TextLink.jsx";
-import ThemeSwitcher from "../../components/ui/ThemeSwitcher.jsx";
+import {
+  CategoryTag,
+  PriorityBadge,
+  StatusBadge,
+  TaskCompletionCircle,
+} from "../../components/ui/TaskBadges.jsx";
+import WorkspaceSidebar from "../../components/ui/WorkspaceSidebar.jsx";
 import { listCategories } from "../../services/api/categoriesApi.js";
 import {
   isAuthenticationRequiredError,
   isCsrfFailedError,
 } from "../../services/api/errors.js";
-import { listInboxTasks } from "../../services/api/tasksApi.js";
 import {
+  getBrowserTimezone,
+  listActivities,
+  listInboxTasks,
+} from "../../services/api/tasksApi.js";
+import {
+  activitiesQueryKey,
   categoriesQueryKey,
   inboxQueryKey,
+  taskDetailQueryKey,
 } from "../../services/queries/queryClient.js";
+import { formatTaskSchedule } from "../../utils/dateUtils.js";
 import CategoryManagementPanel from "../categories/CategoryManagementPanel.jsx";
 import TaskDetailModal from "./TaskDetailModal.jsx";
 import TaskEditorModal from "./TaskEditorModal.jsx";
+
+const PRIORITY_RANK = { high: 0, medium: 1, low: 2, "": 3 };
+
+function scheduleSortKey(task) {
+  const s = task.schedule;
+  if (!s || s.kind === "unscheduled") return "9999-99-99T99:99:99Z";
+  if (s.kind === "all_day") return `${s.date}T00:00:00Z`;
+  return s.due_at || s.start_at || "9999-99-99T99:99:99Z";
+}
 
 export default function TasksPage() {
   const { account, authGeneration, logout, handleSessionExpired } = useAuth();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const displayTimezone = getBrowserTimezone();
+
+  const view = searchParams.get("view") === "inbox" ? "inbox" : "all";
 
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState(null);
-  const [isEditorOpen, setIsEditorOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [sortBy, setSortBy] = useState("due_date");
+  const [showCategoriesPanel, setShowCategoriesPanel] = useState(false);
+
+  const [editorState, setEditorState] = useState({
+    isOpen: false,
+    mode: "create",
+    task: null,
+  });
   const [selectedTaskId, setSelectedTaskId] = useState(null);
 
   const inboxKey = inboxQueryKey(account?.id, authGeneration);
+  const activitiesKey = activitiesQueryKey(account?.id, authGeneration);
   const categoriesKey = categoriesQueryKey(account?.id, authGeneration);
+
+  const {
+    data: allTasks = [],
+    isPending: isActivitiesPending,
+    isError: isActivitiesError,
+    error: activitiesError,
+    refetch: refetchActivities,
+  } = useQuery({
+    queryKey: activitiesKey,
+    enabled: Boolean(account?.id),
+    queryFn: async ({ signal }) => {
+      try {
+        return await listActivities({ timezone: displayTimezone, signal });
+      } catch (err) {
+        if (isAuthenticationRequiredError(err)) {
+          handleSessionExpired();
+        }
+        throw err;
+      }
+    },
+  });
 
   const {
     data: inboxTasks = [],
@@ -45,7 +108,7 @@ export default function TasksPage() {
     enabled: Boolean(account?.id),
     queryFn: async ({ signal }) => {
       try {
-        return await listInboxTasks({ signal });
+        return await listInboxTasks({ timezone: displayTimezone, signal });
       } catch (err) {
         if (isAuthenticationRequiredError(err)) {
           handleSessionExpired();
@@ -70,10 +133,106 @@ export default function TasksPage() {
     },
   });
 
-  const handleLogout = async () => {
-    if (isLoggingOut) {
-      return;
+  // Workspace-wide counts (Figma sidebar badges)
+  const counts = useMemo(() => {
+    let overdue = 0;
+    let completed = 0;
+    let pending = 0;
+    for (const t of allTasks) {
+      if (t.status === "completed") {
+        completed += 1;
+      } else if (t.is_overdue) {
+        overdue += 1;
+      } else {
+        pending += 1;
+      }
     }
+    return { overdue, completed, pending, inbox: inboxTasks.length };
+  }, [allTasks, inboxTasks]);
+
+  const baseTasks = view === "inbox" ? inboxTasks : allTasks;
+  const isLoading = view === "inbox" ? isInboxPending : isActivitiesPending;
+  const isError = view === "inbox" ? isInboxError : isActivitiesError;
+  const loadError = view === "inbox" ? inboxError : activitiesError;
+  const refetchCurrent = view === "inbox" ? refetchInbox : refetchActivities;
+
+  const visibleTasks = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const filtered = baseTasks.filter((task) => {
+      if (q) {
+        const hay =
+          `${task.title} ${task.description || ""} ${task.category?.name || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      if (categoryFilter === "uncategorized") {
+        if (task.category) return false;
+      } else if (categoryFilter !== "all") {
+        if (task.category?.id !== categoryFilter) return false;
+      }
+      if (statusFilter === "completed") {
+        if (task.status !== "completed") return false;
+      } else if (statusFilter === "overdue") {
+        if (task.status === "completed" || !task.is_overdue) return false;
+      } else if (statusFilter === "pending") {
+        if (task.status === "completed" || task.is_overdue) return false;
+      }
+      return true;
+    });
+
+    const sorted = [...filtered];
+    if (sortBy === "priority") {
+      sorted.sort(
+        (a, b) =>
+          (PRIORITY_RANK[a.priority || ""] ?? 3) -
+          (PRIORITY_RANK[b.priority || ""] ?? 3),
+      );
+    } else if (sortBy === "title") {
+      sorted.sort((a, b) => a.title.localeCompare(b.title));
+    } else {
+      sorted.sort((a, b) =>
+        scheduleSortKey(a).localeCompare(scheduleSortKey(b)),
+      );
+    }
+    return sorted;
+  }, [baseTasks, searchQuery, categoryFilter, statusFilter, sortBy]);
+
+  const visibleCounts = useMemo(() => {
+    let overdue = 0;
+    let completed = 0;
+    let pending = 0;
+    for (const t of visibleTasks) {
+      if (t.status === "completed") completed += 1;
+      else if (t.is_overdue) overdue += 1;
+      else pending += 1;
+    }
+    return { total: visibleTasks.length, completed, overdue, pending };
+  }, [visibleTasks]);
+
+  const refreshTaskQueries = async (taskId) => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: inboxKey }),
+      queryClient.invalidateQueries({ queryKey: activitiesKey }),
+      ...(taskId
+        ? [
+            queryClient.invalidateQueries({
+              queryKey: taskDetailQueryKey(account?.id, authGeneration, taskId),
+            }),
+          ]
+        : []),
+    ]);
+  };
+
+  const handleSelectView = (nextView) => {
+    setStatusFilter("all");
+    if (nextView === "inbox") {
+      setSearchParams({ view: "inbox" });
+    } else {
+      setSearchParams({});
+    }
+  };
+
+  const handleLogout = async () => {
+    if (isLoggingOut) return;
     setIsLoggingOut(true);
     setLogoutError(null);
     try {
@@ -92,163 +251,301 @@ export default function TasksPage() {
     }
   };
 
-  const handleTaskCreated = async () => {
-    setIsEditorOpen(false);
-    await queryClient.invalidateQueries({ queryKey: inboxKey });
+  const handleTaskSaved = async (savedTask) => {
+    setEditorState({ isOpen: false, mode: "create", task: null });
+    await refreshTaskQueries(savedTask?.id);
+  };
+
+  const openCreateEditor = () => {
+    setSelectedTaskId(null);
+    setEditorState({ isOpen: true, mode: "create", task: null });
+  };
+
+  const openDetail = (taskId) => {
+    setEditorState({ isOpen: false, mode: "create", task: null });
+    setSelectedTaskId(taskId);
+  };
+
+  const openEditFromDetail = (task) => {
+    setSelectedTaskId(null);
+    setEditorState({ isOpen: true, mode: "edit", task });
   };
 
   return (
-    <div className="flex min-h-screen flex-col bg-[var(--color-bg-default)] text-[var(--color-text-primary)]">
-      <header className="flex w-full flex-wrap items-center justify-between gap-3 border-b border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-6 py-4 sm:px-8">
-        <div className="flex items-center gap-6">
-          <PacedBrandMark />
-          <nav
-            aria-label="Workspace navigation"
-            className="flex items-center gap-4"
-          >
-            <TextLink to="/timeline">Timeline</TextLink>
-            <TextLink to="/tasks" aria-current="page">
-              Tasks
-            </TextLink>
-            <TextLink to="/account">My account</TextLink>
-          </nav>
-        </div>
-        <div className="flex items-center gap-3">
-          <ThemeSwitcher />
-          <Button
-            variant="secondary"
-            onClick={handleLogout}
-            disabled={isLoggingOut}
-          >
-            {isLoggingOut ? "Signing out..." : "Sign out"}
-          </Button>
-        </div>
-      </header>
+    <div className="flex min-h-screen flex-col bg-[var(--color-bg-default)] text-[var(--color-text-primary)] lg:flex-row">
+      <WorkspaceSidebar
+        activeNav={view === "inbox" ? "inbox" : "tasks"}
+        onSelectView={handleSelectView}
+        counts={counts}
+        statusFilter={statusFilter}
+        onSelectStatusFilter={(nextStatus) => {
+          setStatusFilter(nextStatus);
+          if (view === "inbox" && nextStatus !== "all") {
+            setSearchParams({});
+          }
+        }}
+        onLogout={handleLogout}
+        isLoggingOut={isLoggingOut}
+      />
 
-      <main className="mx-auto flex w-full max-w-[1040px] flex-1 flex-col gap-6 px-6 py-8 sm:px-8">
-        <header className="flex flex-wrap items-center justify-between gap-4">
+      <main className="flex min-w-0 flex-1 flex-col gap-6 px-5 py-6 pb-28 sm:px-8 lg:p-8 lg:pb-28">
+        {/* Page title */}
+        <header className="flex flex-wrap items-end justify-between gap-4">
           <div className="flex flex-col gap-1">
-            <h1 className="m-0 text-[28px] leading-[36px] font-semibold text-[var(--color-text-primary)]">
-              Tasks
+            <h1 className="m-0 text-[28px] leading-[36px] font-normal text-[var(--color-text-primary)]">
+              {view === "inbox" ? "Inbox" : "Tasks"}
             </h1>
             <p className="m-0 text-[14px] leading-[20px] text-[var(--color-text-secondary)]">
-              Capture unscheduled tasks in your Inbox and organize your
-              categories.
+              {view === "inbox"
+                ? "Unscheduled tasks waiting to be planned."
+                : "All your tasks, in one place."}
             </p>
           </div>
-          <Button type="button" onClick={() => setIsEditorOpen(true)}>
-            New task
-          </Button>
         </header>
 
         {logoutError ? (
           <AlertBanner tone="error">{logoutError}</AlertBanner>
         ) : null}
 
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
-          <section
-            aria-labelledby="inbox-heading"
-            className="flex flex-col gap-4 rounded-[var(--radius-lg)] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-6 shadow-[var(--shadow-low)]"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <h2
-                  id="inbox-heading"
-                  className="m-0 text-[18px] leading-[26px] font-semibold text-[var(--color-text-primary)]"
-                >
-                  Inbox
-                </h2>
-                <p className="m-0 text-[13px] leading-[18px] text-[var(--color-text-secondary)]">
-                  Unscheduled independent tasks
-                </p>
-              </div>
-              <span className="rounded-full bg-[var(--color-bg-hover)] px-2.5 py-0.5 text-[12px] font-medium text-[var(--color-text-secondary)]">
-                {inboxTasks.length}
-              </span>
-            </div>
+        {/* Figma Controls bar (45:250) */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex h-[44px] w-full items-center gap-2.5 rounded-[12px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-3.5 sm:w-[320px] focus-within:border-[var(--color-border-focus)]">
+            <MagnifyingGlass
+              size={18}
+              className="shrink-0 text-[var(--color-text-muted)]"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              aria-label="Search tasks"
+              placeholder="Search tasks..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full border-0 bg-transparent text-[14px] leading-[20px] text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)] focus:outline-none"
+            />
+          </div>
 
-            {isInboxPending ? (
-              <p
-                role="status"
-                className="m-0 text-[14px] leading-[20px] text-[var(--color-text-secondary)]"
+          <div className="flex flex-wrap items-center gap-2.5">
+            <select
+              aria-label="Filter by category"
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value)}
+              className="h-[44px] cursor-pointer rounded-[12px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-3 text-[14px] text-[var(--color-text-primary)] focus:border-[var(--color-border-focus)] focus:outline-none"
+            >
+              <option value="all">All categories</option>
+              <option value="uncategorized">No category</option>
+              {categories.map((cat) => (
+                <option key={cat.id} value={cat.id}>
+                  {cat.name}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Sort tasks"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value)}
+              className="h-[44px] cursor-pointer rounded-[12px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-3 text-[14px] text-[var(--color-text-primary)] focus:border-[var(--color-border-focus)] focus:outline-none"
+            >
+              <option value="due_date">Sort: Due date</option>
+              <option value="priority">Sort: Priority</option>
+              <option value="title">Sort: Title</option>
+            </select>
+
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setShowCategoriesPanel((prev) => !prev)}
+              aria-expanded={showCategoriesPanel}
+              className="h-[44px]"
+            >
+              <Folder size={18} aria-hidden="true" />
+              <span>Categories</span>
+            </Button>
+          </div>
+        </div>
+
+        {/* Active filter chip */}
+        {statusFilter !== "all" ? (
+          <div className="flex items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--color-bg-hover)] px-3 py-1 text-[12px] font-medium capitalize text-[var(--color-text-primary)]">
+              Status: {statusFilter}
+              <button
+                type="button"
+                onClick={() => setStatusFilter("all")}
+                aria-label="Clear status filter"
+                className="flex cursor-pointer items-center border-0 bg-transparent p-0 text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]"
               >
-                Loading Inbox...
+                <X size={14} aria-hidden="true" />
+              </button>
+            </span>
+          </div>
+        ) : null}
+
+        {/* Inline Category Management panel (stays inside /tasks, no separate route) */}
+        {showCategoriesPanel ? <CategoryManagementPanel /> : null}
+
+        {/* Unified Figma Task List Card (45:250) */}
+        <section
+          aria-label={view === "inbox" ? "Inbox tasks" : "All tasks"}
+          className="flex flex-col rounded-[16px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-4 shadow-[var(--shadow-low)]"
+        >
+          {/* Table Header */}
+          <div className="hidden grid-cols-[minmax(0,1fr)_180px_150px_110px] items-center gap-4 border-b border-[var(--color-border-default)] px-2 pb-3 text-[12px] leading-[16px] font-medium text-[var(--color-text-secondary)] md:grid">
+            <span>Task / priority</span>
+            <span>Schedule</span>
+            <span>Category</span>
+            <span>Status</span>
+          </div>
+
+          {isLoading ? (
+            <p
+              role="status"
+              className="m-0 py-10 text-center text-[14px] leading-[20px] text-[var(--color-text-secondary)]"
+            >
+              Loading tasks...
+            </p>
+          ) : isError ? (
+            <div className="flex flex-col gap-3 py-6">
+              <AlertBanner tone="error">
+                {loadError?.message ||
+                  "Unable to load your tasks right now. Please try again."}
+              </AlertBanner>
+              <div>
+                <Button variant="secondary" onClick={() => refetchCurrent()}>
+                  Retry
+                </Button>
+              </div>
+            </div>
+          ) : visibleTasks.length === 0 ? (
+            <div className="py-12 text-center">
+              <p className="m-0 text-[15px] leading-[22px] font-medium text-[var(--color-text-primary)]">
+                {view === "inbox" ? "Your Inbox is empty" : "No tasks found"}
               </p>
-            ) : isInboxError ? (
-              <div className="flex flex-col gap-3">
-                <AlertBanner tone="error">
-                  {inboxError?.message ||
-                    "Unable to load your Inbox right now. Please try again."}
-                </AlertBanner>
-                <div>
-                  <Button variant="secondary" onClick={() => refetchInbox()}>
-                    Retry
-                  </Button>
-                </div>
-              </div>
-            ) : inboxTasks.length === 0 ? (
-              <div className="rounded-[var(--radius-md)] border border-dashed border-[var(--color-border-default)] p-6 text-center">
-                <p className="m-0 text-[14px] leading-[20px] font-medium text-[var(--color-text-primary)]">
-                  Your Inbox is empty
-                </p>
-                <p className="m-0 mt-1 text-[13px] leading-[18px] text-[var(--color-text-secondary)]">
-                  Click New task to capture an unscheduled task.
-                </p>
-              </div>
-            ) : (
-              <ul
-                aria-label="Inbox tasks"
-                className="m-0 flex list-none flex-col divide-y divide-[var(--color-border-default)] rounded-[var(--radius-md)] border border-[var(--color-border-default)] p-0"
-              >
-                {inboxTasks.map((task) => (
-                  <li key={task.id}>
+              <p className="m-0 mt-1 text-[13px] leading-[18px] text-[var(--color-text-secondary)]">
+                {searchQuery ||
+                categoryFilter !== "all" ||
+                statusFilter !== "all"
+                  ? "Try clearing your search or filters."
+                  : "Click Create task to add your first task."}
+              </p>
+            </div>
+          ) : (
+            <ul
+              aria-label={view === "inbox" ? "Inbox tasks" : "Tasks list"}
+              className="m-0 flex list-none flex-col divide-y divide-[var(--color-border-default)] p-0"
+            >
+              {visibleTasks.map((task) => {
+                const isCompleted = task.status === "completed";
+                return (
+                  <li
+                    key={task.id}
+                    className="grid grid-cols-1 items-center gap-2 py-2.5 md:grid-cols-[minmax(0,1fr)_180px_150px_110px] md:gap-4"
+                  >
+                    {/* Figma TaskRow inner card */}
                     <button
                       type="button"
-                      onClick={() => setSelectedTaskId(task.id)}
-                      className="flex w-full cursor-pointer flex-col gap-1 border-0 bg-transparent px-4 py-3 text-left transition-colors hover:bg-[var(--color-bg-hover)]"
+                      onClick={() => openDetail(task.id)}
+                      className="flex w-full min-w-0 cursor-pointer items-center justify-between gap-3 rounded-[12px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-3 py-2.5 text-left transition-colors hover:bg-[var(--color-bg-hover)]"
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="truncate text-[14px] leading-[20px] font-medium text-[var(--color-text-primary)]">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <TaskCompletionCircle
+                          status={task.status}
+                          isOverdue={task.is_overdue}
+                        />
+                        <span
+                          className={[
+                            "truncate text-[14px] leading-[20px] font-medium",
+                            isCompleted
+                              ? "text-[var(--color-text-muted)] line-through"
+                              : "text-[var(--color-text-primary)]",
+                          ].join(" ")}
+                        >
                           {task.title}
                         </span>
-                        <span className="shrink-0 rounded-full border border-[var(--color-border-default)] px-2 py-0.5 text-[11px] font-medium text-[var(--color-text-secondary)]">
-                          {task.category ? task.category.name : "Uncategorized"}
-                        </span>
                       </div>
-                      {task.priority || task.effort ? (
-                        <div className="flex items-center gap-2 text-[12px] leading-[16px] text-[var(--color-text-muted)]">
-                          {task.priority ? (
-                            <span className="capitalize">
-                              Priority: {task.priority}
-                            </span>
-                          ) : null}
-                          {task.effort ? (
-                            <span className="capitalize">
-                              Effort: {task.effort}
-                            </span>
-                          ) : null}
-                        </div>
-                      ) : null}
+                      <div className="flex shrink-0 items-center gap-2">
+                        <PriorityBadge priority={task.priority} />
+                        <DotsThree
+                          size={20}
+                          weight="bold"
+                          className="text-[var(--color-text-muted)]"
+                          aria-hidden="true"
+                        />
+                      </div>
                     </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
 
-          <CategoryManagementPanel />
-        </div>
+                    {/* Schedule column */}
+                    <div className="px-1 text-[14px] leading-[20px] text-[var(--color-text-secondary)] md:px-0">
+                      {formatTaskSchedule(task.schedule, displayTimezone)}
+                    </div>
+
+                    {/* Category column */}
+                    <div className="flex items-center px-1 md:px-0">
+                      <CategoryTag name={task.category?.name || null} />
+                    </div>
+
+                    {/* Status column */}
+                    <div className="flex items-center px-1 md:px-0">
+                      <StatusBadge
+                        status={task.status}
+                        isOverdue={task.is_overdue}
+                      />
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+
+          {/* Footer summary inside card (Figma 45:250) */}
+          {!isLoading && !isError ? (
+            <div className="mt-1 border-t border-[var(--color-border-default)] px-2 pt-3 text-[12px] leading-[16px] text-[var(--color-text-secondary)]">
+              {visibleCounts.total}{" "}
+              {visibleCounts.total === 1 ? "task" : "tasks"} ·{" "}
+              {visibleCounts.completed} completed · {visibleCounts.overdue}{" "}
+              overdue · {visibleCounts.pending} pending
+            </div>
+          ) : null}
+        </section>
       </main>
 
-      <TaskEditorModal
-        isOpen={isEditorOpen}
-        categories={categories}
-        onClose={() => setIsEditorOpen(false)}
-        onCreated={handleTaskCreated}
-      />
+      {/* Figma FloatingActionButton (45:250 bottom-right) */}
+      <button
+        type="button"
+        onClick={openCreateEditor}
+        aria-label="Create task"
+        className="fixed right-6 bottom-6 z-30 flex cursor-pointer items-center gap-3 border-0 bg-transparent p-0 focus:outline-none lg:right-8 lg:bottom-8"
+      >
+        <span className="hidden rounded-[12px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-3 py-1.5 text-[14px] leading-[20px] font-medium text-[var(--color-text-primary)] shadow-[var(--shadow-low)] sm:inline-block">
+          Create task
+        </span>
+        <span className="flex h-[56px] w-[56px] items-center justify-center rounded-[16px] bg-[var(--color-action-primary)] text-[var(--color-action-on-primary)] shadow-[var(--shadow-medium)] transition-colors hover:bg-[var(--color-action-hover)]">
+          <Plus size={24} weight="bold" aria-hidden="true" />
+        </span>
+      </button>
+
+      {/* Non-modal floating right-side TaskEditor (45:1564 + 63:4265) */}
+      {editorState.isOpen ? (
+        <TaskEditorModal
+          key={`${editorState.mode}-${editorState.task?.id || "new"}-${editorState.task?.version || "0"}`}
+          isOpen={editorState.isOpen}
+          mode={editorState.mode}
+          initialTask={editorState.task}
+          categories={categories}
+          onClose={() =>
+            setEditorState({ isOpen: false, mode: "create", task: null })
+          }
+          onSaved={handleTaskSaved}
+          onVersionConflict={() => refreshTaskQueries(editorState.task?.id)}
+        />
+      ) : null}
+
+      {/* Non-modal floating right-side TaskDetails (26:983) */}
       <TaskDetailModal
         taskId={selectedTaskId}
         onClose={() => setSelectedTaskId(null)}
+        onEdit={openEditFromDetail}
       />
     </div>
   );
