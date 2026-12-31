@@ -37,6 +37,7 @@ from apps.core.idempotency import (
     extract_idempotency_key,
 )
 from apps.tasks.api.plan_serializers import (
+    validate_confirm_plan_payload,
     validate_edit_options_payload,
     validate_plan_request_payload,
 )
@@ -46,6 +47,7 @@ from apps.tasks.api.recurrence_serializers import (
     validate_series_create_payload,
 )
 from apps.tasks.api.serializers import enforce_bounded_task_body
+from apps.tasks.recurrence.edits import commit_occurrence_edit
 from apps.tasks.recurrence.lifecycle import (
     complete_occurrence,
     reopen_occurrence,
@@ -545,4 +547,67 @@ class OccurrencePlanView(APIView):
             auth_session.session_key,
             body,
             status_code=status.HTTP_200_OK,
+        )
+
+
+class OccurrenceEditCommitView(APIView):
+    """POST /api/v1/occurrences/{occurrence_id}/edit/ — Commit confirmed edit plan."""
+
+    def post(self, request: Any, occurrence_id: str) -> Response:
+        auth_session = request.auth
+        if auth_session is None:
+            raise AuthenticationRequiredAPIError()
+
+        parsed_id = _parse_uuid_or_404(occurrence_id)
+        tz_name, tz_info = extract_display_timezone(request)
+        expected_version = extract_expected_version(request)
+        idempotency_key = extract_idempotency_key(request)
+        raw_ref = request.query_params.get("occurrence_ref")
+        enforce_bounded_task_body(request)
+        validated = validate_confirm_plan_payload(request.data)
+
+        try:
+            outcome = commit_occurrence_edit(
+                session_key=auth_session.session_key,
+                occurrence_id=parsed_id,
+                occurrence_ref=raw_ref,
+                expected_version=expected_version,
+                idempotency_key=idempotency_key,
+                confirmation_token=validated.confirmation_token,
+                display_timezone=tz_name,
+                display_tz=tz_info,
+            )
+        except SessionAuthenticationError as exc:
+            raise AuthenticationRequiredAPIError() from exc
+        except OccurrenceRefRequiredError as exc:
+            raise OccurrenceRefRequiredAPIError(str(exc)) from exc
+        except OccurrenceRefStaleError as exc:
+            raise OccurrenceRefStaleAPIError(str(exc)) from exc
+        except AmbiguousProvenanceError as exc:
+            raise RecurrenceMappingAmbiguousAPIError(str(exc)) from exc
+        except SeriesStoppedError as exc:
+            raise SeriesStoppedAPIError(str(exc)) from exc
+        except PlanStaleError as exc:
+            raise PlanStaleAPIError(str(exc)) from exc
+        except OccurrenceNotFoundError as exc:
+            raise ResourceNotFoundAPIError() from exc
+        except TaskVersionConflictError as exc:
+            raise VersionConflictAPIError(
+                current_version=str(exc.current_version)
+            ) from exc
+        except TaskReminderIncompatibleError as exc:
+            raise ReminderIncompatibleAPIError(str(exc)) from exc
+        except TaskValidationError as exc:
+            raise drf_exceptions.ValidationError({exc.field: [exc.message]}) from exc
+        except (IdempotencyKeyReusedError, IdempotencyKeyExpiredError) as exc:
+            raise IdempotencyKeyReusedAPIError(str(exc)) from exc
+        except IdempotencyConfigurationError as exc:
+            raise DataUnavailableAPIError() from exc
+
+        return _finalize_response(
+            request,
+            auth_session.session_key,
+            outcome.body,
+            status_code=outcome.status_code,
+            extra_headers=outcome.headers,
         )

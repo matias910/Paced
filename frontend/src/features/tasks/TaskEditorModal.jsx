@@ -21,6 +21,7 @@ import {
   isNetworkOrUnavailableError,
 } from "../../services/api/errors.js";
 import {
+  commitOccurrenceEdit,
   convertTaskToSeries,
   createSeries,
   createTask,
@@ -198,6 +199,7 @@ export default function TaskEditorModal({
     selectedScope: "this",
     plan: null,
     isPlanning: false,
+    isCommitting: false,
     error: null,
   });
 
@@ -369,6 +371,58 @@ export default function TaskEditorModal({
     return changes;
   };
 
+  const handleConfirmEditPlan = async (plan) => {
+    if (!plan || scopeFlow.isCommitting) return;
+    setScopeFlow((prev) => ({ ...prev, isCommitting: true, error: null }));
+    try {
+      const signature = `edit:${plan.confirmation_token}`;
+      if (!pendingKeyRef.current || pendingSignatureRef.current !== signature) {
+        pendingKeyRef.current = generateIdempotencyKey();
+        pendingSignatureRef.current = signature;
+      }
+      const res = await commitOccurrenceEdit({
+        occurrenceId: initialTask.id,
+        occurrenceRef: initialTask.occurrence_ref,
+        expectedVersion: plan.expected_version,
+        confirmationToken: plan.confirmation_token,
+        idempotencyKey: pendingKeyRef.current,
+        timezone: displayTimezone,
+      });
+      pendingKeyRef.current = null;
+      pendingSignatureRef.current = null;
+      setScopeFlow((prev) => ({
+        ...prev,
+        isOpen: false,
+        plan: null,
+        isCommitting: false,
+      }));
+      onSaved(res?.activity || null);
+    } catch (err) {
+      if (isAuthenticationRequiredError(err)) {
+        handleSessionExpired();
+        return;
+      }
+      if (isCsrfFailedError(err)) {
+        bootstrapCsrf().catch(() => {});
+        setScopeFlow((prev) => ({
+          ...prev,
+          isCommitting: false,
+          error:
+            "Your security token expired and has been refreshed. Click Confirm again.",
+        }));
+        return;
+      }
+      if (err?.code === "VERSION_CONFLICT" || err?.code === "PLAN_STALE") {
+        if (onVersionConflict) onVersionConflict();
+      }
+      setScopeFlow((prev) => ({
+        ...prev,
+        isCommitting: false,
+        error: err?.message || "Unable to commit recurring edit.",
+      }));
+    }
+  };
+
   const handleContinueScope = async () => {
     if (!scopeFlow.pendingChanges || scopeFlow.isPlanning) return;
     setScopeFlow((prev) => ({ ...prev, isPlanning: true, error: null }));
@@ -393,6 +447,14 @@ export default function TaskEditorModal({
         },
         timezone: displayTimezone,
       });
+      if (
+        !plan.requires_explicit_confirmation &&
+        (!plan.warnings || plan.warnings.length === 0)
+      ) {
+        setScopeFlow((prev) => ({ ...prev, plan, isPlanning: false }));
+        await handleConfirmEditPlan(plan);
+        return;
+      }
       setScopeFlow((prev) => ({ ...prev, plan, isPlanning: false }));
     } catch (err) {
       if (isAuthenticationRequiredError(err)) {
@@ -1236,8 +1298,10 @@ export default function TaskEditorModal({
         }
         plan={scopeFlow.plan}
         isPlanning={scopeFlow.isPlanning}
+        isCommitting={scopeFlow.isCommitting}
         error={scopeFlow.error}
         onContinue={handleContinueScope}
+        onConfirmPlan={handleConfirmEditPlan}
         onCancel={() =>
           setScopeFlow((prev) => ({
             ...prev,
