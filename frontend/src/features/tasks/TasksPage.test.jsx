@@ -30,7 +30,7 @@ function renderTasksPage() {
   );
 }
 
-describe("TasksPage & Shared Task Editor (T03)", () => {
+describe("TasksPage & Shared Task Editor (T03/T04 Figma UI)", () => {
   beforeEach(() => {
     clearCsrfToken();
   });
@@ -115,33 +115,38 @@ describe("TasksPage & Shared Task Editor (T03)", () => {
     renderTasksPage();
 
     await expect(
-      screen.findByText("Your Inbox is empty"),
+      screen.findByText("No tasks found"),
     ).resolves.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "New task" }));
-    const editor = await screen.findByRole("dialog", { name: "New task" });
+    fireEvent.click(screen.getByRole("button", { name: "Create task" }));
+    const editor = await screen.findByRole("dialog", { name: "Create task" });
     expect(editor).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText("Title"), {
+    fireEvent.change(within(editor).getByLabelText("Title"), {
       target: { value: "Review architecture" },
     });
-    fireEvent.change(screen.getByLabelText("Description"), {
+    fireEvent.change(within(editor).getByLabelText("Description"), {
       target: { value: "Check T03 constraints" },
     });
-    fireEvent.change(screen.getByLabelText("Category"), {
+    fireEvent.change(within(editor).getByLabelText("Category"), {
       target: { value: categories[0].id },
     });
-    fireEvent.change(screen.getByLabelText("Priority"), {
-      target: { value: "high" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Save task" }));
+    fireEvent.click(
+      within(editor).getByRole("button", { name: "More properties" }),
+    );
+    fireEvent.click(
+      within(editor).getByRole("button", { name: "Priority: High" }),
+    );
+    fireEvent.click(
+      within(editor).getByRole("button", { name: "Create task" }),
+    );
 
     const taskButton = await screen.findByRole("button", {
       name: /Review architecture/i,
     });
     expect(seenIdempotencyKey).toBeTruthy();
 
-    // Open task detail modal -> triggers GET /api/v1/tasks/{id}/
+    // Open task detail panel -> triggers GET /api/v1/tasks/{id}/
     fireEvent.click(taskButton);
     const detailDialog = await screen.findByRole("dialog", {
       name: "Review architecture",

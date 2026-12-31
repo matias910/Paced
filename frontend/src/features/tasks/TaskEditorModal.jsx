@@ -1,9 +1,17 @@
 import { useRef, useState } from "react";
-import { X } from "@phosphor-icons/react";
+import {
+  Bell,
+  CalendarBlank,
+  CaretDown,
+  CaretUp,
+  Clock,
+  Tray,
+  X,
+} from "@phosphor-icons/react";
 import { useAuth } from "../../app/providers/AuthProvider.jsx";
 import AlertBanner from "../../components/ui/AlertBanner.jsx";
 import Button from "../../components/ui/Button.jsx";
-import Input from "../../components/ui/Input.jsx";
+import { EffortBadge, PriorityBadge } from "../../components/ui/TaskBadges.jsx";
 import { bootstrapCsrf } from "../../services/api/authApi.js";
 import { generateIdempotencyKey } from "../../services/api/categoriesApi.js";
 import {
@@ -30,8 +38,30 @@ const TIMED_REMINDER_PRESETS = [
   { value: "1440", label: "1 day before" },
 ];
 
+const LEVEL_OPTIONS = [
+  { value: "", label: "None" },
+  { value: "low", label: "Low" },
+  { value: "medium", label: "Medium" },
+  { value: "high", label: "High" },
+];
+
 function todayLocalIsoDate(timeZone) {
   return utcIsoToLocalParts(new Date().toISOString(), timeZone).date;
+}
+
+function formatDurationLabel(startDate, startTime, dueDate, dueTime, timeZone) {
+  const s = localWallTimeToUtcIso(startDate, startTime, timeZone);
+  const e = localWallTimeToUtcIso(dueDate, dueTime, timeZone);
+  if (!s.ok || !e.ok) return null;
+  const diffMin = Math.round(
+    (Date.parse(e.utcIso) - Date.parse(s.utcIso)) / 60000,
+  );
+  if (diffMin <= 0 || diffMin > 23 * 60 + 59) return null;
+  const h = Math.floor(diffMin / 60);
+  const m = diffMin % 60;
+  if (h === 0) return `${m} min`;
+  if (m === 0) return `${h} hr`;
+  return `${h}h ${m} min`;
 }
 
 function buildInitialDraft(initialTask, timeZone) {
@@ -102,6 +132,9 @@ export default function TaskEditorModal({
   const [draft, setDraft] = useState(() =>
     buildInitialDraft(initialTask, displayTimezone),
   );
+  const [showMoreProperties, setShowMoreProperties] = useState(() =>
+    Boolean(initialTask?.priority || initialTask?.effort),
+  );
   const [fieldErrors, setFieldErrors] = useState({});
   const [formError, setFormError] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -116,7 +149,6 @@ export default function TaskEditorModal({
   const updateField = (field, value) => {
     setDraft((prev) => {
       const next = { ...prev, [field]: value };
-      // Deliberately reconcile incompatible reminder state on schedule switch.
       if (field === "scheduleKind" && value === "unscheduled") {
         next.reminderMode = "off";
       }
@@ -136,6 +168,17 @@ export default function TaskEditorModal({
     }
     onClose();
   };
+
+  const durationLabel =
+    draft.scheduleKind === "timed"
+      ? formatDurationLabel(
+          draft.startDate,
+          draft.startTime,
+          draft.dueDate,
+          draft.dueTime,
+          displayTimezone,
+        )
+      : null;
 
   const buildScheduleAndReminder = () => {
     const errors = {};
@@ -326,7 +369,7 @@ export default function TaskEditorModal({
         setFormError(
           isEdit
             ? "Could not reach the server. Please check your connection and try saving again."
-            : "Could not reach the server. Click Save task again to safely retry without duplicating.",
+            : "Could not reach the server. Click Create task again to safely retry without duplicating.",
         );
         return;
       }
@@ -354,214 +397,267 @@ export default function TaskEditorModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4"
-      onClick={(event) => {
-        if (event.target === event.currentTarget) {
-          handleClose();
-        }
-      }}
+    <aside
+      role="dialog"
+      aria-modal="false"
+      aria-labelledby="task-editor-title"
+      className="fixed top-6 right-6 z-40 flex max-h-[calc(100vh-3rem)] w-[460px] max-w-[calc(100vw-2rem)] flex-col gap-5 overflow-y-auto rounded-[24px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-6 shadow-[var(--shadow-high)]"
     >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="task-editor-title"
-        className="my-auto flex w-full max-w-[520px] flex-col gap-5 rounded-[var(--radius-xl)] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-6 shadow-[var(--shadow-high)]"
+      {/* Top bar */}
+      <div className="flex items-center justify-between gap-3">
+        <h2
+          id="task-editor-title"
+          className="m-0 text-[14px] leading-[20px] font-medium text-[var(--color-text-secondary)]"
+        >
+          {isEdit ? "Edit task" : "Create task"}
+        </h2>
+        <button
+          type="button"
+          onClick={handleClose}
+          disabled={isSubmitting}
+          aria-label="Close task editor"
+          className="flex h-[32px] w-[32px] cursor-pointer items-center justify-center rounded-[8px] border-0 bg-transparent text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)]"
+        >
+          <X size={20} aria-hidden="true" />
+        </button>
+      </div>
+
+      <form
+        onSubmit={handleSubmit}
+        noValidate
+        aria-label={isEdit ? "Edit task" : "Create task"}
+        className="flex flex-col gap-4"
       >
-        <div className="flex items-start justify-between gap-4">
-          <div className="flex flex-col gap-1">
-            <h2
-              id="task-editor-title"
-              className="m-0 text-[20px] leading-[28px] font-semibold text-[var(--color-text-primary)]"
-            >
-              {isEdit ? "Edit task" : "New task"}
-            </h2>
-            <p className="m-0 text-[13px] leading-[18px] text-[var(--color-text-secondary)]">
-              Timezone: {displayTimezone}
-            </p>
+        {formError ? <AlertBanner tone="error">{formError}</AlertBanner> : null}
+
+        {/* Large Figma inline title input + duration badge */}
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center justify-between gap-2 border-b border-[var(--color-border-default)] pb-2 focus-within:border-[var(--color-border-focus)]">
+            <input
+              id="task-title"
+              aria-label="Title"
+              type="text"
+              maxLength={200}
+              placeholder="Task title"
+              value={draft.title}
+              onChange={(e) => updateField("title", e.target.value)}
+              disabled={isSubmitting}
+              className="w-full border-0 bg-transparent p-0 text-[20px] leading-[28px] font-medium text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)] focus:outline-none"
+            />
+            {durationLabel ? (
+              <span className="shrink-0 rounded-full bg-[var(--color-bg-hover)] px-2.5 py-0.5 text-[12px] leading-[16px] font-medium text-[var(--color-text-secondary)]">
+                {durationLabel}
+              </span>
+            ) : null}
           </div>
-          <button
-            type="button"
-            onClick={handleClose}
-            disabled={isSubmitting}
-            aria-label="Close task editor"
-            className="flex h-[32px] w-[32px] cursor-pointer items-center justify-center rounded-[var(--radius-sm)] border-0 bg-transparent text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)]"
-          >
-            <X size={18} aria-hidden="true" />
-          </button>
+          {fieldErrors.title ? (
+            <p
+              role="alert"
+              className="m-0 text-[12px] leading-[16px] font-medium text-[var(--color-status-error-text)]"
+            >
+              {fieldErrors.title}
+            </p>
+          ) : null}
         </div>
 
-        <form
-          onSubmit={handleSubmit}
-          noValidate
-          aria-label={isEdit ? "Edit task" : "Create task"}
-          className="flex flex-col gap-4"
-        >
-          {formError ? (
-            <AlertBanner tone="error">{formError}</AlertBanner>
-          ) : null}
-
-          <Input
-            id="task-title"
-            label="Title"
-            type="text"
-            maxLength={200}
-            placeholder="What needs to be done?"
-            value={draft.title}
-            onChange={(e) => updateField("title", e.target.value)}
-            error={fieldErrors.title}
-            disabled={isSubmitting}
-          />
-
-          <div className="flex flex-col gap-1.5">
-            <label
-              htmlFor="task-description"
-              className="text-[13px] leading-[18px] font-medium text-[var(--color-text-primary)]"
-            >
-              Description
-            </label>
-            <textarea
-              id="task-description"
-              rows={2}
-              maxLength={2000}
-              placeholder="Optional notes or details"
-              value={draft.description}
-              onChange={(e) => updateField("description", e.target.value)}
-              disabled={isSubmitting}
-              className="w-full rounded-[var(--radius-sm)] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-3 py-2 text-[14px] leading-[20px] text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)] focus:border-[var(--color-border-focus)] focus:outline-none"
-            />
-            {fieldErrors.description ? (
-              <p
-                role="alert"
-                className="m-0 text-[12px] leading-[16px] font-medium text-[var(--color-status-error-text)]"
-              >
-                {fieldErrors.description}
-              </p>
-            ) : null}
-          </div>
-
-          {/* Schedule selector */}
-          <div className="flex flex-col gap-3 rounded-[var(--radius-md)] border border-[var(--color-border-default)] p-3.5">
-            <div className="flex flex-col gap-1.5">
-              <label
-                htmlFor="task-schedule-kind"
-                className="text-[13px] leading-[18px] font-medium text-[var(--color-text-primary)]"
-              >
-                Schedule
-              </label>
-              <select
-                id="task-schedule-kind"
-                value={draft.scheduleKind}
-                onChange={(e) => updateField("scheduleKind", e.target.value)}
-                disabled={isSubmitting}
-                className="h-[40px] rounded-[var(--radius-sm)] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-2.5 text-[14px] text-[var(--color-text-primary)]"
-              >
-                <option value="unscheduled">Unscheduled (Inbox)</option>
-                <option value="all_day">All-day</option>
-                <option value="timed">Timed</option>
-              </select>
-            </div>
-
-            {draft.scheduleKind === "all_day" ? (
-              <Input
-                id="task-all-day-date"
-                label="Date"
-                type="date"
-                value={draft.allDayDate}
-                onChange={(e) => updateField("allDayDate", e.target.value)}
-                error={fieldErrors.allDayDate}
-                disabled={isSubmitting}
-              />
-            ) : null}
-
-            {draft.scheduleKind === "timed" ? (
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <Input
-                  id="task-start-date"
-                  label="Start date"
-                  type="date"
-                  value={draft.startDate}
-                  onChange={(e) => {
-                    const next = e.target.value;
-                    setDraft((prev) => ({
-                      ...prev,
-                      startDate: next,
-                      dueDate:
-                        prev.dueDate === prev.startDate ? next : prev.dueDate,
-                    }));
-                  }}
+        {/* Schedule controls (Figma soft pill layout) */}
+        <div className="flex flex-col gap-2.5">
+          {draft.scheduleKind === "unscheduled" ? (
+            <div className="flex items-center justify-between gap-2 rounded-[8px] bg-[var(--color-bg-hover)] px-3 py-2.5">
+              <span className="flex items-center gap-2 text-[14px] leading-[20px] text-[var(--color-text-secondary)]">
+                <Tray size={18} aria-hidden="true" />
+                <span>In Inbox (no date)</span>
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => updateField("scheduleKind", "timed")}
                   disabled={isSubmitting}
-                />
-                <Input
-                  id="task-start-time"
-                  label="Start time"
-                  type="time"
-                  value={draft.startTime}
-                  onChange={(e) => updateField("startTime", e.target.value)}
-                  error={fieldErrors.startTime}
+                  className="cursor-pointer rounded-[8px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-2.5 py-1 text-[12px] font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-default)]"
+                >
+                  Schedule time
+                </button>
+                <button
+                  type="button"
+                  onClick={() => updateField("scheduleKind", "all_day")}
                   disabled={isSubmitting}
-                />
-                <Input
-                  id="task-due-date"
-                  label="End date"
-                  type="date"
-                  value={draft.dueDate}
-                  onChange={(e) => updateField("dueDate", e.target.value)}
-                  disabled={isSubmitting}
-                />
-                <Input
-                  id="task-due-time"
-                  label="End time"
-                  type="time"
-                  value={draft.dueTime}
-                  onChange={(e) => updateField("dueTime", e.target.value)}
-                  error={fieldErrors.dueTime}
-                  disabled={isSubmitting}
-                />
+                  className="cursor-pointer rounded-[8px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-2.5 py-1 text-[12px] font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-default)]"
+                >
+                  All day
+                </button>
               </div>
-            ) : null}
+            </div>
+          ) : (
+            <>
+              {/* Row 1: Date + All day checkbox */}
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div className="flex flex-1 items-center gap-2 rounded-[8px] bg-[var(--color-bg-hover)] px-3 py-2">
+                  <CalendarBlank
+                    size={18}
+                    className="shrink-0 text-[var(--color-text-secondary)]"
+                    aria-hidden="true"
+                  />
+                  {draft.scheduleKind === "all_day" ? (
+                    <input
+                      id="task-all-day-date"
+                      aria-label="Date"
+                      type="date"
+                      value={draft.allDayDate}
+                      onChange={(e) =>
+                        updateField("allDayDate", e.target.value)
+                      }
+                      disabled={isSubmitting}
+                      className="w-full border-0 bg-transparent text-[14px] text-[var(--color-text-primary)] focus:outline-none"
+                    />
+                  ) : (
+                    <input
+                      id="task-start-date"
+                      aria-label="Start date"
+                      type="date"
+                      value={draft.startDate}
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        setDraft((prev) => ({
+                          ...prev,
+                          startDate: next,
+                          dueDate:
+                            prev.dueDate === prev.startDate
+                              ? next
+                              : prev.dueDate,
+                        }));
+                      }}
+                      disabled={isSubmitting}
+                      className="w-full border-0 bg-transparent text-[14px] text-[var(--color-text-primary)] focus:outline-none"
+                    />
+                  )}
+                </div>
 
-            {/* Reminder configuration */}
-            {draft.scheduleKind !== "unscheduled" ? (
-              <div className="grid grid-cols-1 gap-3 border-t border-[var(--color-border-default)] pt-3 sm:grid-cols-2">
-                <div className="flex flex-col gap-1.5">
-                  <label
-                    htmlFor="task-reminder-mode"
-                    className="text-[13px] leading-[18px] font-medium text-[var(--color-text-primary)]"
-                  >
-                    Reminder
-                  </label>
+                <label className="flex h-[40px] cursor-pointer items-center gap-2 rounded-[8px] px-2 text-[14px] text-[var(--color-text-primary)] select-none hover:bg-[var(--color-bg-hover)]">
+                  <input
+                    type="checkbox"
+                    checked={draft.scheduleKind === "all_day"}
+                    onChange={(e) =>
+                      updateField(
+                        "scheduleKind",
+                        e.target.checked ? "all_day" : "timed",
+                      )
+                    }
+                    disabled={isSubmitting}
+                    className="h-[18px] w-[18px] cursor-pointer accent-[var(--color-action-primary)]"
+                  />
+                  <span>All day</span>
+                </label>
+              </div>
+              {fieldErrors.allDayDate ? (
+                <p
+                  role="alert"
+                  className="m-0 text-[12px] font-medium text-[var(--color-status-error-text)]"
+                >
+                  {fieldErrors.allDayDate}
+                </p>
+              ) : null}
+
+              {/* Row 2 (timed): Start/End time + End date */}
+              {draft.scheduleKind === "timed" ? (
+                <div className="flex flex-col gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-1 items-center gap-2 rounded-[8px] bg-[var(--color-bg-hover)] px-3 py-2">
+                      <Clock
+                        size={18}
+                        className="shrink-0 text-[var(--color-text-secondary)]"
+                        aria-hidden="true"
+                      />
+                      <input
+                        id="task-start-time"
+                        aria-label="Start time"
+                        type="time"
+                        value={draft.startTime}
+                        onChange={(e) =>
+                          updateField("startTime", e.target.value)
+                        }
+                        disabled={isSubmitting}
+                        className="border-0 bg-transparent text-[14px] text-[var(--color-text-primary)] focus:outline-none"
+                      />
+                      <span className="text-[var(--color-text-muted)]">–</span>
+                      <input
+                        id="task-due-time"
+                        aria-label="End time"
+                        type="time"
+                        value={draft.dueTime}
+                        onChange={(e) => updateField("dueTime", e.target.value)}
+                        disabled={isSubmitting}
+                        className="border-0 bg-transparent text-[14px] text-[var(--color-text-primary)] focus:outline-none"
+                      />
+                    </div>
+                    <div className="flex items-center gap-1.5 rounded-[8px] bg-[var(--color-bg-hover)] px-2.5 py-2">
+                      <span className="text-[12px] text-[var(--color-text-muted)]">
+                        End
+                      </span>
+                      <input
+                        id="task-due-date"
+                        aria-label="End date"
+                        type="date"
+                        value={draft.dueDate}
+                        onChange={(e) => updateField("dueDate", e.target.value)}
+                        disabled={isSubmitting}
+                        className="border-0 bg-transparent text-[13px] text-[var(--color-text-primary)] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                  {fieldErrors.startTime ? (
+                    <p
+                      role="alert"
+                      className="m-0 text-[12px] font-medium text-[var(--color-status-error-text)]"
+                    >
+                      {fieldErrors.startTime}
+                    </p>
+                  ) : null}
+                  {fieldErrors.dueTime ? (
+                    <p
+                      role="alert"
+                      className="m-0 text-[12px] font-medium text-[var(--color-status-error-text)]"
+                    >
+                      {fieldErrors.dueTime}
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {/* Row 3: Reminder pill */}
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-1 items-center gap-2 rounded-[8px] bg-[var(--color-bg-hover)] px-3 py-2">
+                  <Bell
+                    size={18}
+                    className="shrink-0 text-[var(--color-text-secondary)]"
+                    aria-hidden="true"
+                  />
                   <select
                     id="task-reminder-mode"
+                    aria-label="Reminder"
                     value={draft.reminderMode}
                     onChange={(e) =>
                       updateField("reminderMode", e.target.value)
                     }
                     disabled={isSubmitting}
-                    className="h-[40px] rounded-[var(--radius-sm)] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-2.5 text-[14px] text-[var(--color-text-primary)]"
+                    className="w-full cursor-pointer border-0 bg-transparent text-[14px] text-[var(--color-text-primary)] focus:outline-none"
                   >
-                    <option value="off">Off</option>
-                    <option value="custom">Custom</option>
+                    <option value="off">Reminder: Off</option>
+                    <option value="custom">Reminder: Custom</option>
                   </select>
                 </div>
 
                 {draft.reminderMode === "custom" &&
                 draft.scheduleKind === "timed" ? (
-                  <div className="flex flex-col gap-1.5">
-                    <label
-                      htmlFor="task-reminder-offset"
-                      className="text-[13px] leading-[18px] font-medium text-[var(--color-text-primary)]"
-                    >
-                      Remind me
-                    </label>
+                  <div className="flex flex-1 items-center rounded-[8px] bg-[var(--color-bg-hover)] px-3 py-2">
                     <select
                       id="task-reminder-offset"
+                      aria-label="Remind me"
                       value={draft.reminderOffset}
                       onChange={(e) =>
                         updateField("reminderOffset", e.target.value)
                       }
                       disabled={isSubmitting}
-                      className="h-[40px] rounded-[var(--radius-sm)] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-2.5 text-[14px] text-[var(--color-text-primary)]"
+                      className="w-full cursor-pointer border-0 bg-transparent text-[14px] text-[var(--color-text-primary)] focus:outline-none"
                     >
                       {TIMED_REMINDER_PRESETS.map((opt) => (
                         <option key={opt.value} value={opt.value}>
@@ -574,113 +670,178 @@ export default function TaskEditorModal({
 
                 {draft.reminderMode === "custom" &&
                 draft.scheduleKind === "all_day" ? (
-                  <Input
-                    id="task-reminder-time"
-                    label="Reminder time"
-                    type="time"
-                    value={draft.reminderLocalTime}
-                    onChange={(e) =>
-                      updateField("reminderLocalTime", e.target.value)
-                    }
-                    error={fieldErrors.reminderLocalTime}
-                    disabled={isSubmitting}
-                  />
+                  <div className="flex items-center gap-1.5 rounded-[8px] bg-[var(--color-bg-hover)] px-3 py-2">
+                    <input
+                      id="task-reminder-time"
+                      aria-label="Reminder time"
+                      type="time"
+                      value={draft.reminderLocalTime}
+                      onChange={(e) =>
+                        updateField("reminderLocalTime", e.target.value)
+                      }
+                      disabled={isSubmitting}
+                      className="border-0 bg-transparent text-[14px] text-[var(--color-text-primary)] focus:outline-none"
+                    />
+                  </div>
                 ) : null}
-
-                <p className="col-span-full m-0 text-[12px] leading-[16px] text-[var(--color-text-muted)]">
-                  Reminder configuration is saved; browser notification delivery
-                  arrives in a later milestone.
-                </p>
               </div>
-            ) : null}
-          </div>
+              {fieldErrors.reminderLocalTime ? (
+                <p
+                  role="alert"
+                  className="m-0 text-[12px] font-medium text-[var(--color-status-error-text)]"
+                >
+                  {fieldErrors.reminderLocalTime}
+                </p>
+              ) : null}
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <div className="flex flex-col gap-1.5">
-              <label
-                htmlFor="task-category"
-                className="text-[13px] leading-[18px] font-medium text-[var(--color-text-primary)]"
-              >
-                Category
-              </label>
-              <select
-                id="task-category"
-                value={draft.categoryId}
-                onChange={(e) => updateField("categoryId", e.target.value)}
+              {/* Row 4: Move to Inbox bar (Figma 45:1564) */}
+              <button
+                type="button"
+                onClick={() => updateField("scheduleKind", "unscheduled")}
                 disabled={isSubmitting}
-                className="h-[40px] rounded-[var(--radius-sm)] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-2.5 text-[14px] text-[var(--color-text-primary)]"
+                className="flex h-[40px] w-full cursor-pointer items-center gap-2 rounded-[8px] border-0 bg-[var(--color-bg-hover)] px-3 text-left text-[14px] text-[var(--color-text-secondary)] transition-colors hover:text-[var(--color-text-primary)]"
               >
-                <option value="">Uncategorized</option>
-                {categories.map((cat) => (
-                  <option key={cat.id} value={cat.id}>
-                    {cat.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+                <Tray size={18} aria-hidden="true" />
+                <span>Move to Inbox</span>
+              </button>
+            </>
+          )}
+        </div>
 
-            <div className="flex flex-col gap-1.5">
-              <label
-                htmlFor="task-priority"
-                className="text-[13px] leading-[18px] font-medium text-[var(--color-text-primary)]"
-              >
-                Priority
-              </label>
-              <select
-                id="task-priority"
-                value={draft.priority}
-                onChange={(e) => updateField("priority", e.target.value)}
-                disabled={isSubmitting}
-                className="h-[40px] rounded-[var(--radius-sm)] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-2.5 text-[14px] text-[var(--color-text-primary)]"
-              >
-                <option value="">None</option>
-                <option value="low">Low</option>
-                <option value="medium">Medium</option>
-                <option value="high">High</option>
-              </select>
-            </div>
-
-            <div className="flex flex-col gap-1.5">
-              <label
-                htmlFor="task-effort"
-                className="text-[13px] leading-[18px] font-medium text-[var(--color-text-primary)]"
-              >
-                Effort
-              </label>
-              <select
-                id="task-effort"
-                value={draft.effort}
-                onChange={(e) => updateField("effort", e.target.value)}
-                disabled={isSubmitting}
-                className="h-[40px] rounded-[var(--radius-sm)] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-2.5 text-[14px] text-[var(--color-text-primary)]"
-              >
-                <option value="">None</option>
-                <option value="low">Low</option>
-                <option value="medium">Medium</option>
-                <option value="high">High</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="mt-1 flex items-center justify-end gap-3">
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={handleClose}
-              disabled={isSubmitting}
+        {/* Description textarea (Figma 45:1564) */}
+        <div className="flex flex-col gap-1">
+          <textarea
+            id="task-description"
+            aria-label="Description"
+            rows={3}
+            maxLength={2000}
+            placeholder="Add description…"
+            value={draft.description}
+            onChange={(e) => updateField("description", e.target.value)}
+            disabled={isSubmitting}
+            className="w-full resize-none rounded-[8px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-3 py-2.5 text-[14px] leading-[20px] text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)] focus:border-[var(--color-border-focus)] focus:outline-none"
+          />
+          {fieldErrors.description ? (
+            <p
+              role="alert"
+              className="m-0 text-[12px] font-medium text-[var(--color-status-error-text)]"
             >
-              Cancel
-            </Button>
-            <Button type="submit" disabled={isSubmitting}>
-              {isSubmitting
-                ? "Saving..."
-                : isEdit
-                  ? "Save changes"
-                  : "Save task"}
-            </Button>
-          </div>
-        </form>
-      </div>
-    </div>
+              {fieldErrors.description}
+            </p>
+          ) : null}
+        </div>
+
+        {/* Category select (Figma 45:1564) */}
+        <select
+          id="task-category"
+          aria-label="Category"
+          value={draft.categoryId}
+          onChange={(e) => updateField("categoryId", e.target.value)}
+          disabled={isSubmitting}
+          className="h-[44px] w-full cursor-pointer rounded-[8px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-3 text-[14px] text-[var(--color-text-primary)] focus:border-[var(--color-border-focus)] focus:outline-none"
+        >
+          <option value="">No category</option>
+          {categories.map((cat) => (
+            <option key={cat.id} value={cat.id}>
+              {cat.name}
+            </option>
+          ))}
+        </select>
+
+        {/* Collapsible More properties (Figma 45:1564 + 63:4265) */}
+        <div className="flex flex-col gap-3">
+          <button
+            type="button"
+            onClick={() => setShowMoreProperties((prev) => !prev)}
+            aria-expanded={showMoreProperties}
+            className="flex h-[40px] w-full cursor-pointer items-center justify-between rounded-[8px] border-0 bg-[var(--color-bg-hover)] px-3 text-[14px] font-medium text-[var(--color-text-primary)]"
+          >
+            <span>More properties</span>
+            {showMoreProperties ? (
+              <CaretUp size={18} aria-hidden="true" />
+            ) : (
+              <CaretDown size={18} aria-hidden="true" />
+            )}
+          </button>
+
+          {showMoreProperties ? (
+            <div className="flex flex-col gap-3">
+              <div
+                role="group"
+                aria-label="Priority"
+                className="flex flex-wrap items-center gap-2"
+              >
+                {LEVEL_OPTIONS.map((opt) => {
+                  const selected = draft.priority === opt.value;
+                  return (
+                    <button
+                      key={`priority-${opt.value || "none"}`}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => updateField("priority", opt.value)}
+                      disabled={isSubmitting}
+                      className={[
+                        "cursor-pointer rounded-full border-0 bg-transparent p-0",
+                        selected
+                          ? "ring-2 ring-[var(--color-border-focus)] ring-offset-2 ring-offset-[var(--color-bg-surface)]"
+                          : "opacity-80 hover:opacity-100",
+                      ].join(" ")}
+                    >
+                      <PriorityBadge priority={opt.value || null} />
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div
+                role="group"
+                aria-label="Effort"
+                className="flex flex-wrap items-center gap-2"
+              >
+                {LEVEL_OPTIONS.map((opt) => {
+                  const selected = draft.effort === opt.value;
+                  return (
+                    <button
+                      key={`effort-${opt.value || "none"}`}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => updateField("effort", opt.value)}
+                      disabled={isSubmitting}
+                      className={[
+                        "cursor-pointer rounded-full border-0 bg-transparent p-0",
+                        selected
+                          ? "ring-2 ring-[var(--color-border-focus)] ring-offset-2 ring-offset-[var(--color-bg-surface)]"
+                          : "opacity-80 hover:opacity-100",
+                      ].join(" ")}
+                    >
+                      <EffortBadge effort={opt.value || null} />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
+        </div>
+
+        {/* Footer actions */}
+        <div className="mt-1 flex items-center justify-end gap-3">
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={handleClose}
+            disabled={isSubmitting}
+          >
+            Cancel
+          </Button>
+          <Button type="submit" disabled={isSubmitting}>
+            {isSubmitting
+              ? "Saving..."
+              : isEdit
+                ? "Save changes"
+                : "Create task"}
+          </Button>
+        </div>
+      </form>
+    </aside>
   );
 }

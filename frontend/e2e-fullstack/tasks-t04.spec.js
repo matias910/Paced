@@ -20,30 +20,32 @@ test("Real full-stack Chromium acceptance (T04): create and edit timed, all-day,
   await expect(page).toHaveURL(/\/tasks$/);
 
   // 1. Create a Timed task with custom 15m reminder
-  await page.getByRole("button", { name: "New task" }).click();
-  const createDialog = page.getByRole("dialog", { name: "New task" });
+  await page.getByRole("button", { name: "Create task" }).click();
+  const createDialog = page.getByRole("dialog", { name: "Create task" });
   await createDialog.getByLabel("Title").fill("Design review");
-  await createDialog.getByLabel("Schedule").selectOption("timed");
+  await createDialog.getByRole("button", { name: "Schedule time" }).click();
   await createDialog.getByLabel("Start date").fill("2026-12-31");
   await createDialog.getByLabel("Start time").fill("10:00");
   await createDialog.getByLabel("End date").fill("2026-12-31");
   await createDialog.getByLabel("End time").fill("11:30");
-  await createDialog.getByLabel("Reminder").selectOption("custom");
+  await createDialog
+    .getByLabel("Reminder", { exact: true })
+    .selectOption("custom");
   await createDialog.getByLabel("Remind me").selectOption("15");
-  await createDialog.getByRole("button", { name: "Save task" }).click();
+  await createDialog.getByRole("button", { name: "Create task" }).click();
 
-  const scheduledList = page.getByRole("list", { name: "Scheduled tasks" });
-  await expect(scheduledList.getByText("Design review")).toBeVisible();
+  const tasksList = page.getByRole("list", { name: "Tasks list" });
+  await expect(tasksList.getByText("Design review")).toBeVisible();
 
   // 2. Open task detail and edit: switch Timed -> All-day with 09:00 reminder
-  await scheduledList.getByRole("button", { name: /Design review/i }).click();
+  await tasksList.getByRole("button", { name: /Design review/i }).click();
   const detail = page.getByRole("dialog", { name: "Design review" });
   await expect(detail.getByText("15 minutes before")).toBeVisible();
-  await detail.getByRole("button", { name: "Edit task" }).click();
+  await detail.getByRole("button", { name: "Edit", exact: true }).click();
 
   const editDialog = page.getByRole("dialog", { name: "Edit task" });
   await editDialog.getByLabel("Title").fill("All-day planning");
-  await editDialog.getByLabel("Schedule").selectOption("all_day");
+  await editDialog.getByLabel("All day").check();
   await editDialog.getByLabel("Date").fill("2027-01-05");
   await editDialog
     .getByLabel("Reminder", { exact: true })
@@ -51,26 +53,25 @@ test("Real full-stack Chromium acceptance (T04): create and edit timed, all-day,
   await editDialog.getByLabel("Reminder time").fill("09:00");
   await editDialog.getByRole("button", { name: "Save changes" }).click();
 
-  await expect(scheduledList.getByText("All-day planning")).toBeVisible();
-  await expect(scheduledList.getByText(/All day · 2027-01-05/)).toBeVisible();
+  await expect(tasksList.getByText("All-day planning")).toBeVisible();
+  await expect(tasksList.getByText(/All day · 2027-01-05/)).toBeVisible();
 
   // Reload to verify persistence in PostgreSQL
   await page.reload();
-  await expect(scheduledList.getByText("All-day planning")).toBeVisible();
+  await expect(tasksList.getByText("All-day planning")).toBeVisible();
 
-  // 3. Edit task again: switch All-day -> Unscheduled (moves back to Inbox!)
-  await scheduledList
-    .getByRole("button", { name: /All-day planning/i })
-    .click();
+  // 3. Edit task again: switch All-day -> Unscheduled (Move to Inbox!)
+  await tasksList.getByRole("button", { name: /All-day planning/i }).click();
   const detail2 = page.getByRole("dialog", { name: "All-day planning" });
   await expect(detail2.getByText("On the day at 09:00")).toBeVisible();
-  await detail2.getByRole("button", { name: "Edit task" }).click();
+  await detail2.getByRole("button", { name: "Edit", exact: true }).click();
 
   const editDialog2 = page.getByRole("dialog", { name: "Edit task" });
-  await editDialog2.getByLabel("Schedule").selectOption("unscheduled");
+  await editDialog2.getByRole("button", { name: "Move to Inbox" }).click();
   await editDialog2.getByRole("button", { name: "Save changes" }).click();
 
+  // Verify it appears in Inbox view
+  await page.getByRole("button", { name: /Inbox/i }).click();
   const inboxList = page.getByRole("list", { name: "Inbox tasks" });
   await expect(inboxList.getByText("All-day planning")).toBeVisible();
-  await expect(page.getByText("No scheduled tasks yet")).toBeVisible();
 });

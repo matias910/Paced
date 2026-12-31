@@ -18,22 +18,25 @@ test("Real full-stack Chromium acceptance (T02): rename and delete categories", 
 
   await page.getByRole("link", { name: "Tasks" }).click();
   await expect(page).toHaveURL(/\/tasks$/);
+  await page.getByRole("button", { name: "Categories" }).click();
 
   // Create category
   await page.getByLabel("Category name").fill("Errands");
   await page.getByRole("button", { name: "Add category" }).click();
-  await expect(page.getByText("Errands")).toBeVisible();
+  const list = page.getByRole("list", { name: "Owned categories" });
+  await expect(list.getByText("Errands")).toBeVisible();
 
   // Rename category
   await page.getByRole("button", { name: "Rename" }).click();
   await page.getByLabel("New category name").fill("Home Chores");
   await page.getByRole("button", { name: "Save" }).click();
-  await expect(page.getByText("Home Chores")).toBeVisible();
-  await expect(page.getByText("Errands")).not.toBeVisible();
+  await expect(list.getByText("Home Chores")).toBeVisible();
+  await expect(list.getByText("Errands")).not.toBeVisible();
 
   // Reload to confirm persistence in PostgreSQL
   await page.reload();
-  await expect(page.getByText("Home Chores")).toBeVisible();
+  await page.getByRole("button", { name: "Categories" }).click();
+  await expect(list.getByText("Home Chores")).toBeVisible();
 
   // Delete with confirmation dialog
   await page.getByRole("button", { name: "Delete" }).click();
@@ -43,5 +46,6 @@ test("Real full-stack Chromium acceptance (T02): rename and delete categories", 
 
   await expect(page.getByText("No categories yet")).toBeVisible();
   await page.reload();
+  await page.getByRole("button", { name: "Categories" }).click();
   await expect(page.getByText("No categories yet")).toBeVisible();
 });
