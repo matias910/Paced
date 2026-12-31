@@ -16,6 +16,24 @@ export function activitiesQueryKey(ownerId, generation) {
   return ["activities", ownerId, generation];
 }
 
+export function timelineQueryKey(
+  ownerId,
+  generation,
+  startDate,
+  endDate,
+  timezone,
+) {
+  return ["timeline", ownerId, generation, startDate, endDate, timezone];
+}
+
+export function overviewQueryKey(ownerId, generation, timezone) {
+  return ["overview", ownerId, generation, timezone];
+}
+
+export function overdueQueryKey(ownerId, generation, timezone) {
+  return ["overdue", ownerId, generation, timezone];
+}
+
 export function taskDetailQueryKey(ownerId, generation, taskId) {
   return ["task", ownerId, generation, taskId];
 }

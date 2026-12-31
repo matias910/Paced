@@ -18,6 +18,8 @@ import ThemeSwitcher from "./ThemeSwitcher.jsx";
 export default function WorkspaceSidebar({
   activeNav = "tasks",
   onSelectView,
+  timelineView = null,
+  onChangeTimelineView = null,
   counts = { overdue: 0, completed: 0, pending: 0, inbox: 0 },
   statusFilter = "all",
   onSelectStatusFilter,
@@ -108,6 +110,11 @@ export default function WorkspaceSidebar({
                 <Tray size={20} weight="regular" aria-hidden="true" />
                 <span>Inbox</span>
               </span>
+              {counts.inbox > 0 ? (
+                <span className="flex h-[22px] min-w-[22px] items-center justify-center rounded-full bg-[var(--color-bg-hover)] px-1.5 text-[12px] font-medium text-[var(--color-text-secondary)]">
+                  {counts.inbox}
+                </span>
+              ) : null}
             </Link>
           )}
 
@@ -122,6 +129,31 @@ export default function WorkspaceSidebar({
               <span>Home</span>
             </span>
           </Link>
+
+          {/* Figma Home view selector (41:20) — Day & Week only */}
+          {timelineView && onChangeTimelineView ? (
+            <div className="flex h-[44px] items-center justify-between gap-2 px-2">
+              <label
+                htmlFor="sidebar-timeline-view"
+                className="text-[12px] leading-[16px] font-medium text-[var(--color-text-secondary)]"
+              >
+                View
+              </label>
+              <select
+                id="sidebar-timeline-view"
+                aria-label="Timeline view"
+                value={timelineView}
+                onChange={(e) => {
+                  onChangeTimelineView(e.target.value);
+                  setMobileOpen(false);
+                }}
+                className="h-[36px] w-[144px] cursor-pointer rounded-[8px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-2.5 text-[14px] text-[var(--color-text-primary)] focus:border-[var(--color-border-focus)] focus:outline-none"
+              >
+                <option value="day">Day</option>
+                <option value="week">Week</option>
+              </select>
+            </div>
+          ) : null}
 
           {onSelectView ? (
             <button
