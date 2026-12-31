@@ -1114,5 +1114,147 @@
       "message": "Please wait before trying again."
     },
     "note": "Retry-After when known, no account existence information."
+  },
+  {
+    "title": "List upcoming eligible reminders",
+    "operation_id": "listUpcomingReminders",
+    "method": "GET",
+    "path": "/reminder-delivery/upcoming/",
+    "query": {
+      "timezone": "America/New_York",
+      "limit": 100
+    },
+    "headers": {},
+    "cookies": {
+      "__Host-paced_session": "example-only-session-cookie"
+    },
+    "request": null,
+    "status": 200,
+    "response": {
+      "server_now": "2027-05-10T13:26:00Z",
+      "window_end": "2027-05-10T13:31:00Z",
+      "timezone": "America/New_York",
+      "complete": true,
+      "items": [
+        {
+          "activity_kind": "task",
+          "activity_id": "0194d9b5-2000-7000-8000-000000000001",
+          "trigger_at": "2027-05-10T13:30:00Z",
+          "trigger_ref": "v1.eyJvIjoiZXhhbXBsZSJ9.example-signature-only",
+          "timing": {
+            "kind": "timed",
+            "offset_minutes": 30
+          },
+          "title": "Design review",
+          "series_id": null
+        }
+      ]
+    },
+    "note": "Read-only bounded discovery; no state mutation or retrospective claim."
+  },
+  {
+    "title": "Observe upcoming reminder before trigger",
+    "operation_id": "observeReminders",
+    "method": "POST",
+    "path": "/reminder-delivery/observe/",
+    "query": {},
+    "headers": {
+      "X-CSRFToken": "example-only-masked-csrf"
+    },
+    "cookies": {
+      "__Host-paced_session": "example-only-session-cookie",
+      "__Host-paced_csrf": "example-only-csrf-cookie"
+    },
+    "request": {
+      "observer_id": "0194d9b5-3000-7000-8000-000000000001",
+      "timezone": "America/New_York",
+      "items": [
+        {
+          "trigger_ref": "v1.eyJvIjoiZXhhbXBsZSJ9.example-signature-only",
+          "observation_ref": null
+        }
+      ]
+    },
+    "status": 200,
+    "response": {
+      "server_now": "2027-05-10T13:29:40Z",
+      "results": [
+        {
+          "trigger_ref": "v1.eyJvIjoiZXhhbXBsZSJ9.example-signature-only",
+          "status": "accepted",
+          "observation_ref": "v1.eyJpIjoiZXhhbXBsZSJ9.example-signature-only",
+          "trigger_at": "2027-05-10T13:30:00Z",
+          "expires_at": "2027-05-10T13:30:10Z",
+          "reason_code": null
+        }
+      ]
+    },
+    "note": "First observation strictly before trigger_at; max 50 items per batch."
+  },
+  {
+    "title": "Claim reminder delivery admission",
+    "operation_id": "claimReminderDelivery",
+    "method": "POST",
+    "path": "/reminder-delivery/claim/",
+    "query": {},
+    "headers": {
+      "X-CSRFToken": "example-only-masked-csrf"
+    },
+    "cookies": {
+      "__Host-paced_session": "example-only-session-cookie",
+      "__Host-paced_csrf": "example-only-csrf-cookie"
+    },
+    "request": {
+      "observer_id": "0194d9b5-3000-7000-8000-000000000001",
+      "observation_ref": "v1.eyJpIjoiZXhhbXBsZSJ9.example-signature-only",
+      "trigger_ref": "v1.eyJvIjoiZXhhbXBsZSJ9.example-signature-only",
+      "timezone": "America/New_York",
+      "channel": "in_app"
+    },
+    "status": 200,
+    "response": {
+      "claim_id": "0194d9b5-4000-7000-8000-000000000001",
+      "activity_kind": "task",
+      "activity_id": "0194d9b5-2000-7000-8000-000000000001",
+      "channel": "in_app",
+      "trigger_at": "2027-05-10T13:30:00Z",
+      "grant_expires_at": "2027-05-10T13:30:15Z",
+      "server_now": "2027-05-10T13:30:01Z",
+      "display": {
+        "title": "Design review",
+        "timing": {
+          "kind": "timed",
+          "offset_minutes": 30
+        }
+      }
+    },
+    "note": "FR04 account-wide unique admission; never replayed after commit."
+  },
+  {
+    "title": "Claim denied when already claimed",
+    "operation_id": "claimReminderDelivery",
+    "method": "POST",
+    "path": "/reminder-delivery/claim/",
+    "query": {},
+    "headers": {
+      "X-CSRFToken": "example-only-masked-csrf"
+    },
+    "cookies": {
+      "__Host-paced_session": "example-only-session-cookie",
+      "__Host-paced_csrf": "example-only-csrf-cookie"
+    },
+    "request": {
+      "observer_id": "0194d9b5-3000-7000-8000-000000000002",
+      "observation_ref": "v1.eyJpIjoiZXhhbXBsZSJ9.example-signature-only",
+      "trigger_ref": "v1.eyJvIjoiZXhhbXBsZSJ9.example-signature-only",
+      "timezone": "America/New_York",
+      "channel": "desktop"
+    },
+    "status": 409,
+    "response": {
+      "code": "REMINDER_ALREADY_CLAIMED",
+      "message": "This reminder has already been claimed for this account."
+    },
+    "note": "Structured 409 denial subcode; no leak of sibling session observations."
   }
 ]

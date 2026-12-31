@@ -118,6 +118,10 @@ class AuthenticatedSession(models.Model):
             ),
         ]
         constraints = [
+            models.UniqueConstraint(
+                fields=["user", "id"],
+                name="auth_sessions_user_id_uq",
+            ),
             models.CheckConstraint(
                 condition=models.Q(issued_auth_epoch__gt=0),
                 name="auth_sessions_epoch_positive",

@@ -1,12 +1,14 @@
 openapi: 3.1.0
 info:
-  title: Paced V1 API — Phase 06.1 Pre-Freeze Contract Candidate
-  version: 0.6.1-candidate
-  description: Design-only REST domain and authentication contract (41 operations) reconciled with
-    Phase 06.1 PF-01–PF-04 evidence, FR01–FR05, and PD-01/PD-02 (Option A). Reminder delivery HTTP
-    routes remain explicitly staged outside this 41-operation baseline pending Phase 06.5 wire
-    reconciliation. Gates G1–G4 remain open pending V24; do not generate production server or
-    migrations.
+  title: Paced V1 API — Phase 06.5 Contract (44 operations)
+  version: 0.6.5
+  description: Authoritative REST domain, authentication, and open-session reminder delivery
+    contract (44 operations) reconciled with Phase 06.5 M02 wire details, FR01–FR05,
+    PD-01/PD-02 (Option A), and PF-03 19-table storage. Includes finalized
+    GET /reminder-delivery/upcoming/, POST /reminder-delivery/observe/, and
+    POST /reminder-delivery/claim/ operations with opaque signed references,
+    bounded batching, FR04 account-wide single entitlement, 60-second grace,
+    and 24h post-last-eligibility retention. No reminder history UI or CRUD.
 servers:
 - url: /api/v1
 tags:
@@ -14,6 +16,7 @@ tags:
 - name: Categories
 - name: Recurrence
 - name: Views
+- name: ReminderDelivery
 - name: Authentication
 - name: Account
 paths:
@@ -1330,6 +1333,132 @@ paths:
       parameters:
       - $ref: '#/components/parameters/Timezone'
       security: *id002
+  /reminder-delivery/upcoming/:
+    get:
+      operationId: listUpcomingReminders
+      tags:
+      - ReminderDelivery
+      summary: Discover bounded upcoming eligible pending reminders
+      description: Read-only bounded discovery using server clock as authority. Horizon is
+        server-controlled (300 seconds / 5 minutes). Returns strictly future eligible pending
+        reminders with signed opaque trigger_ref values bound to owner, session, and auth_epoch.
+        Never mutates state, never materializes infinite occurrences, and never hides truncation
+        (complete=false indicates bounded batch cap reached).
+      parameters:
+      - $ref: '#/components/parameters/Timezone'
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 100
+        description: Optional bounded batch cap (max 100).
+      responses:
+        '200':
+          description: Bounded upcoming reminder projection
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UpcomingRemindersResponse'
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+        '400':
+          $ref: '#/components/responses/Error400'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+      security: *id002
+  /reminder-delivery/observe/:
+    post:
+      operationId: observeReminders
+      tags:
+      - ReminderDelivery
+      summary: Record or renew pre-trigger observation continuity evidence
+      description: Records first observation strictly before trigger_at or renews contiguous
+        unexpired evidence within the 30-second max observation gap and 60-second grace window.
+        Validates owner, session, active auth_epoch, opaque trigger_ref, and persisted
+        reminder_semantic_generation under Rank 5 locks. Bounded to at most 50 items per request.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ObserveRemindersRequest'
+      responses:
+        '200':
+          description: Per-item observation acceptance or structured rejection
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObserveRemindersResponse'
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+        '400':
+          $ref: '#/components/responses/Error400'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+      security: *id001
+  /reminder-delivery/claim/:
+    post:
+      operationId: claimReminderDelivery
+      tags:
+      - ReminderDelivery
+      summary: Atomically claim single account-wide reminder delivery admission
+      description: Re-resolves canonical activity eligibility, persisted semantic generation,
+        unexpired pre-trigger observation continuity, and 60-second grace window using fresh
+        server UTC time under Rank 1->2->5->6 locks. Inserts unique account-wide
+        reminder_delivery_claims row (FR04). Never replays a consumed grant even after unknown
+        response. Denials return HTTP 409 with structured subcode.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClaimReminderRequest'
+      responses:
+        '200':
+          description: Committed single-use delivery admission grant
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClaimReminderGrant'
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+        '400':
+          $ref: '#/components/responses/Error400'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+      security: *id001
   /auth/csrf/:
     get:
       operationId: getCsrf
@@ -2846,6 +2975,238 @@ components:
         challenge_id: *id026
       required:
       - challenge_id
+    UpcomingReminderItem:
+      type: object
+      additionalProperties: false
+      properties:
+        activity_kind:
+          type: string
+          enum:
+          - task
+          - occurrence
+        activity_id: *id008
+        trigger_at:
+          type: string
+          format: date-time
+        trigger_ref:
+          type: string
+          minLength: 16
+          maxLength: 2048
+        timing:
+          $ref: '#/components/schemas/ReminderTiming'
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        series_id:
+          oneOf:
+          - *id008
+          - type: 'null'
+      required:
+      - activity_kind
+      - activity_id
+      - trigger_at
+      - trigger_ref
+      - timing
+      - title
+    UpcomingRemindersResponse:
+      type: object
+      additionalProperties: false
+      properties:
+        server_now:
+          type: string
+          format: date-time
+        window_end:
+          type: string
+          format: date-time
+        timezone:
+          type: string
+          minLength: 1
+          maxLength: 100
+        complete:
+          type: boolean
+        items:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/UpcomingReminderItem'
+      required:
+      - server_now
+      - window_end
+      - timezone
+      - complete
+      - items
+    ObserveReminderItemRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        trigger_ref:
+          type: string
+          minLength: 16
+          maxLength: 2048
+        observation_ref:
+          oneOf:
+          - type: string
+            minLength: 16
+            maxLength: 2048
+          - type: 'null'
+      required:
+      - trigger_ref
+    ObserveRemindersRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        observer_id: *id008
+        timezone:
+          type: string
+          minLength: 1
+          maxLength: 100
+        items:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/ObserveReminderItemRequest'
+      required:
+      - observer_id
+      - timezone
+      - items
+    ObservedReminderResult:
+      type: object
+      additionalProperties: false
+      properties:
+        trigger_ref:
+          type: string
+          minLength: 16
+          maxLength: 2048
+        status:
+          type: string
+          enum:
+          - accepted
+          - rejected
+        observation_ref:
+          oneOf:
+          - type: string
+            minLength: 16
+            maxLength: 2048
+          - type: 'null'
+        trigger_at:
+          oneOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+        expires_at:
+          oneOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+        reason_code:
+          oneOf:
+          - type: string
+            enum:
+            - REMINDER_ALREADY_CLAIMED
+            - OBSERVATION_CONTINUITY_BROKEN
+            - OUTSIDE_GRACE_WINDOW
+            - ACTIVITY_NOT_ELIGIBLE
+            - INVALID_REFERENCE
+          - type: 'null'
+      required:
+      - trigger_ref
+      - status
+      - observation_ref
+      - trigger_at
+      - expires_at
+      - reason_code
+    ObserveRemindersResponse:
+      type: object
+      additionalProperties: false
+      properties:
+        server_now:
+          type: string
+          format: date-time
+        results:
+          type: array
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/ObservedReminderResult'
+      required:
+      - server_now
+      - results
+    ClaimReminderRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        observer_id: *id008
+        observation_ref:
+          type: string
+          minLength: 16
+          maxLength: 2048
+        trigger_ref:
+          type: string
+          minLength: 16
+          maxLength: 2048
+        timezone:
+          type: string
+          minLength: 1
+          maxLength: 100
+        channel:
+          type: string
+          enum:
+          - in_app
+          - desktop
+      required:
+      - observer_id
+      - observation_ref
+      - trigger_ref
+      - timezone
+      - channel
+    ClaimReminderGrant:
+      type: object
+      additionalProperties: false
+      properties:
+        claim_id: *id008
+        activity_kind:
+          type: string
+          enum:
+          - task
+          - occurrence
+        activity_id: *id008
+        channel:
+          type: string
+          enum:
+          - in_app
+          - desktop
+        trigger_at:
+          type: string
+          format: date-time
+        grant_expires_at:
+          type: string
+          format: date-time
+        server_now:
+          type: string
+          format: date-time
+        display:
+          type: object
+          additionalProperties: false
+          properties:
+            title:
+              type: string
+              minLength: 1
+              maxLength: 200
+            timing:
+              $ref: '#/components/schemas/ReminderTiming'
+          required:
+          - title
+          - timing
+      required:
+      - claim_id
+      - activity_kind
+      - activity_id
+      - channel
+      - trigger_at
+      - grant_expires_at
+      - server_now
+      - display
   parameters:
     TaskId:
       name: task_id
@@ -3064,10 +3425,7 @@ components:
       in: header
       name: X-Reset-Grant
       description: Short-lived recovery reset-only credential; cannot authorize any private domain request.
-x-design-status: pre-freeze-candidate
+x-design-status: phase-06-5-reconciled
 x-deferred:
-- Reminder delivery HTTP routes (upcoming/observe/claim) staged for Phase 06.5 OpenAPI integration (storage tables verified in PF-03)
-- Independent V24 gate approval and schema freeze decision (G1–G4 remain open)
-- Production Argon2id/AEAD/KMS configuration and DRF auth endpoints (Phase 06.2, staged DF-01)
-- Stress-tier PostgreSQL benchmarking and DRF workspace/recurrence contract tests (Phase 06.3–06.4, staged DF-02)
-- Browser Notification API / Playwright E2E and hosting reverse-proxy/email provider verification (Phase 06.5 / Pre-Deploy, staged DF-03/DF-04)
+- Notification history UI, snooze, read/unread center, email/push, and closed-app delivery (out of V1 scope)
+- Browser Notification API / Playwright E2E and hosting reverse-proxy/email provider verification (Phase 06.5 M05+ / Pre-Deploy)
