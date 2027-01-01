@@ -79,3 +79,16 @@ PACED_RECOVERY_OUTBOX_KEY = required_aes256_key(
 )
 PACED_RECOVERY_OUTBOX_KEY_ID = required_key_id("PACED_RECOVERY_OUTBOX_KEY_ID")
 PACED_RECOVERY_OUTBOX_PREVIOUS_KEYS: dict[str, str] = {}
+
+# Shared secret for trusted Cloudflare Pages -> Render client IP forwarding.
+# If configured, must be >= 32 bytes and independent from SECRET_KEY.
+import os as _os  # noqa: E402
+
+if _os.environ.get("PACED_PROXY_SHARED_SECRET", "").strip():
+    PACED_PROXY_SHARED_SECRET = required_secret(
+        "PACED_PROXY_SHARED_SECRET",
+        min_bytes=32,
+        forbidden=(SECRET_KEY, PACED_RATE_LIMIT_KEY),
+    )
+else:
+    PACED_PROXY_SHARED_SECRET = ""

@@ -87,6 +87,10 @@ PACED_IDEMPOTENCY_KEY = ""
 # Independent HMAC key for signed opaque owner-bound occurrence locators (>= 32 bytes).
 PACED_OCCURRENCE_LOCATOR_KEY = ""
 
+# Shared secret authenticating trusted client IP headers from the Pages proxy.
+# When empty (local dev/tests), forwarding headers are ignored and REMOTE_ADDR is used.
+PACED_PROXY_SHARED_SECRET = ""
+
 LANGUAGE_CODE = "en-us"
 TIME_ZONE = "UTC"
 USE_TZ = True
