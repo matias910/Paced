@@ -71,3 +71,45 @@ providers, or deployment steps are involved.
 
 For React/Vite, Vitest/RTL, Playwright and the frontend CI lane, see
 [frontend/README.md](../frontend/README.md).
+
+## Production deployment & controlled migrations (Render + Neon)
+
+Production configuration lives in `config/settings/production.py` and requires
+all environment variables documented in [`.env.production.example`](./.env.production.example).
+
+### Build phase (`backend/build.sh`)
+
+`backend/build.sh` installs pinned runtime dependencies (`pip install -r requirements.txt`)
+and intentionally **does not** execute database migrations. Running migrations
+inside the build step can leave the live production schema mutated even if a
+subsequent build/startup check fails or is rolled back.
+
+### Controlled migration procedure
+
+* **Render paid plans (Pre-Deploy Command):** Configure Render's **Pre-Deploy
+  Command** to:
+  ```sh
+  python manage.py migrate --noinput
+  ```
+  Render executes the Pre-Deploy Command after the build succeeds and before
+  routing traffic to the new release, aborting deployment if migrations fail.
+* **Render Free plan (deliberate manual release procedure):** Because Render
+  Free does not provide a Pre-Deploy Command or persistent SSH shell, run
+  migrations deliberately from a trusted operator environment **before**
+  deploying or promoting a release that includes schema changes:
+  1. Create a Neon snapshot/branch backup if the release modifies existing tables.
+  2. Export production environment variables, using Neon's **direct (non-pooler)**
+     SSL connection string in `DATABASE_URL` so PostgreSQL DDL locks behave
+     predictably.
+  3. Inspect pending migrations before applying:
+     ```sh
+     DJANGO_SETTINGS_MODULE=config.settings.production python manage.py showmigrations
+     DJANGO_SETTINGS_MODULE=config.settings.production python manage.py migrate --plan
+     ```
+  4. Apply migrations and verify a clean migration state:
+     ```sh
+     DJANGO_SETTINGS_MODULE=config.settings.production python manage.py migrate --noinput
+     DJANGO_SETTINGS_MODULE=config.settings.production python manage.py migrate --check
+     ```
+  5. Deploy the new Render service revision (using Neon's pooled `DATABASE_URL`
+     at runtime).

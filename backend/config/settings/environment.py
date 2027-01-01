@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import base64
 import os
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from urllib.parse import urlparse
 
 import dj_database_url
@@ -39,6 +39,25 @@ def required_key_id(name: str) -> str:
     return value
 
 
+def _try_decode_aes256_bytes(value: str) -> bytes | None:
+    """Decode a 32-byte AES-256 key from 64-char hex or base64url if possible."""
+    if len(value) == 64:
+        try:
+            decoded = bytes.fromhex(value)
+            if len(decoded) == 32:
+                return decoded
+        except ValueError:
+            pass
+    try:
+        padded = value + "=" * (-len(value) % 4)
+        candidate = base64.urlsafe_b64decode(padded.encode("ascii"))
+        if len(candidate) == 32:
+            return candidate
+    except Exception:
+        pass
+    return None
+
+
 def required_secret(
     name: str,
     *,
@@ -65,31 +84,60 @@ def required_aes256_key(
 ) -> str:
     """Validate a 32-byte AES-256 key encoded as 64 hex chars or base64url."""
     value = required(name)
-    decoded: bytes | None = None
-    if len(value) == 64:
-        try:
-            decoded = bytes.fromhex(value)
-        except ValueError:
-            decoded = None
-    if decoded is None:
-        try:
-            padded = value + "=" * (-len(value) % 4)
-            candidate = base64.urlsafe_b64decode(padded.encode("ascii"))
-            if len(candidate) == 32:
-                decoded = candidate
-        except Exception:
-            decoded = None
+    decoded = _try_decode_aes256_bytes(value)
     if decoded is None or len(decoded) != 32:
         raise ImproperlyConfigured(
             f"Environment variable {name} must decode to exactly 32 bytes "
             "(64 hex characters or 32-byte base64url)."
         )
     for other in forbidden:
-        if other and (value == other or decoded == other.encode("utf-8")):
+        if not other:
+            continue
+        other_decoded = _try_decode_aes256_bytes(other)
+        if (
+            value == other
+            or decoded == other.encode("utf-8")
+            or (other_decoded is not None and decoded == other_decoded)
+        ):
             raise ImproperlyConfigured(
                 f"Environment variable {name} must be independent from other secrets."
             )
     return value
+
+
+def ensure_mutually_independent_secrets(
+    secrets_map: Mapping[str, str],
+    *,
+    aes256_keys: frozenset[str] = frozenset(),
+) -> None:
+    """Enforce pairwise mutual independence across all configured secrets.
+
+    Compares both raw UTF-8 bytes and decoded 32-byte key material so an
+    AES-256-GCM key cannot share underlying key bytes with any other secret
+    regardless of hex/base64url/raw encoding.
+    """
+    representations: dict[str, set[bytes]] = {}
+    for name, value in secrets_map.items():
+        reps: set[bytes] = {value.encode("utf-8")}
+        decoded = _try_decode_aes256_bytes(value)
+        if name in aes256_keys and (decoded is None or len(decoded) != 32):
+            raise ImproperlyConfigured(
+                f"Environment variable {name} must decode to exactly 32 bytes "
+                "(64 hex characters or 32-byte base64url)."
+            )
+        if decoded is not None:
+            reps.add(decoded)
+        representations[name] = reps
+
+    names = list(secrets_map.keys())
+    for idx, name_a in enumerate(names):
+        reps_a = representations[name_a]
+        for name_b in names[idx + 1 :]:
+            if reps_a & representations[name_b]:
+                raise ImproperlyConfigured(
+                    f"Production secrets {name_a} and {name_b} must be "
+                    "mutually independent."
+                )
 
 
 def production_database() -> dict[str, object]:
