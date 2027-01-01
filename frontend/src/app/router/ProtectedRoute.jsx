@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { Navigate, useLocation } from "react-router-dom";
 import AlertBanner from "../../components/ui/AlertBanner.jsx";
 import Button from "../../components/ui/Button.jsx";
@@ -6,19 +7,43 @@ import ThemeSwitcher from "../../components/ui/ThemeSwitcher.jsx";
 import { resolveSafeReturnPath } from "../../utils/safeRedirect.js";
 import { AUTH_STATUS, useAuth } from "../providers/AuthProvider.jsx";
 
+export const COLD_START_HINT_DELAY_MS = 4000;
+
 export default function ProtectedRoute({ children }) {
   const { status, unavailableError, verifySession } = useAuth();
   const location = useLocation();
+  const [showColdStartHint, setShowColdStartHint] = useState(false);
+
+  useEffect(() => {
+    if (status !== AUTH_STATUS.INITIALIZING) {
+      return undefined;
+    }
+
+    const timerId = window.setTimeout(() => {
+      setShowColdStartHint(true);
+    }, COLD_START_HINT_DELAY_MS);
+
+    return () => {
+      window.clearTimeout(timerId);
+      setShowColdStartHint(false);
+    };
+  }, [status]);
 
   if (status === AUTH_STATUS.INITIALIZING) {
     return (
-      <main className="flex min-h-screen flex-col items-center justify-center bg-[var(--color-bg-default)] px-6 text-[var(--color-text-primary)]">
+      <main className="flex min-h-screen flex-col items-center justify-center gap-2 bg-[var(--color-bg-default)] px-6 text-center text-[var(--color-text-primary)]">
         <p
           role="status"
           className="m-0 text-[14px] leading-[20px] text-[var(--color-text-secondary)]"
         >
           Verifying your session...
         </p>
+        {showColdStartHint && (
+          <p className="m-0 max-w-[360px] text-[13px] leading-[18px] text-[var(--color-text-muted)]">
+            Waking up Paced&apos;s server. This can take up to a minute on the
+            free hosting plan.
+          </p>
+        )}
       </main>
     );
   }
