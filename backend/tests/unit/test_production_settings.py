@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import base64
 import importlib
+import itertools
 import sys
 
 import pytest
@@ -25,7 +27,23 @@ VALID_PROD_ENV = {
         "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
     ),
     "PACED_RECOVERY_OUTBOX_KEY_ID": "prod-rec-outbox-v1",
+    "PACED_PROXY_SHARED_SECRET": "prod-proxy-shared-secret-at-least-32-bytes7",
 }
+
+ALL_SECRET_VARS = (
+    "PACED_SECRET_KEY",
+    "PACED_RATE_LIMIT_KEY",
+    "PACED_IDEMPOTENCY_KEY",
+    "PACED_OCCURRENCE_LOCATOR_KEY",
+    "PACED_RECOVERY_CODE_KEY",
+    "PACED_RECOVERY_TARGET_KEY",
+    "PACED_RECOVERY_OUTBOX_KEY",
+    "PACED_PROXY_SHARED_SECRET",
+)
+
+NON_OUTBOX_SECRET_VARS = tuple(
+    name for name in ALL_SECRET_VARS if name != "PACED_RECOVERY_OUTBOX_KEY"
+)
 
 
 def _reload_production():
@@ -57,6 +75,10 @@ def test_production_settings_load_with_valid_env(monkeypatch):
         assert mod.CSRF_COOKIE_SECURE is True
         assert mod.CSRF_COOKIE_HTTPONLY is True
         assert mod.CSRF_COOKIE_SAMESITE == "Lax"
+        assert (
+            mod.PACED_PROXY_SHARED_SECRET
+            == (VALID_PROD_ENV["PACED_PROXY_SHARED_SECRET"])
+        )
 
         db = mod.DATABASES["default"]
         assert db["ENGINE"] == "django.db.backends.postgresql"
@@ -74,6 +96,87 @@ def test_production_settings_missing_required_var_fails(monkeypatch, missing_var
     _apply_env(monkeypatch, {missing_var: None})
     try:
         with pytest.raises(ImproperlyConfigured, match=missing_var):
+            _reload_production()
+    finally:
+        sys.modules.pop("config.settings.production", None)
+
+
+@pytest.mark.parametrize("blank_value", ["", "   "])
+def test_production_settings_rejects_blank_proxy_secret(monkeypatch, blank_value):
+    _apply_env(monkeypatch, {"PACED_PROXY_SHARED_SECRET": blank_value})
+    try:
+        with pytest.raises(ImproperlyConfigured, match="PACED_PROXY_SHARED_SECRET"):
+            _reload_production()
+    finally:
+        sys.modules.pop("config.settings.production", None)
+
+
+def test_production_settings_rejects_short_proxy_secret(monkeypatch):
+    _apply_env(monkeypatch, {"PACED_PROXY_SHARED_SECRET": "too-short-proxy-secret"})
+    try:
+        with pytest.raises(ImproperlyConfigured, match="at least 32 bytes"):
+            _reload_production()
+    finally:
+        sys.modules.pop("config.settings.production", None)
+
+
+@pytest.mark.parametrize(
+    ("key_a", "key_b"),
+    list(itertools.combinations(ALL_SECRET_VARS, 2)),
+)
+def test_production_settings_rejects_reusing_any_two_secrets(monkeypatch, key_a, key_b):
+    # Use a 64-char hex secret so it is valid for both HMAC secrets (>=32 bytes)
+    # and PACED_RECOVERY_OUTBOX_KEY (exact 32-byte AES-256 key).
+    duplicate_secret = (
+        "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+    )
+    _apply_env(monkeypatch, {key_a: duplicate_secret, key_b: duplicate_secret})
+    try:
+        with pytest.raises(ImproperlyConfigured, match="mutually independent"):
+            _reload_production()
+    finally:
+        sys.modules.pop("config.settings.production", None)
+
+
+@pytest.mark.parametrize("other_key", NON_OUTBOX_SECRET_VARS)
+def test_production_settings_rejects_outbox_hex_matching_raw_bytes_of_other_secret(
+    monkeypatch, other_key
+):
+    raw_32_ascii = "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6"
+    assert len(raw_32_ascii.encode("utf-8")) == 32
+    hex_encoded = raw_32_ascii.encode("utf-8").hex()
+
+    _apply_env(
+        monkeypatch,
+        {
+            other_key: raw_32_ascii,
+            "PACED_RECOVERY_OUTBOX_KEY": hex_encoded,
+        },
+    )
+    try:
+        with pytest.raises(ImproperlyConfigured, match="mutually independent"):
+            _reload_production()
+    finally:
+        sys.modules.pop("config.settings.production", None)
+
+
+@pytest.mark.parametrize("other_key", NON_OUTBOX_SECRET_VARS)
+def test_production_settings_rejects_outbox_b64_matching_hex_bytes_of_other_secret(
+    monkeypatch, other_key
+):
+    raw_bytes = bytes(range(32, 64))
+    hex_encoded = raw_bytes.hex()
+    b64_encoded = base64.urlsafe_b64encode(raw_bytes).decode("ascii").rstrip("=")
+
+    _apply_env(
+        monkeypatch,
+        {
+            other_key: hex_encoded,
+            "PACED_RECOVERY_OUTBOX_KEY": b64_encoded,
+        },
+    )
+    try:
+        with pytest.raises(ImproperlyConfigured, match="mutually independent"):
             _reload_production()
     finally:
         sys.modules.pop("config.settings.production", None)
@@ -110,18 +213,6 @@ def test_production_settings_rejects_http_csrf_origin(monkeypatch):
     _apply_env(monkeypatch, {"PACED_CSRF_TRUSTED_ORIGINS": "http://paced.pages.dev"})
     try:
         with pytest.raises(ImproperlyConfigured, match="https://"):
-            _reload_production()
-    finally:
-        sys.modules.pop("config.settings.production", None)
-
-
-def test_production_settings_rejects_reused_secret_key(monkeypatch):
-    _apply_env(
-        monkeypatch,
-        {"PACED_RATE_LIMIT_KEY": VALID_PROD_ENV["PACED_SECRET_KEY"]},
-    )
-    try:
-        with pytest.raises(ImproperlyConfigured, match="independent"):
             _reload_production()
     finally:
         sys.modules.pop("config.settings.production", None)
