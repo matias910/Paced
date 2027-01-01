@@ -95,6 +95,28 @@ export async function bootstrapCsrf({ signal } = {}) {
   return data.csrf_token;
 }
 
+function shouldNotifyScheduleMutation(method, path) {
+  if (!UNSAFE_METHODS.has(method)) return false;
+  return (
+    path.startsWith("/tasks/") ||
+    path.startsWith("/recurring-series/") ||
+    path.startsWith("/occurrences/")
+  );
+}
+
+function emitScheduleMutated() {
+  if (
+    typeof window !== "undefined" &&
+    typeof window.dispatchEvent === "function"
+  ) {
+    try {
+      window.dispatchEvent(new CustomEvent("paced:schedule-mutated"));
+    } catch {
+      // Ignore in restricted environments
+    }
+  }
+}
+
 export async function apiRequest(
   path,
   { method = "GET", body, headers: extraHeaders, signal, requireCsrf } = {},
@@ -131,6 +153,9 @@ export async function apiRequest(
   });
 
   if (response.status === 204) {
+    if (shouldNotifyScheduleMutation(normalizedMethod, path)) {
+      emitScheduleMutated();
+    }
     return undefined;
   }
 
@@ -169,5 +194,9 @@ export async function apiRequest(
     });
   }
 
-  return parseJsonSafe(response);
+  const data = await parseJsonSafe(response);
+  if (shouldNotifyScheduleMutation(normalizedMethod, path)) {
+    emitScheduleMutated();
+  }
+  return data;
 }

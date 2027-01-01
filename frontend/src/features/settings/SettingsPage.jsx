@@ -1,9 +1,14 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../../app/providers/AuthProvider.jsx";
 import { useTheme } from "../../app/providers/ThemeProvider.jsx";
 import Button from "../../components/ui/Button.jsx";
 import WorkspaceSidebar from "../../components/ui/WorkspaceSidebar.jsx";
+import {
+  NOTIFICATION_PERMISSION_STATE,
+  getDesktopNotificationPermission,
+  requestDesktopNotificationPermission,
+} from "../../utils/notificationPermission.js";
 import {
   SUGGESTED_ALL_DAY_TIME,
   TIMED_REMINDER_PRESETS,
@@ -27,6 +32,33 @@ export default function SettingsPage() {
   const [isLoggingOut, setIsLoggingOut] = useState(false);
 
   const [prefs, setPrefs] = useState(() => loadReminderDefaults(account?.id));
+  const [permissionState, setPermissionState] = useState(() =>
+    getDesktopNotificationPermission(),
+  );
+  const [isRequestingPermission, setIsRequestingPermission] = useState(false);
+
+  useEffect(() => {
+    const syncPermission = () => {
+      setPermissionState(getDesktopNotificationPermission());
+    };
+    window.addEventListener("focus", syncPermission);
+    document.addEventListener("visibilitychange", syncPermission);
+    return () => {
+      window.removeEventListener("focus", syncPermission);
+      document.removeEventListener("visibilitychange", syncPermission);
+    };
+  }, []);
+
+  const handleEnableDesktopNotifications = async () => {
+    if (isRequestingPermission) return;
+    setIsRequestingPermission(true);
+    try {
+      const next = await requestDesktopNotificationPermission();
+      setPermissionState(next);
+    } finally {
+      setIsRequestingPermission(false);
+    }
+  };
 
   const updatePrefs = (nextPartial) => {
     const merged = { ...prefs, ...nextPartial };
@@ -203,6 +235,75 @@ export default function SettingsPage() {
                 ) : null}
               </div>
             </div>
+
+            {/* Browser / Desktop notifications permission (M05 — H02, RT25, RT43) */}
+            <div className="flex flex-col justify-between gap-3 border-t border-[var(--color-border-default)] pt-4 sm:flex-row sm:items-center">
+              <div className="flex flex-col gap-0.5">
+                <p className="m-0 text-[14px] leading-[20px] font-medium text-[var(--color-text-primary)]">
+                  Desktop notifications
+                </p>
+                {permissionState === NOTIFICATION_PERMISSION_STATE.GRANTED ? (
+                  <p className="m-0 text-[13px] leading-[18px] text-[var(--color-text-secondary)]">
+                    Desktop notifications are enabled while Paced is open in a
+                    background tab. Closed-app delivery is not supported.
+                  </p>
+                ) : permissionState === NOTIFICATION_PERMISSION_STATE.DENIED ? (
+                  <p className="m-0 text-[13px] leading-[18px] text-[var(--color-text-secondary)]">
+                    Desktop notifications are blocked in your browser settings.
+                    In-app reminders still appear while Paced is open and
+                    focused.
+                  </p>
+                ) : permissionState ===
+                  NOTIFICATION_PERMISSION_STATE.UNSUPPORTED ? (
+                  <p className="m-0 text-[13px] leading-[18px] text-[var(--color-text-secondary)]">
+                    This browser does not support desktop notifications. In-app
+                    reminders still appear while Paced is open and focused.
+                  </p>
+                ) : (
+                  <p className="m-0 text-[13px] leading-[18px] text-[var(--color-text-secondary)]">
+                    Allow desktop alerts while Paced is open in a background
+                    tab. In-app reminders always work in the active tab.
+                  </p>
+                )}
+              </div>
+
+              <div className="flex shrink-0 items-center gap-2">
+                {permissionState === NOTIFICATION_PERMISSION_STATE.DEFAULT ? (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={handleEnableDesktopNotifications}
+                    disabled={isRequestingPermission}
+                  >
+                    {isRequestingPermission
+                      ? "Requesting..."
+                      : "Enable notifications"}
+                  </Button>
+                ) : permissionState ===
+                  NOTIFICATION_PERMISSION_STATE.GRANTED ? (
+                  <span
+                    data-testid="notification-permission-status"
+                    className="inline-flex h-[32px] items-center rounded-full bg-[var(--color-status-success-bg)] px-3 text-[13px] font-medium text-[var(--color-status-success-text)]"
+                  >
+                    Enabled
+                  </span>
+                ) : permissionState === NOTIFICATION_PERMISSION_STATE.DENIED ? (
+                  <span
+                    data-testid="notification-permission-status"
+                    className="inline-flex h-[32px] items-center rounded-full bg-[var(--color-status-warning-bg)] px-3 text-[13px] font-medium text-[var(--color-status-warning-text)]"
+                  >
+                    Blocked in browser
+                  </span>
+                ) : (
+                  <span
+                    data-testid="notification-permission-status"
+                    className="inline-flex h-[32px] items-center rounded-full bg-[var(--color-bg-subtle)] px-3 text-[13px] font-medium text-[var(--color-text-secondary)]"
+                  >
+                    Not supported
+                  </span>
+                )}
+              </div>
+            </div>
           </section>
 
           {/* Account card */}
@@ -228,7 +329,8 @@ export default function SettingsPage() {
                   Profile and security
                 </p>
                 <p className="m-0 text-[13px] leading-[18px] text-[var(--color-text-secondary)]">
-                  View your profile, update your password or manage your account.
+                  View your profile, update your password or manage your
+                  account.
                 </p>
               </div>
               <Link to="/account" className="no-underline">

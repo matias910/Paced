@@ -31,10 +31,18 @@ describe("M01 SettingsPage & Figma ReminderSelector", () => {
       </ThemeProvider>,
     );
 
-    expect(screen.getByRole("heading", { name: "Settings" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Appearance" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Reminders" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Account" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Settings" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Appearance" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Reminders" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Account" }),
+    ).toBeInTheDocument();
 
     const defaultSelect = screen.getByLabelText("Default reminder");
     expect(defaultSelect.value).toBe("30");
@@ -102,5 +110,72 @@ describe("M01 SettingsPage & Figma ReminderSelector", () => {
       offset: "5",
       localTime: "09:00",
     });
+  });
+
+  it("exposes honest desktop notification permission states and only requests on explicit click (M05 / RT25)", async () => {
+    const originalNotification = window.Notification;
+
+    try {
+      const requestPermission = vi.fn().mockResolvedValue("granted");
+      function MockNotification() {}
+      MockNotification.permission = "default";
+      MockNotification.requestPermission = requestPermission;
+      window.Notification = MockNotification;
+
+      const { unmount } = render(
+        <ThemeProvider>
+          <MemoryRouter initialEntries={["/settings"]}>
+            <SettingsPage />
+          </MemoryRouter>
+        </ThemeProvider>,
+      );
+
+      // Must NOT prompt on initial mount (RT25)
+      expect(requestPermission).not.toHaveBeenCalled();
+      const enableBtn = screen.getByRole("button", {
+        name: "Enable notifications",
+      });
+      fireEvent.click(enableBtn);
+      expect(requestPermission).toHaveBeenCalledTimes(1);
+      expect(
+        await screen.findByTestId("notification-permission-status"),
+      ).toHaveTextContent("Enabled");
+      expect(
+        screen.getByText(/Closed-app delivery is not supported/i),
+      ).toBeInTheDocument();
+      unmount();
+
+      // Denied state
+      MockNotification.permission = "denied";
+      const deniedView = render(
+        <ThemeProvider>
+          <MemoryRouter initialEntries={["/settings"]}>
+            <SettingsPage />
+          </MemoryRouter>
+        </ThemeProvider>,
+      );
+      expect(
+        screen.getByTestId("notification-permission-status"),
+      ).toHaveTextContent("Blocked in browser");
+      expect(
+        screen.getByText(/In-app reminders still appear while Paced is open/i),
+      ).toBeInTheDocument();
+      deniedView.unmount();
+
+      // Unsupported state
+      delete window.Notification;
+      render(
+        <ThemeProvider>
+          <MemoryRouter initialEntries={["/settings"]}>
+            <SettingsPage />
+          </MemoryRouter>
+        </ThemeProvider>,
+      );
+      expect(
+        screen.getByTestId("notification-permission-status"),
+      ).toHaveTextContent("Not supported");
+    } finally {
+      window.Notification = originalNotification;
+    }
   });
 });
