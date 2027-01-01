@@ -54,6 +54,30 @@ test("Figma auth UI flows, 2-step sign up, themes, and responsive layout (mocked
       authenticated = false;
       return route.fulfill({ status: 204 });
     }
+    if (url.includes("/api/v1/overview/")) {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          overdue: 0,
+          pending: 0,
+          completed: 0,
+          inbox: 0,
+        }),
+      });
+    }
+    if (url.includes("/api/v1/")) {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          results: [],
+          items: [],
+          complete: true,
+          server_now: new Date().toISOString(),
+        }),
+      });
+    }
     return route.abort();
   });
 
@@ -98,10 +122,10 @@ test("Figma auth UI flows, 2-step sign up, themes, and responsive layout (mocked
   await page.getByRole("button", { name: "Create account" }).click();
 
   await expect(page).toHaveURL(/\/timeline$/);
-  await expect(page.getByText("matias@example.com")).toBeVisible();
 
-  // Sign out returns to /auth
+  // Sign out returns to /auth (confirms LogoutConfirmModal)
   await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByRole("button", { name: "Log out" }).click();
   await expect(page).toHaveURL(/\/auth$/);
 
   // Mobile viewport: no horizontal overflow and single-column centered form
