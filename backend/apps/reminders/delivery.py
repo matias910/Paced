@@ -131,7 +131,10 @@ def _revalidate_live_trigger_under_root_lock(
                 return None
             eff_start = start_at.astimezone(dt_timezone.utc)
             offset = int(rem.offset_minutes)
-            if v_ref.effective_start_utc != eff_start or v_ref.offset_minutes != offset:
+            if (
+                v_ref.effective_start_utc != eff_start.replace(microsecond=0)
+                or v_ref.offset_minutes != offset
+            ):
                 return None
             trig_at = resolve_timed_trigger_utc(
                 start_at=eff_start, offset_minutes=offset
@@ -255,7 +258,10 @@ def _revalidate_live_trigger_under_root_lock(
             return None
         eff_start = resolved.effective_start_at.astimezone(dt_timezone.utc)
         offset = int(timing["offset_minutes"])
-        if v_ref.effective_start_utc != eff_start or v_ref.offset_minutes != offset:
+        if (
+            v_ref.effective_start_utc != eff_start.replace(microsecond=0)
+            or v_ref.offset_minutes != offset
+        ):
             return None
         trig_at = resolve_timed_trigger_utc(start_at=eff_start, offset_minutes=offset)
         td = compute_logical_trigger_digest(
