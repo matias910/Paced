@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hmac
+import ipaddress
 from datetime import datetime
 from typing import Any
 
@@ -66,9 +68,26 @@ def detach_django_session_middleware(request: Any) -> None:
 
 
 def get_client_ip(request: Any) -> str:
-    """Return the server-controlled client IP (`REMOTE_ADDR`).
+    """Return the verified client IP address.
 
-    Never trusts arbitrary client-supplied `X-Forwarded-For` headers.
+    - Never trusts arbitrary client-supplied `X-Forwarded-For` or
+      `CF-Connecting-IP` headers.
+    - When `settings.PACED_PROXY_SHARED_SECRET` is configured, trusts
+      `X-Paced-Client-IP` ONLY if `X-Paced-Proxy-Secret` matches in
+      constant time AND the value parses as a valid IPv4/IPv6 address.
+    - Otherwise falls back to `REMOTE_ADDR` (preserving local dev behavior).
     """
     django_request = getattr(request, "_request", request)
+    expected_secret = getattr(settings, "PACED_PROXY_SHARED_SECRET", "")
+    if isinstance(expected_secret, str) and expected_secret:
+        provided_secret = str(django_request.META.get("HTTP_X_PACED_PROXY_SECRET", ""))
+        if provided_secret and hmac.compare_digest(provided_secret, expected_secret):
+            forwarded_ip = str(
+                django_request.META.get("HTTP_X_PACED_CLIENT_IP", "")
+            ).strip()
+            if forwarded_ip:
+                try:
+                    return str(ipaddress.ip_address(forwarded_ip))
+                except ValueError:
+                    pass
     return str(django_request.META.get("REMOTE_ADDR", "")).strip()
