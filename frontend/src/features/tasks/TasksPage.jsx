@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowsDownUp,
   DotsThree,
@@ -13,6 +13,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../app/providers/AuthProvider.jsx";
+import { useWorkspaceContext } from "../../app/providers/WorkspaceContextProvider.jsx";
 import { useTimeBoundaryRefresh } from "../../hooks/useTimeBoundaryRefresh.js";
 import AlertBanner from "../../components/ui/AlertBanner.jsx";
 import Button from "../../components/ui/Button.jsx";
@@ -79,10 +80,33 @@ function groupByCategoryOrdered(tasks) {
 
 export default function TasksPage() {
   const { account, authGeneration, logout, handleSessionExpired } = useAuth();
+  const {
+    saveOriginRoute,
+    saveTasksSnapshot,
+    getTasksSnapshot,
+    saveEditorDraft,
+    getEditorDraft,
+    clearEditorDraft,
+  } = useWorkspaceContext();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const displayTimezone = getBrowserTimezone();
+
+  // Restore valid in-memory tasks filters when returning to bare /tasks within same owner/generation
+  const didAttemptRestoreRef = useRef(false);
+  useEffect(() => {
+    if (didAttemptRestoreRef.current) return;
+    didAttemptRestoreRef.current = true;
+    if (searchParams.toString() === "") {
+      const saved = getTasksSnapshot();
+      if (saved?.searchString) {
+        setSearchParams(new URLSearchParams(saved.searchString), {
+          replace: true,
+        });
+      }
+    }
+  }, [getTasksSnapshot, searchParams, setSearchParams]);
 
   // URL-persisted workspace state for exact context restoration across navigation
   const view = searchParams.get("view") === "inbox" ? "inbox" : "all";
@@ -109,12 +133,56 @@ export default function TasksPage() {
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState(null);
 
-  const [editorState, setEditorState] = useState({
-    isOpen: false,
-    mode: "create",
-    task: null,
-    duplicateDraft: null,
-  });
+  const initialSavedTasksDraft = getEditorDraft("tasks");
+  const [editorState, setEditorState] = useState(() =>
+    initialSavedTasksDraft
+      ? {
+          isOpen: true,
+          mode: initialSavedTasksDraft.mode || "create",
+          task: initialSavedTasksDraft.initialTask || null,
+          duplicateDraft: initialSavedTasksDraft.duplicateDraft || null,
+          restoredDraft: initialSavedTasksDraft.draft || null,
+        }
+      : {
+          isOpen: false,
+          mode: "create",
+          task: null,
+          duplicateDraft: null,
+          restoredDraft: null,
+        },
+  );
+
+  const searchParamsString = searchParams.toString();
+  useEffect(() => {
+    const search = searchParamsString ? `?${searchParamsString}` : "";
+    saveOriginRoute({ pathname: "/tasks", search, label: "Tasks" });
+    saveTasksSnapshot({
+      searchString: searchParamsString,
+      showFiltersPanel,
+    });
+  }, [
+    searchParamsString,
+    showFiltersPanel,
+    saveOriginRoute,
+    saveTasksSnapshot,
+  ]);
+
+  const handleTasksDraftChange = useCallback(
+    (nextDraft) => {
+      saveEditorDraft("tasks", {
+        mode: editorState.mode,
+        initialTask: editorState.task,
+        duplicateDraft: editorState.duplicateDraft,
+        draft: nextDraft,
+      });
+    },
+    [
+      editorState.mode,
+      editorState.task,
+      editorState.duplicateDraft,
+      saveEditorDraft,
+    ],
+  );
   const [togglingTaskId, setTogglingTaskId] = useState(null);
   const [selectedActivity, setSelectedActivity] = useState(null);
 
@@ -1215,16 +1283,23 @@ export default function TasksPage() {
             mode={editorState.mode}
             initialTask={editorState.task}
             duplicateDraft={editorState.duplicateDraft}
+            restoredDraft={editorState.restoredDraft}
+            onDraftChange={handleTasksDraftChange}
             categories={categories}
-            onClose={() =>
+            onClose={() => {
+              clearEditorDraft("tasks");
               setEditorState({
                 isOpen: false,
                 mode: "create",
                 task: null,
                 duplicateDraft: null,
-              })
-            }
-            onSaved={handleTaskSaved}
+                restoredDraft: null,
+              });
+            }}
+            onSaved={async (saved) => {
+              clearEditorDraft("tasks");
+              await handleTaskSaved(saved);
+            }}
             onVersionConflict={() => refreshTaskQueries(editorState.task?.id)}
           />
         ) : null}

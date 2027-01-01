@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
+import { ArrowLeft } from "@phosphor-icons/react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../../app/providers/AuthProvider.jsx";
 import { useTheme } from "../../app/providers/ThemeProvider.jsx";
+import { useWorkspaceContext } from "../../app/providers/WorkspaceContextProvider.jsx";
 import Button from "../../components/ui/Button.jsx";
 import WorkspaceSidebar from "../../components/ui/WorkspaceSidebar.jsx";
 import {
@@ -29,6 +31,8 @@ export default function SettingsPage() {
   const { account, logout } = useAuth();
   const { preference: themePreference, setPreference: setThemePreference } =
     useTheme();
+  const { getOriginRoute } = useWorkspaceContext();
+  const origin = getOriginRoute();
   const [isLoggingOut, setIsLoggingOut] = useState(false);
 
   const [prefs, setPrefs] = useState(() => loadReminderDefaults(account?.id));
@@ -89,14 +93,26 @@ export default function SettingsPage() {
 
       <main className="flex-1 px-5 py-6 sm:px-8 sm:py-8 lg:px-10 lg:py-8">
         <div className="flex w-full flex-col gap-6">
-          {/* Header */}
-          <header className="flex flex-col gap-1">
-            <h1 className="m-0 text-[28px] leading-[36px] font-normal tracking-[-0.01em] text-[var(--color-text-primary)]">
-              Settings
-            </h1>
-            <p className="m-0 text-[14px] leading-[20px] text-[var(--color-text-secondary)]">
-              Make Paced work the way you do.
-            </p>
+          {/* Header with return-to-origin navigation (M06 / H06) */}
+          <header className="flex flex-col gap-2">
+            <div>
+              <Link
+                to={`${origin.pathname}${origin.search}`}
+                data-testid="settings-back-link"
+                className="inline-flex items-center gap-1.5 rounded-[8px] px-1.5 py-1 text-[13px] leading-[18px] font-medium text-[var(--color-text-secondary)] no-underline transition-colors hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)] focus-visible:outline-2 focus-visible:outline-[var(--color-border-focus)]"
+              >
+                <ArrowLeft size={15} weight="regular" aria-hidden="true" />
+                <span>Back to {origin.label}</span>
+              </Link>
+            </div>
+            <div className="flex flex-col gap-1">
+              <h1 className="m-0 text-[28px] leading-[36px] font-normal tracking-[-0.01em] text-[var(--color-text-primary)]">
+                Settings
+              </h1>
+              <p className="m-0 text-[14px] leading-[20px] text-[var(--color-text-secondary)]">
+                Make Paced work the way you do.
+              </p>
+            </div>
           </header>
 
           {/* Appearance card */}

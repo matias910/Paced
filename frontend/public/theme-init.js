@@ -9,7 +9,9 @@
           ? "dark"
           : "light";
     document.documentElement.dataset.theme = resolved;
+    document.documentElement.style.colorScheme = resolved;
   } catch {
     document.documentElement.dataset.theme = "light";
+    document.documentElement.style.colorScheme = "light";
   }
 })();
