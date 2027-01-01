@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { User } from "@phosphor-icons/react";
-import { useNavigate } from "react-router-dom";
+import { ArrowLeft, User } from "@phosphor-icons/react";
+import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../../app/providers/AuthProvider.jsx";
+import { useWorkspaceContext } from "../../app/providers/WorkspaceContextProvider.jsx";
 import AlertBanner from "../../components/ui/AlertBanner.jsx";
 import Button from "../../components/ui/Button.jsx";
 import LogoutConfirmModal from "../../components/ui/LogoutConfirmModal.jsx";
@@ -12,6 +13,8 @@ import DeleteAccountModal from "./DeleteAccountModal.jsx";
 
 export default function MyAccountPage() {
   const { account, logout } = useAuth();
+  const { getOriginRoute } = useWorkspaceContext();
+  const origin = getOriginRoute();
   const navigate = useNavigate();
   const [isChangePasswordOpen, setIsChangePasswordOpen] = useState(false);
   const [isDeleteAccountOpen, setIsDeleteAccountOpen] = useState(false);
@@ -50,13 +53,25 @@ export default function MyAccountPage() {
       />
 
       <main className="flex w-full flex-1 flex-col gap-6 px-5 py-6 sm:px-8 lg:px-10 lg:py-8">
-        <header className="flex flex-col gap-1">
-          <h1 className="m-0 text-[28px] leading-[36px] font-semibold text-[var(--color-text-primary)]">
-            My account
-          </h1>
-          <p className="m-0 text-[14px] leading-[20px] text-[var(--color-text-secondary)]">
-            Your profile and account security.
-          </p>
+        <header className="flex flex-col gap-2">
+          <div>
+            <Link
+              to={`${origin.pathname}${origin.search}`}
+              data-testid="account-back-link"
+              className="inline-flex items-center gap-1.5 rounded-[8px] px-1.5 py-1 text-[13px] leading-[18px] font-medium text-[var(--color-text-secondary)] no-underline transition-colors hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)] focus-visible:outline-2 focus-visible:outline-[var(--color-border-focus)]"
+            >
+              <ArrowLeft size={15} weight="regular" aria-hidden="true" />
+              <span>Back to {origin.label}</span>
+            </Link>
+          </div>
+          <div className="flex flex-col gap-1">
+            <h1 className="m-0 text-[28px] leading-[36px] font-semibold text-[var(--color-text-primary)]">
+              My account
+            </h1>
+            <p className="m-0 text-[14px] leading-[20px] text-[var(--color-text-secondary)]">
+              Your profile and account security.
+            </p>
+          </div>
         </header>
 
         {logoutError ? (

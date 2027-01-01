@@ -181,6 +181,8 @@ export default function TaskEditorModal({
   mode = "create",
   initialTask = null,
   duplicateDraft = null,
+  restoredDraft = null,
+  onDraftChange = null,
   defaultScheduleDate = null,
   inline = false,
   categories = [],
@@ -194,15 +196,22 @@ export default function TaskEditorModal({
   const isDuplicate = mode === "duplicate" && Boolean(duplicateDraft);
   const reminderDefaults = loadReminderDefaults(account?.id);
 
-  const [draft, setDraft] = useState(() =>
-    buildInitialDraft(
-      initialTask,
-      duplicateDraft,
-      displayTimezone,
-      defaultScheduleDate,
-      reminderDefaults,
-    ),
+  const [draft, setDraft] = useState(
+    () =>
+      restoredDraft ||
+      buildInitialDraft(
+        initialTask,
+        duplicateDraft,
+        displayTimezone,
+        defaultScheduleDate,
+        reminderDefaults,
+      ),
   );
+
+  useEffect(() => {
+    if (!isOpen || typeof onDraftChange !== "function") return;
+    onDraftChange(draft);
+  }, [isOpen, draft, onDraftChange]);
   const [showReminderSelector, setShowReminderSelector] = useState(false);
   const [showMoreProperties, setShowMoreProperties] = useState(() =>
     Boolean(

@@ -4,6 +4,7 @@ import { BrowserRouter } from "react-router-dom";
 import { AuthProvider } from "./app/providers/AuthProvider.jsx";
 import { ReminderProvider } from "./app/providers/ReminderProvider.jsx";
 import { ThemeProvider } from "./app/providers/ThemeProvider.jsx";
+import { WorkspaceContextProvider } from "./app/providers/WorkspaceContextProvider.jsx";
 import AppRouter from "./app/router/AppRouter.jsx";
 import { createAppQueryClient } from "./services/queries/queryClient.js";
 
@@ -16,7 +17,9 @@ export function AppProviders({ children, queryClient: providedQueryClient }) {
     <ThemeProvider>
       <QueryClientProvider client={queryClient}>
         <AuthProvider>
-          <ReminderProvider>{children}</ReminderProvider>
+          <WorkspaceContextProvider>
+            <ReminderProvider>{children}</ReminderProvider>
+          </WorkspaceContextProvider>
         </AuthProvider>
       </QueryClientProvider>
     </ThemeProvider>
