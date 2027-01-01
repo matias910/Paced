@@ -377,17 +377,17 @@ export default function WorkspaceSidebar({
 
   return (
     <>
-      {/* Mobile & tablet top bar — hamburger menu on top right */}
-      <div className="flex items-center justify-between border-b border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-4 py-3 lg:hidden">
-        <PacedBrandMark />
+      {/* Mobile & tablet top bar — hamburger menu on top left */}
+      <div className="flex items-center gap-3 border-b border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-4 py-3 lg:hidden">
         <button
           type="button"
           onClick={() => setMobileOpen(true)}
           aria-label="Open navigation menu"
-          className="flex h-[36px] w-[36px] cursor-pointer items-center justify-center rounded-[8px] border border-[var(--color-border-default)] bg-transparent text-[var(--color-text-primary)] hover:bg-[var(--color-bg-hover)]"
+          className="flex h-[36px] w-[36px] cursor-pointer items-center justify-center rounded-[8px] border-0 bg-transparent text-[var(--color-text-primary)] hover:bg-[var(--color-bg-hover)]"
         >
-          <List size={20} aria-hidden="true" />
+          <List size={22} aria-hidden="true" />
         </button>
+        <PacedBrandMark />
       </div>
 
       {/* Mobile slide-over drawer */}
