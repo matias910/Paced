@@ -134,22 +134,59 @@ export function localWallTimeToUtcIso(dateStr, timeStr, timeZone) {
   return { ok: true, utcIso: new Date(candidateMs).toISOString() };
 }
 
+function formatShortMonthDayFromIso(isoDate) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate || "");
+  if (!m) return isoDate || "";
+  const dt = new Date(
+    Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0),
+  );
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  }).format(dt);
+}
+
+function format12HourTime(epochMs, timeZone) {
+  const fmt = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+  });
+  return fmt.format(new Date(epochMs));
+}
+
 export function formatTaskSchedule(schedule, timeZone) {
   if (!schedule || schedule.kind === "unscheduled") {
-    return "Unscheduled (Inbox)";
+    return "No date · Inbox";
   }
   if (schedule.kind === "all_day") {
-    return `All day · ${schedule.date}`;
+    return `${formatShortMonthDayFromIso(schedule.date)} · All day`;
   }
   if (schedule.kind === "timed") {
     const start = utcIsoToLocalParts(schedule.start_at, timeZone);
     const due = utcIsoToLocalParts(schedule.due_at, timeZone);
-    if (start.date === due.date) {
-      return `${start.date} · ${start.time} – ${due.time}`;
+    const startMs = Date.parse(schedule.start_at);
+    const dueMs = Date.parse(schedule.due_at);
+    if (!Number.isFinite(startMs) || !Number.isFinite(dueMs)) {
+      return "No date · Inbox";
     }
-    return `${start.date} ${start.time} – ${due.date} ${due.time}`;
+    const start12 = format12HourTime(startMs, timeZone);
+    const due12 = format12HourTime(dueMs, timeZone);
+    if (start.date === due.date) {
+      const dateLabel = formatShortMonthDayFromIso(start.date);
+      // Match Figma: "Dec 8 · 7:00–7:45 AM" when same AM/PM, else "Dec 8 · 11:30 AM–12:30 PM"
+      const sParts = start12.split(/\s+/);
+      const dParts = due12.split(/\s+/);
+      if (sParts.length === 2 && dParts.length === 2 && sParts[1] === dParts[1]) {
+        return `${dateLabel} · ${sParts[0]}–${due12}`;
+      }
+      return `${dateLabel} · ${start12}–${due12}`;
+    }
+    return `${formatShortMonthDayFromIso(start.date)}, ${start12} – ${formatShortMonthDayFromIso(due.date)}, ${due12}`;
   }
-  return "Unscheduled";
+  return "No date · Inbox";
 }
 
 export function formatReminderSummary(reminder) {

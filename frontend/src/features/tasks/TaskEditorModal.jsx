@@ -73,8 +73,14 @@ function formatDurationLabel(startDate, startTime, dueDate, dueTime, timeZone) {
   return `${h}h ${m} min`;
 }
 
-function buildInitialDraft(initialTask, duplicateDraft, timeZone) {
-  const today = todayLocalIsoDate(timeZone);
+function buildInitialDraft(
+  initialTask,
+  duplicateDraft,
+  timeZone,
+  defaultScheduleDate = null,
+  reminderDefaults = null,
+) {
+  const today = defaultScheduleDate || todayLocalIsoDate(timeZone);
 
   if (duplicateDraft) {
     const sched = duplicateDraft.schedule || { kind: "unscheduled" };
@@ -107,21 +113,29 @@ function buildInitialDraft(initialTask, duplicateDraft, timeZone) {
   }
 
   if (!initialTask) {
+    const startScheduled = Boolean(defaultScheduleDate);
+    const remDef = startScheduled
+      ? draftReminderFromDefaults("timed", reminderDefaults)
+      : {
+          reminderMode: "off",
+          reminderOffset: "30",
+          reminderLocalTime: "09:00",
+        };
     return {
       title: "",
       description: "",
       categoryId: "",
       priority: "",
       effort: "",
-      scheduleKind: "unscheduled",
+      scheduleKind: startScheduled ? "timed" : "unscheduled",
       allDayDate: today,
       startDate: today,
-      startTime: "09:00",
+      startTime: "10:00",
       dueDate: today,
-      dueTime: "10:00",
-      reminderMode: "off",
-      reminderOffset: "30",
-      reminderLocalTime: "09:00",
+      dueTime: "10:30",
+      reminderMode: remDef.reminderMode,
+      reminderOffset: remDef.reminderOffset,
+      reminderLocalTime: remDef.reminderLocalTime,
     };
   }
 
@@ -167,6 +181,8 @@ export default function TaskEditorModal({
   mode = "create",
   initialTask = null,
   duplicateDraft = null,
+  defaultScheduleDate = null,
+  inline = false,
   categories = [],
   onClose,
   onSaved,
@@ -179,7 +195,13 @@ export default function TaskEditorModal({
   const reminderDefaults = loadReminderDefaults(account?.id);
 
   const [draft, setDraft] = useState(() =>
-    buildInitialDraft(initialTask, duplicateDraft, displayTimezone),
+    buildInitialDraft(
+      initialTask,
+      duplicateDraft,
+      displayTimezone,
+      defaultScheduleDate,
+      reminderDefaults,
+    ),
   );
   const [showReminderSelector, setShowReminderSelector] = useState(false);
   const [showMoreProperties, setShowMoreProperties] = useState(() =>
@@ -871,13 +893,17 @@ export default function TaskEditorModal({
       role="dialog"
       aria-modal="false"
       aria-labelledby="task-editor-title"
-      className="fixed inset-x-3 bottom-3 z-40 flex max-h-[85vh] flex-col gap-5 overflow-y-auto rounded-[24px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-5 shadow-[var(--shadow-high)] sm:inset-x-auto sm:top-6 sm:right-6 sm:bottom-auto sm:max-h-[calc(100vh-3rem)] sm:w-[460px] sm:p-6"
+      className={
+        inline
+          ? "fixed inset-x-3 bottom-3 z-40 flex max-h-[85vh] flex-col gap-5 overflow-y-auto rounded-[24px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-5 shadow-[var(--shadow-high)] lg:static lg:z-auto lg:max-h-none lg:w-[400px] lg:shrink-0 lg:self-start lg:p-6 lg:shadow-[var(--shadow-medium)] xl:w-[420px]"
+          : "fixed inset-x-3 bottom-3 z-40 flex max-h-[85vh] flex-col gap-5 overflow-y-auto rounded-[24px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-5 shadow-[var(--shadow-high)] sm:inset-x-auto sm:top-6 sm:right-6 sm:bottom-auto sm:max-h-[calc(100vh-3rem)] sm:w-[440px] sm:p-6"
+      }
     >
-      {/* Top bar */}
+      {/* Top bar (Figma 45:1564) */}
       <div className="flex items-center justify-between gap-3">
         <h2
           id="task-editor-title"
-          className="m-0 text-[14px] leading-[20px] font-medium text-[var(--color-text-secondary)]"
+          className="m-0 text-[20px] leading-[28px] font-medium text-[var(--color-text-primary)]"
         >
           {isEdit
             ? "Edit task"
@@ -906,7 +932,7 @@ export default function TaskEditorModal({
       >
         {formError ? <AlertBanner tone="error">{formError}</AlertBanner> : null}
 
-        {/* Large Figma inline title input + duration badge */}
+        {/* Large Figma inline title input + All day checkbox + duration label (Figma 45:1564) */}
         <div className="flex flex-col gap-1">
           <div className="flex items-center justify-between gap-2 border-b border-[var(--color-border-default)] pb-2 focus-within:border-[var(--color-border-focus)]">
             <input
@@ -919,13 +945,28 @@ export default function TaskEditorModal({
               value={draft.title}
               onChange={(e) => updateField("title", e.target.value)}
               disabled={isSubmitting}
-              className="w-full border-0 bg-transparent p-0 text-[20px] leading-[28px] font-medium text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)] focus:outline-none"
+              className="w-full border-0 bg-transparent p-0 text-[18px] leading-[26px] font-medium text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)] focus:outline-none"
             />
             {durationLabel ? (
-              <span className="shrink-0 rounded-full bg-[var(--color-bg-hover)] px-2.5 py-0.5 text-[12px] leading-[16px] font-medium text-[var(--color-text-secondary)]">
+              <span className="shrink-0 text-[12px] leading-[16px] font-medium text-[var(--color-text-secondary)]">
                 {durationLabel}
               </span>
             ) : null}
+            <label className="flex shrink-0 cursor-pointer items-center gap-1.5 pl-1 text-[13px] leading-[18px] text-[var(--color-text-primary)] select-none">
+              <input
+                type="checkbox"
+                checked={draft.scheduleKind === "all_day"}
+                onChange={(e) =>
+                  updateField(
+                    "scheduleKind",
+                    e.target.checked ? "all_day" : "timed",
+                  )
+                }
+                disabled={isSubmitting}
+                className="h-[16px] w-[16px] cursor-pointer accent-[var(--color-action-primary)]"
+              />
+              <span>All day</span>
+            </label>
           </div>
           {fieldErrors.title ? (
             <p
@@ -1008,22 +1049,6 @@ export default function TaskEditorModal({
                     />
                   )}
                 </div>
-
-                <label className="flex h-[40px] cursor-pointer items-center gap-2 rounded-[8px] px-2 text-[14px] text-[var(--color-text-primary)] select-none hover:bg-[var(--color-bg-hover)]">
-                  <input
-                    type="checkbox"
-                    checked={draft.scheduleKind === "all_day"}
-                    onChange={(e) =>
-                      updateField(
-                        "scheduleKind",
-                        e.target.checked ? "all_day" : "timed",
-                      )
-                    }
-                    disabled={isSubmitting}
-                    className="h-[18px] w-[18px] cursor-pointer accent-[var(--color-action-primary)]"
-                  />
-                  <span>All day</span>
-                </label>
               </div>
               {fieldErrors.allDayDate ? (
                 <p
@@ -1279,7 +1304,7 @@ export default function TaskEditorModal({
           value={draft.categoryId}
           onChange={(e) => updateField("categoryId", e.target.value)}
           disabled={isSubmitting}
-          className="h-[44px] w-full cursor-pointer rounded-[8px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-3 text-[14px] text-[var(--color-text-primary)] focus:border-[var(--color-border-focus)] focus:outline-none"
+          className="h-[44px] w-full cursor-pointer rounded-[8px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-3 py-0 text-[14px] leading-none text-[var(--color-text-primary)] focus:border-[var(--color-border-focus)] focus:outline-none"
         >
           <option value="">No category</option>
           {categories.map((cat) => (

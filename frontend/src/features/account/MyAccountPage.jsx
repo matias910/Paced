@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { useAuth } from "../../app/providers/AuthProvider.jsx";
 import AlertBanner from "../../components/ui/AlertBanner.jsx";
 import Button from "../../components/ui/Button.jsx";
+import LogoutConfirmModal from "../../components/ui/LogoutConfirmModal.jsx";
 import WorkspaceSidebar from "../../components/ui/WorkspaceSidebar.jsx";
 import { isCsrfFailedError } from "../../services/api/errors.js";
 import ChangePasswordModal from "./ChangePasswordModal.jsx";
@@ -14,6 +15,7 @@ export default function MyAccountPage() {
   const navigate = useNavigate();
   const [isChangePasswordOpen, setIsChangePasswordOpen] = useState(false);
   const [isDeleteAccountOpen, setIsDeleteAccountOpen] = useState(false);
+  const [isLogoutConfirmOpen, setIsLogoutConfirmOpen] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState(null);
 
@@ -47,7 +49,7 @@ export default function MyAccountPage() {
         isLoggingOut={isLoggingOut}
       />
 
-      <main className="mx-auto flex w-full max-w-[920px] flex-1 flex-col gap-6 px-5 py-6 sm:px-8 lg:p-8">
+      <main className="flex w-full flex-1 flex-col gap-6 px-5 py-6 sm:px-8 lg:px-10 lg:py-8">
         <header className="flex flex-col gap-1">
           <h1 className="m-0 text-[28px] leading-[36px] font-semibold text-[var(--color-text-primary)]">
             My account
@@ -143,7 +145,7 @@ export default function MyAccountPage() {
               </div>
               <Button
                 variant="secondary"
-                onClick={handleLogout}
+                onClick={() => setIsLogoutConfirmOpen(true)}
                 disabled={isLoggingOut}
               >
                 {isLoggingOut ? "Logging out..." : "Log out"}
@@ -187,6 +189,15 @@ export default function MyAccountPage() {
       <DeleteAccountModal
         isOpen={isDeleteAccountOpen}
         onClose={() => setIsDeleteAccountOpen(false)}
+      />
+      <LogoutConfirmModal
+        isOpen={isLogoutConfirmOpen}
+        isLoggingOut={isLoggingOut}
+        onCancel={() => setIsLogoutConfirmOpen(false)}
+        onConfirm={async () => {
+          setIsLogoutConfirmOpen(false);
+          await handleLogout();
+        }}
       />
     </div>
   );

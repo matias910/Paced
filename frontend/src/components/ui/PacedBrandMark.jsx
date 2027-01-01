@@ -1,6 +1,6 @@
 import pacedLogoUrl from "../../assets/figma/paced-logo.svg";
 
-export default function PacedBrandMark({ className = "" }) {
+export default function PacedBrandMark({ className = "", iconOnly = false }) {
   return (
     <div
       className={["inline-flex items-center gap-3", className]
@@ -9,15 +9,21 @@ export default function PacedBrandMark({ className = "" }) {
     >
       <img
         src={pacedLogoUrl}
-        alt=""
-        width={48}
-        height={48}
-        aria-hidden="true"
-        className="block h-[48px] w-[48px] shrink-0"
+        alt="Paced"
+        width={iconOnly ? 36 : 40}
+        height={iconOnly ? 36 : 40}
+        aria-hidden={!iconOnly}
+        className={
+          iconOnly
+            ? "block h-[36px] w-[36px] shrink-0"
+            : "block h-[40px] w-[40px] shrink-0"
+        }
       />
-      <span className="text-[28px] leading-[36px] font-normal tracking-normal text-[var(--color-text-primary)]">
-        Paced
-      </span>
+      {!iconOnly ? (
+        <span className="text-[24px] leading-[32px] font-medium tracking-normal text-[var(--color-text-primary)]">
+          Paced
+        </span>
+      ) : null}
     </div>
   );
 }

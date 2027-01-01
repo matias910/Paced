@@ -95,7 +95,7 @@ export default function ReminderSelector({
           aria-label="Reminder timing"
           value={singleTimedValue}
           onChange={(e) => handleSingleTimedChange(e.target.value)}
-          className="h-[44px] w-full cursor-pointer rounded-[8px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-3 text-[14px] leading-[20px] text-[var(--color-text-primary)] focus:border-[var(--color-border-focus)] focus:outline-none"
+          className="h-[44px] w-full cursor-pointer rounded-[8px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-3 py-0 text-[14px] leading-none text-[var(--color-text-primary)] focus:border-[var(--color-border-focus)] focus:outline-none"
         >
           <option value="off">Off</option>
           {TIMED_REMINDER_PRESETS.map((preset) => (
@@ -111,7 +111,7 @@ export default function ReminderSelector({
             aria-label="Reminder mode"
             value={mode}
             onChange={(e) => setMode(e.target.value)}
-            className="h-[44px] w-full cursor-pointer rounded-[8px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-3 text-[14px] leading-[20px] text-[var(--color-text-primary)] focus:border-[var(--color-border-focus)] focus:outline-none"
+            className="h-[44px] w-full cursor-pointer rounded-[8px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-3 py-0 text-[14px] leading-none text-[var(--color-text-primary)] focus:border-[var(--color-border-focus)] focus:outline-none"
           >
             {allowInherit ? (
               <option value="inherit">
@@ -132,7 +132,7 @@ export default function ReminderSelector({
               aria-label="Reminder offset"
               value={offset}
               onChange={(e) => setOffset(e.target.value)}
-              className="h-[44px] w-full cursor-pointer rounded-[8px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-3 text-[14px] leading-[20px] text-[var(--color-text-primary)] focus:border-[var(--color-border-focus)] focus:outline-none"
+              className="h-[44px] w-full cursor-pointer rounded-[8px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-3 py-0 text-[14px] leading-none text-[var(--color-text-primary)] focus:border-[var(--color-border-focus)] focus:outline-none"
             >
               {TIMED_REMINDER_PRESETS.map((preset) => (
                 <option key={preset.value} value={preset.value}>

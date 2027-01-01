@@ -49,6 +49,7 @@ import {
   taskDetailQueryKey,
 } from "../../services/queries/queryClient.js";
 import { formatTaskSchedule } from "../../utils/dateUtils.js";
+import { computeElapsedProgress } from "../timeline/timelineLayout.js";
 import CategoryManagementPanel from "../categories/CategoryManagementPanel.jsx";
 import TaskDetailModal from "./TaskDetailModal.jsx";
 import TaskEditorModal from "./TaskEditorModal.jsx";
@@ -722,10 +723,16 @@ export default function TasksPage() {
   const renderTaskRow = (task) => {
     const isCompleted = task.status === "completed";
     const isToggling = togglingTaskId === task.id;
+    const isOngoing =
+      !isCompleted &&
+      !task.is_overdue &&
+      task.schedule?.kind === "timed" &&
+      computeElapsedProgress(task.schedule.start_at, task.schedule.due_at) !==
+        null;
     return (
       <li
         key={task.id}
-        className="grid grid-cols-1 items-center gap-2 px-5 py-3.5 transition-colors hover:bg-[var(--color-bg-hover)] md:grid-cols-[minmax(0,1fr)_180px_140px_110px_40px] md:gap-3"
+        className="grid grid-cols-1 items-center gap-2 rounded-[12px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-4 py-3.5 transition-colors hover:border-[var(--color-border-focus)] hover:bg-[var(--color-bg-hover)] md:grid-cols-[minmax(0,1fr)_180px_140px_110px_40px] md:gap-3"
       >
         <div className="flex min-w-0 items-center gap-3">
           <button
@@ -783,7 +790,11 @@ export default function TasksPage() {
         </div>
 
         <div className="pl-9 md:pl-0">
-          <StatusBadge status={task.status} isOverdue={task.is_overdue} />
+          <StatusBadge
+            status={task.status}
+            isOverdue={task.is_overdue}
+            isOngoing={isOngoing}
+          />
         </div>
 
         <div className="hidden justify-end md:flex">
@@ -867,7 +878,7 @@ export default function TasksPage() {
               aria-label="Filter by category"
               value={categoryFilter}
               onChange={(e) => updateUrlParam({ category: e.target.value })}
-              className="h-[44px] cursor-pointer rounded-[12px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-3 text-[14px] text-[var(--color-text-primary)] focus:border-[var(--color-border-focus)] focus:outline-none"
+              className="h-[44px] cursor-pointer rounded-[12px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-3 py-0 text-[14px] leading-none text-[var(--color-text-primary)] focus:border-[var(--color-border-focus)] focus:outline-none"
             >
               <option value="all">All categories</option>
               <option value="uncategorized">No category</option>
@@ -882,7 +893,7 @@ export default function TasksPage() {
               aria-label="Sort tasks"
               value={sortBy}
               onChange={(e) => updateUrlParam({ sort: e.target.value })}
-              className="h-[44px] cursor-pointer rounded-[12px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-3 text-[14px] text-[var(--color-text-primary)] focus:border-[var(--color-border-focus)] focus:outline-none"
+              className="h-[44px] cursor-pointer rounded-[12px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-3 py-0 text-[14px] leading-none text-[var(--color-text-primary)] focus:border-[var(--color-border-focus)] focus:outline-none"
             >
               <option value="due_at">Sort: Due date</option>
               <option value="priority">Sort: Priority</option>
@@ -1115,7 +1126,7 @@ export default function TasksPage() {
                     aria-label={
                       group.label ? `${group.label} tasks` : "Tasks list"
                     }
-                    className="m-0 flex list-none flex-col divide-y divide-[var(--color-border-default)] p-0"
+                    className="m-0 flex list-none flex-col gap-3 p-4"
                   >
                     {group.items.map(renderTaskRow)}
                   </ul>
@@ -1154,15 +1165,23 @@ export default function TasksPage() {
           ) : null}
         </section>
 
-        {/* Figma Floating Action Button (26:378) */}
-        <button
-          type="button"
-          onClick={openCreateEditor}
-          aria-label="Create task"
-          className="fixed right-6 bottom-6 z-30 flex h-[56px] w-[56px] cursor-pointer items-center justify-center rounded-[16px] border-0 bg-[var(--color-action-primary)] text-[var(--color-action-on-primary)] shadow-[var(--shadow-high)] transition-colors hover:bg-[var(--color-action-hover)]"
-        >
-          <Plus size={24} weight="bold" aria-hidden="true" />
-        </button>
+        {/* Figma Floating Action Button with Create task label (45:250) */}
+        <div className="fixed right-6 bottom-6 z-30 flex items-center gap-3">
+          <span
+            aria-hidden="true"
+            className="hidden text-[14px] leading-[20px] font-medium text-[var(--color-text-secondary)] sm:inline"
+          >
+            Create task
+          </span>
+          <button
+            type="button"
+            onClick={openCreateEditor}
+            aria-label="Create task"
+            className="flex h-[56px] w-[56px] cursor-pointer items-center justify-center rounded-[16px] border-0 bg-[var(--color-action-primary)] text-[var(--color-action-on-primary)] shadow-[var(--shadow-high)] transition-colors hover:bg-[var(--color-action-hover)]"
+          >
+            <Plus size={24} weight="bold" aria-hidden="true" />
+          </button>
+        </div>
 
         {/* Task Details Panel */}
         <TaskDetailModal
