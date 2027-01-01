@@ -17,7 +17,7 @@ describe("frontend foundation", () => {
     window.history.pushState({}, "", "/");
   });
 
-  it("mounts the React application shell and entry navigation", async () => {
+  it("mounts the React application shell and public landing navigation", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(
       jsonResponse(
         {
@@ -31,12 +31,15 @@ describe("frontend foundation", () => {
     render(<App />);
 
     expect(
-      screen.getByRole("heading", { name: "Paced", level: 1 }),
+      screen.getByRole("heading", {
+        name: /Make time for what really matters/i,
+        level: 1,
+      }),
     ).toBeVisible();
 
     await waitFor(() => {
       expect(
-        screen.getByRole("link", { name: /Sign in or create an account/i }),
+        screen.getByRole("link", { name: /Get started free/i }),
       ).toHaveAttribute("href", "/auth");
     });
   });
