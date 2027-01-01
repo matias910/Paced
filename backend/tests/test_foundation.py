@@ -95,7 +95,7 @@ def test_invalid_database_target_rejected(monkeypatch, field, value):
 
 
 def test_production_settings_fail_closed():
-    with pytest.raises(ImproperlyConfigured, match="does not authorize"):
+    with pytest.raises(ImproperlyConfigured, match="Missing required environment"):
         importlib.import_module("config.settings.production")
 
 

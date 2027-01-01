@@ -1,15 +1,126 @@
-"""Read only explicitly supplied disposable database configuration."""
+"""Environment configuration and validation helpers for Paced settings."""
 
+from __future__ import annotations
+
+import base64
 import os
+from collections.abc import Iterable
+from urllib.parse import urlparse
 
+import dj_database_url
 from django.core.exceptions import ImproperlyConfigured
 
+POSTGRES_SCHEMES = frozenset({"postgres", "postgresql", "pgsql"})
 
-def required(name):
+
+def required(name: str) -> str:
     value = os.environ.get(name)
     if not value or not value.strip():
         raise ImproperlyConfigured(f"Missing required environment variable: {name}")
+    return value.strip()
+
+
+def required_csv(name: str) -> list[str]:
+    raw = required(name)
+    items = [item.strip() for item in raw.split(",") if item.strip()]
+    if not items:
+        raise ImproperlyConfigured(
+            f"Environment variable {name} must contain at least one value."
+        )
+    return items
+
+
+def required_key_id(name: str) -> str:
+    value = required(name)
+    if len(value) > 64:
+        raise ImproperlyConfigured(
+            f"Environment variable {name} must be at most 64 characters."
+        )
     return value
+
+
+def required_secret(
+    name: str,
+    *,
+    min_bytes: int = 32,
+    forbidden: Iterable[str] = (),
+) -> str:
+    value = required(name)
+    if len(value.encode("utf-8")) < min_bytes:
+        raise ImproperlyConfigured(
+            f"Environment variable {name} must be at least {min_bytes} bytes."
+        )
+    for other in forbidden:
+        if other and value == other:
+            raise ImproperlyConfigured(
+                f"Environment variable {name} must be independent from other secrets."
+            )
+    return value
+
+
+def required_aes256_key(
+    name: str,
+    *,
+    forbidden: Iterable[str] = (),
+) -> str:
+    """Validate a 32-byte AES-256 key encoded as 64 hex chars or base64url."""
+    value = required(name)
+    decoded: bytes | None = None
+    if len(value) == 64:
+        try:
+            decoded = bytes.fromhex(value)
+        except ValueError:
+            decoded = None
+    if decoded is None:
+        try:
+            padded = value + "=" * (-len(value) % 4)
+            candidate = base64.urlsafe_b64decode(padded.encode("ascii"))
+            if len(candidate) == 32:
+                decoded = candidate
+        except Exception:
+            decoded = None
+    if decoded is None or len(decoded) != 32:
+        raise ImproperlyConfigured(
+            f"Environment variable {name} must decode to exactly 32 bytes "
+            "(64 hex characters or 32-byte base64url)."
+        )
+    for other in forbidden:
+        if other and (value == other or decoded == other.encode("utf-8")):
+            raise ImproperlyConfigured(
+                f"Environment variable {name} must be independent from other secrets."
+            )
+    return value
+
+
+def production_database() -> dict[str, object]:
+    """Parse and validate Neon/production PostgreSQL configuration from DATABASE_URL."""
+    raw_url = required("DATABASE_URL")
+    parsed = urlparse(raw_url)
+    if parsed.scheme not in POSTGRES_SCHEMES:
+        raise ImproperlyConfigured(
+            "DATABASE_URL must use a PostgreSQL scheme (postgres:// or postgresql://)."
+        )
+    if not parsed.hostname or not parsed.path or parsed.path == "/":
+        raise ImproperlyConfigured(
+            "DATABASE_URL must specify a valid PostgreSQL host and database name."
+        )
+    try:
+        config = dj_database_url.parse(
+            raw_url,
+            conn_max_age=0,
+            conn_health_checks=True,
+            ssl_require=True,
+        )
+    except Exception as exc:
+        raise ImproperlyConfigured("DATABASE_URL is not a valid database URL.") from exc
+
+    if config.get("ENGINE") != "django.db.backends.postgresql":
+        raise ImproperlyConfigured("Production database must use PostgreSQL.")
+    if not config.get("NAME") or not config.get("HOST"):
+        raise ImproperlyConfigured(
+            "DATABASE_URL must specify a PostgreSQL host and database name."
+        )
+    return config
 
 
 def local_database(expected_name):
