@@ -125,6 +125,82 @@ export function formatMonthYearTitle(isoDate) {
   }).format(dt);
 }
 
+/**
+ * Formats e.g. "Thursday, December 31" matching Figma Day Timeline (41:2).
+ */
+export function formatLongDayHeading(isoDate) {
+  const { year, month, day } = parseIsoDateParts(isoDate);
+  const dt = new Date(Date.UTC(year, month - 1, day, 12, 0, 0));
+  return new Intl.DateTimeFormat("en-US", {
+    weekday: "long",
+    month: "long",
+    day: "numeric",
+    timeZone: "UTC",
+  }).format(dt);
+}
+
+/**
+ * Formats e.g. "December 7 – 13" or "Dec 28 – Jan 3" matching Figma Week View (65:3858).
+ */
+export function formatWeekRangeHeading(mondayIso) {
+  const sundayIso = addDaysIso(mondayIso, 6);
+  const s = parseIsoDateParts(mondayIso);
+  const e = parseIsoDateParts(sundayIso);
+  const sDt = new Date(Date.UTC(s.year, s.month - 1, s.day, 12, 0, 0));
+  const eDt = new Date(Date.UTC(e.year, e.month - 1, e.day, 12, 0, 0));
+  if (s.month === e.month && s.year === e.year) {
+    const monthName = new Intl.DateTimeFormat("en-US", {
+      month: "long",
+      timeZone: "UTC",
+    }).format(sDt);
+    return `${monthName} ${s.day} – ${e.day}`;
+  }
+  const sLabel = new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  }).format(sDt);
+  const eLabel = new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  }).format(eDt);
+  return `${sLabel} – ${eLabel}`;
+}
+
+/**
+ * Formats gap duration between consecutive tasks, e.g. "4 hours free", "30 minutes free".
+ */
+export function formatFreeGapLabel(gapMs) {
+  const totalMins = Math.round(gapMs / 60000);
+  if (totalMins <= 0) return "";
+  const hours = Math.floor(totalMins / 60);
+  const mins = totalMins % 60;
+  if (hours === 0) {
+    return `${mins} ${mins === 1 ? "minute" : "minutes"} free`;
+  }
+  if (mins === 0) {
+    return `${hours} ${hours === 1 ? "hour" : "hours"} free`;
+  }
+  return `${hours}h ${mins}m free`;
+}
+
+/**
+ * Computes clamped [0..1] elapsed time progress for an ongoing timed task.
+ * Returns null if the task is not currently ongoing.
+ */
+export function computeElapsedProgress(startIso, dueIso, nowMs = Date.now()) {
+  const startMs = Date.parse(startIso);
+  const dueMs = Date.parse(dueIso);
+  if (!Number.isFinite(startMs) || !Number.isFinite(dueMs) || dueMs <= startMs) {
+    return null;
+  }
+  if (nowMs < startMs || nowMs >= dueMs) {
+    return null;
+  }
+  return Math.max(0, Math.min(1, (nowMs - startMs) / (dueMs - startMs)));
+}
+
 export function formatLocalTimeRange(startIso, dueIso, timeZone) {
   try {
     const fmt = new Intl.DateTimeFormat("en-US", {
@@ -233,8 +309,10 @@ export function buildDayTimelineBuckets(activities, dayIso, timeZone) {
       return { ...item, laneIndex };
     });
     const laneCount = Math.max(1, laneEnds.length);
+    const endMs = Math.max(...cluster.map((i) => i.clippedEndMs));
     return {
       startMs: cluster[0].clippedStartMs,
+      endMs,
       laneCount,
       items: placed.map((p) => ({ ...p, laneCount })),
     };

@@ -4,6 +4,7 @@ import {
   CaretLeft,
   CaretRight,
   Clock,
+  DotsThree,
   Plus,
   Repeat,
   Tray,
@@ -54,9 +55,13 @@ import TaskEditorModal from "../tasks/TaskEditorModal.jsx";
 import {
   addDaysIso,
   buildDayTimelineBuckets,
+  computeElapsedProgress,
+  formatFreeGapLabel,
   formatLocalTimeRange,
+  formatLongDayHeading,
   formatMonthYearTitle,
   formatShortDayHeader,
+  formatWeekRangeHeading,
   getMondayOfWeekIso,
   getTodayLocalIso,
   getWeekDatesIso,
@@ -91,9 +96,23 @@ export default function TimelinePage() {
     duplicateDraft: null,
   });
   const [togglingId, setTogglingId] = useState(null);
+  const [openMenuId, setOpenMenuId] = useState(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [actionError, setActionError] = useState(null);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState(null);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 30000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    if (!openMenuId) return undefined;
+    const onDocClick = () => setOpenMenuId(null);
+    window.addEventListener("click", onDocClick);
+    return () => window.removeEventListener("click", onDocClick);
+  }, [openMenuId]);
 
   const mondayIso = useMemo(
     () => getMondayOfWeekIso(selectedDate),
@@ -424,7 +443,6 @@ export default function TimelinePage() {
   };
 
   const monthHeading = formatMonthYearTitle(selectedDate);
-  const selectedDayHeader = formatShortDayHeader(selectedDate);
 
   return (
     <div className="flex min-h-screen flex-col bg-[var(--color-bg-default)] text-[var(--color-text-primary)] lg:flex-row">
@@ -585,6 +603,9 @@ export default function TimelinePage() {
           <AlertBanner tone="error">{actionError}</AlertBanner>
         ) : null}
 
+        {/* Side-by-side main content + inline Task Details / Create & Edit Task (Figma 45:1564) */}
+        <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
+          <div className="flex min-w-0 flex-1 flex-col gap-4">
         {/* Loading / Error / Day / Week content */}
         {isTimelinePending ? (
           <section
@@ -613,362 +634,595 @@ export default function TimelinePage() {
           </section>
         ) : viewMode === "day" ? (
           /* ================= DAY VIEW (Figma 41:2) ================= */
-          <section
-            aria-label={`Day schedule for ${selectedDate}`}
-            className="flex flex-col gap-4"
-          >
-            <div className="flex items-center justify-between">
-              <h2 className="m-0 text-[16px] leading-[24px] font-medium text-[var(--color-text-primary)]">
-                {selectedDayHeader.weekday}, {selectedDate}
-              </h2>
-              <span className="text-[12px] text-[var(--color-text-muted)]">
-                {dayBuckets.allDay.length +
-                  dayBuckets.timedClusters.reduce(
-                    (acc, c) => acc + c.items.length,
-                    0,
-                  )}{" "}
-                scheduled
-              </span>
-            </div>
+          (() => {
+            const allDayItems = dayBuckets.allDay;
+            const timedItemsFlat = dayBuckets.timedClusters.flatMap(
+              (c) => c.items,
+            );
+            const totalDayTasks = allDayItems.length + timedItemsFlat.length;
+            const remainingDayTasks =
+              allDayItems.filter((a) => a.status !== "completed").length +
+              timedItemsFlat.filter((i) => i.activity.status !== "completed")
+                .length;
 
-            {dayBuckets.allDay.length === 0 &&
-            dayBuckets.timedClusters.length === 0 ? (
-              <div className="flex flex-col items-center justify-center gap-3 rounded-[16px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-6 py-12 text-center shadow-[var(--shadow-low)]">
-                <CalendarBlank
-                  size={36}
-                  className="text-[var(--color-text-muted)]"
-                  aria-hidden="true"
-                />
-                <div className="flex flex-col gap-1">
-                  <p className="m-0 text-[16px] font-medium text-[var(--color-text-primary)]">
-                    No tasks scheduled for {selectedDate}
-                  </p>
-                  <p className="m-0 text-[14px] text-[var(--color-text-secondary)]">
-                    Create a task or switch to another day to see your schedule.
-                  </p>
+            return (
+              <section
+                aria-label={`Day schedule for ${selectedDate}`}
+                className="flex flex-col gap-4"
+              >
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <h2 className="m-0 text-[28px] leading-[36px] font-normal tracking-[-0.01em] text-[var(--color-text-primary)]">
+                    {formatLongDayHeading(selectedDate)}
+                  </h2>
+                  <span className="text-[13px] leading-[18px] font-medium text-[var(--color-text-secondary)]">
+                    {totalDayTasks === 0
+                      ? "0 tasks remaining"
+                      : `${remainingDayTasks} of ${totalDayTasks} ${totalDayTasks === 1 ? "task" : "tasks"} remaining`}
+                  </span>
                 </div>
-                <Button type="button" onClick={openCreateEditor}>
-                  Create task
-                </Button>
-              </div>
-            ) : (
-              <div className="flex flex-col gap-4">
-                {/* All-day row */}
-                {dayBuckets.allDay.length > 0 ? (
-                  <div
-                    aria-label="All-day tasks"
-                    className="flex flex-col gap-2 rounded-[16px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-4 shadow-[var(--shadow-low)]"
-                  >
-                    <span className="text-[12px] font-medium text-[var(--color-text-secondary)]">
-                      All day
-                    </span>
-                    <div className="flex flex-col gap-2">
-                      {dayBuckets.allDay.map((act) => (
-                        <div
-                          key={act.id}
-                          className="flex items-center justify-between gap-3 rounded-[12px] border border-[var(--color-border-default)] bg-[var(--color-bg-default)] px-3.5 py-2.5"
-                        >
-                          <button
-                            type="button"
-                            onClick={() => openDetailFor(act)}
-                            className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 border-0 bg-transparent p-0 text-left"
-                          >
-                            <span
+
+                {totalDayTasks === 0 ? (
+                  <div className="flex flex-col items-center justify-center gap-3 rounded-[16px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-6 py-12 text-center shadow-[var(--shadow-low)]">
+                    <CalendarBlank
+                      size={36}
+                      className="text-[var(--color-text-muted)]"
+                      aria-hidden="true"
+                    />
+                    <div className="flex flex-col gap-1">
+                      <p className="m-0 text-[16px] font-medium text-[var(--color-text-primary)]">
+                        No tasks scheduled for {formatLongDayHeading(selectedDate)}
+                      </p>
+                      <p className="m-0 text-[14px] text-[var(--color-text-secondary)]">
+                        Create a task or switch to another day to see your
+                        schedule.
+                      </p>
+                    </div>
+                    <Button type="button" onClick={openCreateEditor}>
+                      Create task
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-4">
+                    {/* All-day row */}
+                    {allDayItems.length > 0 ? (
+                      <div
+                        aria-label="All-day tasks"
+                        className="flex flex-col gap-2 rounded-[16px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-4 shadow-[var(--shadow-low)]"
+                      >
+                        <span className="text-[12px] font-medium text-[var(--color-text-secondary)]">
+                          All day
+                        </span>
+                        <div className="flex flex-col gap-2">
+                          {allDayItems.map((act) => (
+                            <div
+                              key={act.id}
                               className={[
-                                "truncate text-[14px] leading-[20px] font-medium",
-                                act.status === "completed"
-                                  ? "text-[var(--color-text-muted)] line-through"
-                                  : "text-[var(--color-text-primary)]",
+                                "relative flex items-center justify-between gap-3 rounded-[12px] border bg-[var(--color-bg-default)] px-3.5 py-2.5",
+                                act.status !== "completed" && act.is_overdue
+                                  ? "border-[var(--color-status-error)]"
+                                  : "border-[var(--color-border-default)]",
                               ].join(" ")}
                             >
-                              {act.title}
-                            </span>
-                            {act.type === "recurring_occurrence" ? (
-                              <Repeat
-                                size={14}
-                                className="shrink-0 text-[var(--color-text-secondary)]"
-                                aria-label="Recurring"
-                              />
-                            ) : null}
-                            <EffortBadge effort={act.effort} />
-                            <PriorityBadge priority={act.priority} />
-                            <CategoryTag name={act.category?.name || null} />
-                            <StatusBadge
-                              status={act.status}
-                              isOverdue={act.is_overdue}
-                            />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={togglingId === act.id}
-                            onClick={(e) => handleToggleActivityStatus(act, e)}
-                            aria-label={
-                              act.status === "completed"
-                                ? `Reopen ${act.title}`
-                                : `Complete ${act.title}`
-                            }
-                            className="flex h-[32px] w-[32px] shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 hover:bg-[var(--color-bg-hover)]"
-                          >
-                            <TaskCompletionCircle
-                              status={act.status}
-                              isOverdue={act.is_overdue}
-                            />
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ) : null}
-
-                {/* Timed overlap-lane clusters (Figma 41:2 TaskCard rows) */}
-                {dayBuckets.timedClusters.length > 0 ? (
-                  <div
-                    aria-label="Timed schedule"
-                    className="flex flex-col gap-3"
-                  >
-                    {dayBuckets.timedClusters.map((cluster, cIdx) => {
-                      const first = cluster.items[0];
-                      const gutterLabel = first.startsBeforeDay
-                        ? "12:00 AM"
-                        : formatLocalTimeRange(
-                            first.activity.schedule.start_at,
-                            first.activity.schedule.due_at,
-                            displayTimezone,
-                          ).startLabel;
-
-                      return (
-                        <div
-                          key={`cluster-${cIdx}-${first.activity.id}`}
-                          data-overlap-lanes={cluster.laneCount}
-                          className="flex flex-col gap-2 sm:flex-row sm:items-stretch sm:gap-3"
-                        >
-                          <div className="w-[72px] shrink-0 pt-3 text-left text-[12px] leading-[16px] font-medium text-[var(--color-text-muted)] sm:text-right">
-                            {gutterLabel}
-                          </div>
-
-                          <div
-                            className="grid min-w-0 flex-1 gap-2.5"
-                            style={{
-                              gridTemplateColumns: `repeat(${cluster.laneCount}, minmax(0, 1fr))`,
-                            }}
-                          >
-                            {cluster.items.map((item) => {
-                              const act = item.activity;
-                              const timeMeta = formatLocalTimeRange(
-                                act.schedule.start_at,
-                                act.schedule.due_at,
-                                displayTimezone,
-                              );
-                              const iconTone =
-                                act.status === "completed"
-                                  ? "bg-[var(--color-status-success-bg)] text-[var(--color-status-success-text)]"
-                                  : act.is_overdue
-                                    ? "bg-[var(--color-status-error-bg)] text-[var(--color-status-error-text)]"
-                                    : "bg-[var(--color-status-info-bg)] text-[var(--color-status-info-text)]";
-
-                              return (
-                                <article
-                                  key={act.id}
-                                  data-lane-index={item.laneIndex}
-                                  className="flex items-center gap-3 rounded-[16px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-4 shadow-[var(--shadow-low)] transition-colors hover:border-[var(--color-border-focus)]"
+                              <button
+                                type="button"
+                                onClick={() => openDetailFor(act)}
+                                className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 border-0 bg-transparent p-0 text-left"
+                              >
+                                <span
+                                  className={[
+                                    "truncate text-[14px] leading-[20px] font-medium",
+                                    act.status === "completed"
+                                      ? "text-[var(--color-text-muted)] line-through"
+                                      : "text-[var(--color-text-primary)]",
+                                  ].join(" ")}
                                 >
-                                  <div
-                                    className={[
-                                      "flex h-[40px] w-[40px] shrink-0 items-center justify-center rounded-full",
-                                      iconTone,
-                                    ].join(" ")}
+                                  {act.title}
+                                </span>
+                                {act.type === "recurring_occurrence" ? (
+                                  <Repeat
+                                    size={14}
+                                    className="shrink-0 text-[var(--color-text-secondary)]"
+                                    aria-label="Recurring"
+                                  />
+                                ) : null}
+                                <EffortBadge effort={act.effort} />
+                                <PriorityBadge priority={act.priority} />
+                                <CategoryTag name={act.category?.name || null} />
+                                <StatusBadge
+                                  status={act.status}
+                                  isOverdue={act.is_overdue}
+                                />
+                              </button>
+                              <div className="flex shrink-0 items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={togglingId === act.id}
+                                  onClick={(e) =>
+                                    handleToggleActivityStatus(act, e)
+                                  }
+                                  aria-label={
+                                    act.status === "completed"
+                                      ? `Reopen ${act.title}`
+                                      : `Complete ${act.title}`
+                                  }
+                                  className="flex h-[32px] w-[32px] shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 hover:bg-[var(--color-bg-hover)]"
+                                >
+                                  <TaskCompletionCircle
+                                    status={act.status}
+                                    isOverdue={act.is_overdue}
+                                  />
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label={`More actions for ${act.title}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setOpenMenuId((prev) =>
+                                      prev === act.id ? null : act.id,
+                                    );
+                                  }}
+                                  className="flex h-[32px] w-[32px] shrink-0 cursor-pointer items-center justify-center rounded-[8px] border-0 bg-transparent text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)]"
+                                >
+                                  <DotsThree
+                                    size={20}
+                                    weight="bold"
+                                    aria-hidden="true"
+                                  />
+                                </button>
+                              </div>
+                              {openMenuId === act.id ? (
+                                <div
+                                  role="menu"
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="absolute top-12 right-3 z-30 flex min-w-[148px] flex-col rounded-[12px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-1.5 shadow-[var(--shadow-medium)]"
+                                >
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => {
+                                      setOpenMenuId(null);
+                                      setSelectedActivity(null);
+                                      setEditorState({
+                                        isOpen: true,
+                                        mode: "edit",
+                                        initialTask: act,
+                                        duplicateDraft: null,
+                                      });
+                                    }}
+                                    className="cursor-pointer rounded-[8px] border-0 bg-transparent px-3 py-2 text-left text-[13px] font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-hover)]"
                                   >
-                                    {act.type === "recurring_occurrence" ? (
-                                      <Repeat size={20} aria-hidden="true" />
+                                    Edit
+                                  </button>
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => {
+                                      setOpenMenuId(null);
+                                      openDetailFor(act);
+                                    }}
+                                    className="cursor-pointer rounded-[8px] border-0 bg-transparent px-3 py-2 text-left text-[13px] font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-hover)]"
+                                  >
+                                    View details
+                                  </button>
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={(e) => {
+                                      setOpenMenuId(null);
+                                      handleToggleActivityStatus(act, e);
+                                    }}
+                                    className="cursor-pointer rounded-[8px] border-0 bg-transparent px-3 py-2 text-left text-[13px] font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-hover)]"
+                                  >
+                                    {act.status === "completed"
+                                      ? "Reopen"
+                                      : "Mark completed"}
+                                  </button>
+                                </div>
+                              ) : null}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+
+                    {/* Timed overlap-lane clusters with Figma connecting rail (solid / dotted + free time) */}
+                    {dayBuckets.timedClusters.length > 0 ? (
+                      <div
+                        aria-label="Timed schedule"
+                        className="flex flex-col"
+                      >
+                        {dayBuckets.timedClusters.map((cluster, cIdx) => {
+                          const first = cluster.items[0];
+                          const gutterLabel = first.startsBeforeDay
+                            ? "12:00 AM"
+                            : formatLocalTimeRange(
+                                first.activity.schedule.start_at,
+                                first.activity.schedule.due_at,
+                                displayTimezone,
+                              ).startLabel;
+
+                          const nextCluster =
+                            dayBuckets.timedClusters[cIdx + 1] || null;
+                          const gapMs = nextCluster
+                            ? nextCluster.startMs - cluster.endMs
+                            : null;
+                          const freeLabel =
+                            gapMs !== null && gapMs > 0
+                              ? formatFreeGapLabel(gapMs)
+                              : "";
+
+                          return (
+                            <div
+                              key={`cluster-${cIdx}-${first.activity.id}`}
+                              className="flex flex-col"
+                            >
+                              <div
+                                data-overlap-lanes={cluster.laneCount}
+                                className="flex flex-col gap-2 sm:flex-row sm:items-stretch sm:gap-3"
+                              >
+                                <div className="w-[72px] shrink-0 pt-5 text-left text-[12px] leading-[16px] font-medium text-[var(--color-text-muted)] sm:text-right">
+                                  {gutterLabel}
+                                </div>
+
+                                <div
+                                  className="grid min-w-0 flex-1 gap-2.5"
+                                  style={{
+                                    gridTemplateColumns: `repeat(${cluster.laneCount}, minmax(0, 1fr))`,
+                                  }}
+                                >
+                                  {cluster.items.map((item) => {
+                                    const act = item.activity;
+                                    const timeMeta = formatLocalTimeRange(
+                                      act.schedule.start_at,
+                                      act.schedule.due_at,
+                                      displayTimezone,
+                                    );
+                                    const elapsedProgress =
+                                      act.status === "pending"
+                                        ? computeElapsedProgress(
+                                            act.schedule.start_at,
+                                            act.schedule.due_at,
+                                            nowMs,
+                                          )
+                                        : null;
+                                    const isOngoing = elapsedProgress !== null;
+                                    const isOverdueCard =
+                                      act.status !== "completed" &&
+                                      act.is_overdue;
+                                    const iconTone =
+                                      act.status === "completed"
+                                        ? "bg-[var(--color-status-success-bg)] text-[var(--color-status-success-text)]"
+                                        : isOverdueCard
+                                          ? "bg-[var(--color-status-error-bg)] text-[var(--color-status-error-text)]"
+                                          : "bg-[var(--color-status-info-bg)] text-[var(--color-status-info-text)]";
+
+                                    return (
+                                      <article
+                                        key={act.id}
+                                        data-lane-index={item.laneIndex}
+                                        className={[
+                                          "relative flex items-center gap-3 rounded-[16px] border bg-[var(--color-bg-surface)] p-4 shadow-[var(--shadow-low)] transition-colors hover:border-[var(--color-border-focus)]",
+                                          isOverdueCard
+                                            ? "border-[var(--color-status-error)]"
+                                            : "border-[var(--color-border-default)]",
+                                        ].join(" ")}
+                                      >
+                                        {/* Left icon circle with Figma ongoing elapsed fill-up effect */}
+                                        <div
+                                          data-elapsed-progress={
+                                            isOngoing
+                                              ? Math.round(
+                                                  elapsedProgress * 100,
+                                                )
+                                              : undefined
+                                          }
+                                          className={[
+                                            "relative flex h-[40px] w-[40px] shrink-0 items-center justify-center overflow-hidden rounded-full",
+                                            iconTone,
+                                          ].join(" ")}
+                                        >
+                                          {isOngoing ? (
+                                            <span
+                                              aria-hidden="true"
+                                              className="pointer-events-none absolute inset-x-0 bottom-0 bg-[var(--color-status-info)] opacity-35 transition-[height] duration-300"
+                                              style={{
+                                                height: `${Math.round(elapsedProgress * 100)}%`,
+                                              }}
+                                            />
+                                          ) : null}
+                                          <span className="relative z-10 flex items-center justify-center">
+                                            {act.type ===
+                                            "recurring_occurrence" ? (
+                                              <Repeat
+                                                size={20}
+                                                aria-hidden="true"
+                                              />
+                                            ) : (
+                                              <Clock
+                                                size={20}
+                                                aria-hidden="true"
+                                              />
+                                            )}
+                                          </span>
+                                        </div>
+
+                                        <button
+                                          type="button"
+                                          onClick={() => openDetailFor(act)}
+                                          className="flex min-w-0 flex-1 cursor-pointer flex-col gap-1 border-0 bg-transparent p-0 text-left"
+                                        >
+                                          <span className="text-[12px] leading-[16px] font-medium text-[var(--color-text-secondary)]">
+                                            {timeMeta.rangeLabel}
+                                            {item.startsBeforeDay
+                                              ? " · Continues from previous day"
+                                              : ""}
+                                            {item.endsAfterDay
+                                              ? " · Ends next day"
+                                              : ""}
+                                          </span>
+                                          <span
+                                            className={[
+                                              "truncate text-[14px] leading-[20px] font-medium",
+                                              act.status === "completed"
+                                                ? "text-[var(--color-text-muted)] line-through"
+                                                : "text-[var(--color-text-primary)]",
+                                            ].join(" ")}
+                                          >
+                                            {act.title}
+                                          </span>
+                                          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                                            <EffortBadge effort={act.effort} />
+                                            <PriorityBadge
+                                              priority={act.priority}
+                                            />
+                                            <CategoryTag
+                                              name={act.category?.name || null}
+                                            />
+                                            <StatusBadge
+                                              status={act.status}
+                                              isOverdue={act.is_overdue}
+                                              isOngoing={isOngoing}
+                                            />
+                                          </div>
+                                        </button>
+
+                                        <div className="flex shrink-0 items-center gap-1">
+                                          <button
+                                            type="button"
+                                            disabled={togglingId === act.id}
+                                            onClick={(e) =>
+                                              handleToggleActivityStatus(act, e)
+                                            }
+                                            aria-label={
+                                              act.status === "completed"
+                                                ? `Reopen ${act.title}`
+                                                : `Complete ${act.title}`
+                                            }
+                                            className="flex h-[32px] w-[32px] shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 hover:bg-[var(--color-bg-hover)]"
+                                          >
+                                            <TaskCompletionCircle
+                                              status={act.status}
+                                              isOverdue={act.is_overdue}
+                                            />
+                                          </button>
+                                          <button
+                                            type="button"
+                                            aria-label={`More actions for ${act.title}`}
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              setOpenMenuId((prev) =>
+                                                prev === act.id ? null : act.id,
+                                              );
+                                            }}
+                                            className="flex h-[32px] w-[32px] shrink-0 cursor-pointer items-center justify-center rounded-[8px] border-0 bg-transparent text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)]"
+                                          >
+                                            <DotsThree
+                                              size={20}
+                                              weight="bold"
+                                              aria-hidden="true"
+                                            />
+                                          </button>
+                                        </div>
+
+                                        {openMenuId === act.id ? (
+                                          <div
+                                            role="menu"
+                                            onClick={(e) => e.stopPropagation()}
+                                            className="absolute top-14 right-4 z-30 flex min-w-[148px] flex-col rounded-[12px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-1.5 shadow-[var(--shadow-medium)]"
+                                          >
+                                            <button
+                                              type="button"
+                                              role="menuitem"
+                                              onClick={() => {
+                                                setOpenMenuId(null);
+                                                setSelectedActivity(null);
+                                                setEditorState({
+                                                  isOpen: true,
+                                                  mode: "edit",
+                                                  initialTask: act,
+                                                  duplicateDraft: null,
+                                                });
+                                              }}
+                                              className="cursor-pointer rounded-[8px] border-0 bg-transparent px-3 py-2 text-left text-[13px] font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-hover)]"
+                                            >
+                                              Edit
+                                            </button>
+                                            <button
+                                              type="button"
+                                              role="menuitem"
+                                              onClick={() => {
+                                                setOpenMenuId(null);
+                                                openDetailFor(act);
+                                              }}
+                                              className="cursor-pointer rounded-[8px] border-0 bg-transparent px-3 py-2 text-left text-[13px] font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-hover)]"
+                                            >
+                                              View details
+                                            </button>
+                                            <button
+                                              type="button"
+                                              role="menuitem"
+                                              onClick={(e) => {
+                                                setOpenMenuId(null);
+                                                handleToggleActivityStatus(
+                                                  act,
+                                                  e,
+                                                );
+                                              }}
+                                              className="cursor-pointer rounded-[8px] border-0 bg-transparent px-3 py-2 text-left text-[13px] font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-hover)]"
+                                            >
+                                              {act.status === "completed"
+                                                ? "Reopen"
+                                                : "Mark completed"}
+                                            </button>
+                                          </div>
+                                        ) : null}
+                                      </article>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+
+                              {/* Connecting timeline rail between consecutive tasks (Figma 41:2) */}
+                              {nextCluster ? (
+                                <div className="flex items-center gap-3">
+                                  <div className="hidden w-[72px] shrink-0 sm:block" />
+                                  <div className="flex items-center gap-3 pl-[35px]">
+                                    {gapMs !== null && gapMs > 0 ? (
+                                      <>
+                                        <span
+                                          aria-hidden="true"
+                                          className="block h-[40px] border-l-2 border-dashed border-[var(--color-border-default)]"
+                                        />
+                                        <span className="text-[12px] leading-[16px] font-medium text-[var(--color-text-muted)]">
+                                          {freeLabel}
+                                        </span>
+                                      </>
                                     ) : (
-                                      <Clock size={20} aria-hidden="true" />
+                                      <span
+                                        aria-hidden="true"
+                                        className="block h-[22px] border-l-2 border-solid border-[var(--color-border-default)]"
+                                      />
                                     )}
                                   </div>
-
-                                  <button
-                                    type="button"
-                                    onClick={() => openDetailFor(act)}
-                                    className="flex min-w-0 flex-1 cursor-pointer flex-col gap-1 border-0 bg-transparent p-0 text-left"
-                                  >
-                                    <span className="text-[12px] leading-[16px] font-medium text-[var(--color-text-secondary)]">
-                                      {timeMeta.rangeLabel}
-                                      {item.startsBeforeDay
-                                        ? " · Continues from previous day"
-                                        : ""}
-                                      {item.endsAfterDay
-                                        ? " · Ends next day"
-                                        : ""}
-                                    </span>
-                                    <span
-                                      className={[
-                                        "truncate text-[14px] leading-[20px] font-medium",
-                                        act.status === "completed"
-                                          ? "text-[var(--color-text-muted)] line-through"
-                                          : "text-[var(--color-text-primary)]",
-                                      ].join(" ")}
-                                    >
-                                      {act.title}
-                                    </span>
-                                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                                      <EffortBadge effort={act.effort} />
-                                      <PriorityBadge priority={act.priority} />
-                                      <CategoryTag
-                                        name={act.category?.name || null}
-                                      />
-                                      <StatusBadge
-                                        status={act.status}
-                                        isOverdue={act.is_overdue}
-                                      />
-                                    </div>
-                                  </button>
-
-                                  <button
-                                    type="button"
-                                    disabled={togglingId === act.id}
-                                    onClick={(e) =>
-                                      handleToggleActivityStatus(act, e)
-                                    }
-                                    aria-label={
-                                      act.status === "completed"
-                                        ? `Reopen ${act.title}`
-                                        : `Complete ${act.title}`
-                                    }
-                                    className="flex h-[32px] w-[32px] shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 hover:bg-[var(--color-bg-hover)]"
-                                  >
-                                    <TaskCompletionCircle
-                                      status={act.status}
-                                      isOverdue={act.is_overdue}
-                                    />
-                                  </button>
-                                </article>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      );
-                    })}
+                                </div>
+                              ) : null}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : null}
                   </div>
-                ) : null}
-              </div>
-            )}
-          </section>
+                )}
+              </section>
+            );
+          })()
         ) : (
           /* ================= WEEK VIEW (Figma 65:3858) ================= */
-          <section
-            aria-label={`Week schedule starting ${mondayIso}`}
-            className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-7"
-          >
-            {weekDates.map((iso) => {
-              const { weekday, dayNumber } = formatShortDayHeader(iso);
-              const bucket = weekBucketsByDate[iso] || {
-                allDay: [],
-                timedClusters: [],
-              };
-              const isSelected = iso === selectedDate;
-              const isToday = iso === todayIso;
+          (() => {
+            const uniqueWeekActs = new Map();
+            for (const iso of weekDates) {
+              const b = weekBucketsByDate[iso];
+              if (!b) continue;
+              for (const a of b.allDay) uniqueWeekActs.set(a.id, a);
+              for (const c of b.timedClusters) {
+                for (const it of c.items) {
+                  uniqueWeekActs.set(it.activity.id, it.activity);
+                }
+              }
+            }
+            const totalWeekTasks = uniqueWeekActs.size;
+            const completedWeekTasks = Array.from(
+              uniqueWeekActs.values(),
+            ).filter((a) => a.status === "completed").length;
 
-              return (
-                <div
-                  key={iso}
-                  aria-label={`${weekday} ${iso}`}
-                  className={[
-                    "flex min-h-[260px] flex-col gap-2 rounded-[16px] border bg-[var(--color-bg-surface)] p-3 shadow-[var(--shadow-low)]",
-                    isSelected
-                      ? "border-[var(--color-action-primary)]"
-                      : "border-[var(--color-border-default)]",
-                  ].join(" ")}
-                >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedDate(iso);
-                      setViewMode("day");
-                    }}
-                    className="flex cursor-pointer items-center justify-between rounded-[8px] border-0 bg-transparent px-1 py-1 text-left hover:bg-[var(--color-bg-hover)]"
-                  >
-                    <span className="text-[12px] font-medium text-[var(--color-text-secondary)]">
-                      {weekday}
-                    </span>
-                    <span
-                      className={[
-                        "flex h-[26px] w-[26px] items-center justify-center rounded-full text-[13px] font-semibold",
-                        isToday
-                          ? "bg-[var(--color-action-primary)] text-[var(--color-action-on-primary)]"
-                          : "text-[var(--color-text-primary)]",
-                      ].join(" ")}
-                    >
-                      {dayNumber}
-                    </span>
-                  </button>
+            return (
+              <section
+                aria-label={`Week schedule starting ${mondayIso}`}
+                className="flex flex-col gap-4"
+              >
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <h2 className="m-0 text-[28px] leading-[36px] font-normal tracking-[-0.01em] text-[var(--color-text-primary)]">
+                    {formatWeekRangeHeading(mondayIso)}
+                  </h2>
+                  <span className="text-[13px] leading-[18px] font-medium text-[var(--color-text-secondary)]">
+                    {totalWeekTasks}{" "}
+                    {totalWeekTasks === 1 ? "task" : "tasks"} this week ·{" "}
+                    {completedWeekTasks} completed
+                  </span>
+                </div>
 
-                  {/* All-day chips */}
-                  {bucket.allDay.map((act) => (
-                    <button
-                      key={act.id}
-                      type="button"
-                      onClick={() => openDetailFor(act)}
-                      className={[
-                        "flex w-full cursor-pointer flex-col gap-0.5 rounded-[8px] border-0 p-2 text-left text-[12px] leading-[16px]",
-                        act.status === "completed"
-                          ? "bg-[var(--color-bg-hover)] text-[var(--color-text-muted)]"
-                          : act.is_overdue
-                            ? "bg-[var(--color-status-error-bg)] text-[var(--color-status-error-text)]"
-                            : "bg-[var(--color-status-success-bg)] text-[var(--color-status-success-text)]",
-                      ].join(" ")}
-                    >
-                      <span className="flex items-center justify-between gap-1 font-medium opacity-80">
-                        <span>All day</span>
-                        {act.type === "recurring_occurrence" ? (
-                          <Repeat size={12} aria-hidden="true" />
-                        ) : null}
-                      </span>
-                      <span
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-7">
+                  {weekDates.map((iso) => {
+                    const { weekday, dayNumber } = formatShortDayHeader(iso);
+                    const bucket = weekBucketsByDate[iso] || {
+                      allDay: [],
+                      timedClusters: [],
+                    };
+                    const isSelected = iso === selectedDate;
+                    const isToday = iso === todayIso;
+                    const dayTaskCount =
+                      bucket.allDay.length +
+                      bucket.timedClusters.reduce(
+                        (acc, c) => acc + c.items.length,
+                        0,
+                      );
+
+                    return (
+                      <div
+                        key={iso}
+                        aria-label={`${weekday} ${iso}`}
                         className={[
-                          "truncate text-[13px] font-medium",
-                          act.status === "completed" ? "line-through" : "",
+                          "flex min-h-[360px] flex-col gap-2 rounded-[16px] border bg-[var(--color-bg-surface)] p-3 shadow-[var(--shadow-low)] lg:min-h-[calc(100vh-290px)]",
+                          isSelected
+                            ? "border-[var(--color-action-primary)]"
+                            : "border-[var(--color-border-default)]",
                         ].join(" ")}
                       >
-                        {act.title}
-                      </span>
-                    </button>
-                  ))}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedDate(iso);
+                            setViewMode("day");
+                          }}
+                          className="flex cursor-pointer items-center justify-between border-0 border-b border-[var(--color-border-default)] bg-transparent px-1 pb-2 text-left hover:opacity-80"
+                        >
+                          <span className="text-[12px] font-medium text-[var(--color-text-secondary)]">
+                            {dayTaskCount === 0
+                              ? "No tasks"
+                              : `${dayTaskCount} ${dayTaskCount === 1 ? "task" : "tasks"}`}
+                          </span>
+                          <span
+                            className={[
+                              "flex h-[24px] w-[24px] items-center justify-center rounded-full text-[12px] font-semibold lg:hidden",
+                              isToday
+                                ? "bg-[var(--color-action-primary)] text-[var(--color-action-on-primary)]"
+                                : "text-[var(--color-text-primary)]",
+                            ].join(" ")}
+                          >
+                            {dayNumber}
+                          </span>
+                        </button>
 
-                  {/* Timed overlap clusters */}
-                  {bucket.timedClusters.map((cluster, cIdx) => (
-                    <div
-                      key={`wk-${iso}-${cIdx}`}
-                      data-overlap-lanes={cluster.laneCount}
-                      className="grid gap-1.5"
-                      style={{
-                        gridTemplateColumns: `repeat(${Math.min(cluster.laneCount, 2)}, minmax(0, 1fr))`,
-                      }}
-                    >
-                      {cluster.items.map((item) => {
-                        const act = item.activity;
-                        const timeMeta = formatLocalTimeRange(
-                          act.schedule.start_at,
-                          act.schedule.due_at,
-                          displayTimezone,
-                        );
-                        return (
+                        {/* All-day chips */}
+                        {bucket.allDay.map((act) => (
                           <button
                             key={act.id}
                             type="button"
                             onClick={() => openDetailFor(act)}
                             className={[
-                              "flex min-w-0 cursor-pointer flex-col gap-0.5 rounded-[8px] border-0 p-2 text-left text-[12px] leading-[16px]",
+                              "flex w-full cursor-pointer flex-col gap-0.5 rounded-[8px] border-0 p-2 text-left text-[12px] leading-[16px]",
                               act.status === "completed"
                                 ? "bg-[var(--color-bg-hover)] text-[var(--color-text-muted)]"
                                 : act.is_overdue
                                   ? "bg-[var(--color-status-error-bg)] text-[var(--color-status-error-text)]"
-                                  : "bg-[var(--color-status-info-bg)] text-[var(--color-status-info-text)]",
+                                  : "bg-[var(--color-status-success-bg)] text-[var(--color-status-success-text)]",
                             ].join(" ")}
                           >
-                            <span className="truncate text-[11px] font-medium opacity-85">
-                              {item.startsBeforeDay
-                                ? "← 12:00 AM"
-                                : timeMeta.startLabel}
-                              {item.endsAfterDay ? " →" : ""}
+                            <span className="flex items-center justify-between gap-1 font-medium opacity-80">
+                              <span>All day</span>
+                              {act.type === "recurring_occurrence" ? (
+                                <Repeat size={12} aria-hidden="true" />
+                              ) : null}
                             </span>
                             <span
                               className={[
@@ -980,51 +1234,199 @@ export default function TimelinePage() {
                             >
                               {act.title}
                             </span>
+                            <span className="text-[11px] opacity-80">
+                              {act.status === "completed"
+                                ? "Completed"
+                                : act.is_overdue
+                                  ? "Overdue"
+                                  : "Pending"}
+                            </span>
                           </button>
-                        );
-                      })}
-                    </div>
-                  ))}
+                        ))}
 
-                  {bucket.allDay.length === 0 &&
-                  bucket.timedClusters.length === 0 ? (
-                    <span className="py-4 text-center text-[12px] text-[var(--color-text-muted)]">
-                      No tasks
-                    </span>
-                  ) : null}
+                        {/* Timed overlap clusters */}
+                        {bucket.timedClusters.map((cluster, cIdx) => (
+                          <div
+                            key={`wk-${iso}-${cIdx}`}
+                            data-overlap-lanes={cluster.laneCount}
+                            className="grid gap-1.5"
+                            style={{
+                              gridTemplateColumns: `repeat(${Math.min(cluster.laneCount, 2)}, minmax(0, 1fr))`,
+                            }}
+                          >
+                            {cluster.items.map((item) => {
+                              const act = item.activity;
+                              const timeMeta = formatLocalTimeRange(
+                                act.schedule.start_at,
+                                act.schedule.due_at,
+                                displayTimezone,
+                              );
+                              const isOngoing =
+                                act.status === "pending" &&
+                                computeElapsedProgress(
+                                  act.schedule.start_at,
+                                  act.schedule.due_at,
+                                  nowMs,
+                                ) !== null;
+                              return (
+                                <button
+                                  key={act.id}
+                                  type="button"
+                                  onClick={() => openDetailFor(act)}
+                                  className={[
+                                    "flex min-w-0 cursor-pointer flex-col gap-0.5 rounded-[8px] border-0 p-2 text-left text-[12px] leading-[16px]",
+                                    act.status === "completed"
+                                      ? "bg-[var(--color-bg-hover)] text-[var(--color-text-muted)]"
+                                      : act.is_overdue
+                                        ? "bg-[var(--color-status-error-bg)] text-[var(--color-status-error-text)]"
+                                        : isOngoing
+                                          ? "bg-[var(--color-status-info-bg)] text-[var(--color-status-info-text)]"
+                                          : "bg-[var(--color-status-success-bg)] text-[var(--color-status-success-text)]",
+                                  ].join(" ")}
+                                >
+                                  <span className="truncate text-[11px] font-medium opacity-85">
+                                    {item.startsBeforeDay
+                                      ? "← 12:00 AM"
+                                      : timeMeta.startLabel}
+                                    {item.endsAfterDay ? " →" : ""}
+                                  </span>
+                                  <span
+                                    className={[
+                                      "truncate text-[13px] font-medium",
+                                      act.status === "completed"
+                                        ? "line-through"
+                                        : "",
+                                    ].join(" ")}
+                                  >
+                                    {act.title}
+                                  </span>
+                                  <span className="text-[11px] opacity-80">
+                                    {act.status === "completed"
+                                      ? "Completed"
+                                      : act.is_overdue
+                                        ? "Overdue"
+                                        : isOngoing
+                                          ? "Ongoing"
+                                          : "Pending"}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        ))}
+
+                        {dayTaskCount === 0 ? (
+                          <span className="py-6 text-center text-[13px] text-[var(--color-text-muted)]">
+                            Free day
+                          </span>
+                        ) : null}
+                      </div>
+                    );
+                  })}
                 </div>
-              );
-            })}
-          </section>
+              </section>
+            );
+          })()
         )}
+          </div>
 
-        {/* Account identity footer */}
-        {account?.email ? (
-          <footer
-            aria-label="Account identity"
-            className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-[var(--color-border-default)] pt-3 text-[12px] text-[var(--color-text-muted)]"
-          >
-            <span>
-              Signed in as{" "}
-              <strong className="font-medium text-[var(--color-text-secondary)]">
-                {account.email}
-              </strong>
+          {/* Inline Side-by-Side Task Details Panel (Figma 45:1564) */}
+          {selectedActivity ? (
+            <TaskDetailModal
+              inline
+              taskId={selectedActivity.id}
+              activityType={selectedActivity.type}
+              occurrenceRef={selectedActivity.occurrenceRef}
+              onClose={() => setSelectedActivity(null)}
+              onEdit={(loadedTask) => {
+                setSelectedActivity(null);
+                setEditorState({
+                  isOpen: true,
+                  mode: "edit",
+                  initialTask: loadedTask,
+                  duplicateDraft: null,
+                });
+              }}
+              onDuplicate={(draft) => {
+                setSelectedActivity(null);
+                setEditorState({
+                  isOpen: true,
+                  mode: "duplicate",
+                  initialTask: null,
+                  duplicateDraft: draft,
+                });
+              }}
+              onStatusChanged={async (updated) => {
+                await invalidateWorkspace();
+                if (updated?.id) {
+                  setSelectedActivity({
+                    id: updated.id,
+                    type: updated.type || "task",
+                    occurrenceRef: updated.occurrence_ref || null,
+                  });
+                }
+              }}
+              onDeleted={async () => {
+                setSelectedActivity(null);
+                await invalidateWorkspace();
+              }}
+            />
+          ) : null}
+
+          {/* Inline Side-by-Side Create / Edit Task Panel (Figma 45:1564) */}
+          {editorState.isOpen ? (
+            <TaskEditorModal
+              inline
+              key={`${editorState.mode}:${editorState.initialTask?.id || "new"}:${editorState.initialTask?.version || ""}:${selectedDate}`}
+              isOpen={editorState.isOpen}
+              mode={editorState.mode}
+              initialTask={editorState.initialTask}
+              duplicateDraft={editorState.duplicateDraft}
+              defaultScheduleDate={
+                editorState.mode === "create" ? selectedDate : null
+              }
+              categories={categories}
+              onClose={() =>
+                setEditorState({
+                  isOpen: false,
+                  mode: "create",
+                  initialTask: null,
+                  duplicateDraft: null,
+                })
+              }
+              onSaved={async () => {
+                setEditorState({
+                  isOpen: false,
+                  mode: "create",
+                  initialTask: null,
+                  duplicateDraft: null,
+                });
+                await invalidateWorkspace();
+              }}
+              onVersionConflict={invalidateWorkspace}
+            />
+          ) : null}
+        </div>
+
+        {/* Figma Floating Action Button with "Create task" label (hidden when editor open) */}
+        {!editorState.isOpen ? (
+          <div className="fixed right-6 bottom-6 z-30 flex items-center gap-3">
+            <span
+              aria-hidden="true"
+              className="hidden text-[14px] leading-[20px] font-medium text-[var(--color-text-secondary)] sm:inline"
+            >
+              Create task
             </span>
-            <span>
-              Account ID: {account.id} · {displayTimezone}
-            </span>
-          </footer>
+            <button
+              type="button"
+              onClick={openCreateEditor}
+              aria-label="Create task"
+              className="flex h-[56px] w-[56px] cursor-pointer items-center justify-center rounded-[16px] border-0 bg-[var(--color-action-primary)] text-[var(--color-action-on-primary)] shadow-[var(--shadow-high)] transition-colors hover:bg-[var(--color-action-hover)]"
+            >
+              <Plus size={24} weight="bold" aria-hidden="true" />
+            </button>
+          </div>
         ) : null}
-
-        {/* Figma Floating Action Button (26:378) */}
-        <button
-          type="button"
-          onClick={openCreateEditor}
-          aria-label="Create task"
-          className="fixed right-6 bottom-6 z-30 flex h-[56px] w-[56px] cursor-pointer items-center justify-center rounded-[16px] border-0 bg-[var(--color-action-primary)] text-[var(--color-action-on-primary)] shadow-[var(--shadow-high)] transition-colors hover:bg-[var(--color-action-hover)]"
-        >
-          <Plus size={24} weight="bold" aria-hidden="true" />
-        </button>
       </main>
 
       {/* Figma Inbox Drawer (45:796) & Overdue Drawer (45:1047) */}
@@ -1151,77 +1553,7 @@ export default function TimelinePage() {
         </aside>
       ) : null}
 
-      {/* Task / Occurrence Detail Panel */}
-      {selectedActivity ? (
-        <TaskDetailModal
-          taskId={selectedActivity.id}
-          activityType={selectedActivity.type}
-          occurrenceRef={selectedActivity.occurrenceRef}
-          onClose={() => setSelectedActivity(null)}
-          onEdit={(loadedTask) => {
-            setSelectedActivity(null);
-            setEditorState({
-              isOpen: true,
-              mode: "edit",
-              initialTask: loadedTask,
-              duplicateDraft: null,
-            });
-          }}
-          onDuplicate={(draft) => {
-            setSelectedActivity(null);
-            setEditorState({
-              isOpen: true,
-              mode: "duplicate",
-              initialTask: null,
-              duplicateDraft: draft,
-            });
-          }}
-          onStatusChanged={async (updated) => {
-            await invalidateWorkspace();
-            if (updated?.id) {
-              setSelectedActivity({
-                id: updated.id,
-                type: updated.type || "task",
-                occurrenceRef: updated.occurrence_ref || null,
-              });
-            }
-          }}
-          onDeleted={async () => {
-            setSelectedActivity(null);
-            await invalidateWorkspace();
-          }}
-        />
-      ) : null}
-
-      {/* Task / Recurring Series Editor Panel */}
-      {editorState.isOpen ? (
-        <TaskEditorModal
-          key={`${editorState.mode}:${editorState.initialTask?.id || "new"}:${editorState.initialTask?.version || ""}`}
-          isOpen={editorState.isOpen}
-          mode={editorState.mode}
-          initialTask={editorState.initialTask}
-          duplicateDraft={editorState.duplicateDraft}
-          categories={categories}
-          onClose={() =>
-            setEditorState({
-              isOpen: false,
-              mode: "create",
-              initialTask: null,
-              duplicateDraft: null,
-            })
-          }
-          onSaved={async () => {
-            setEditorState({
-              isOpen: false,
-              mode: "create",
-              initialTask: null,
-              duplicateDraft: null,
-            });
-            await invalidateWorkspace();
-          }}
-          onVersionConflict={invalidateWorkspace}
-        />
-      ) : null}
+      {/* Task / Occurrence Detail & Editor panels are now rendered inline side-by-side above */}
     </div>
   );
 }

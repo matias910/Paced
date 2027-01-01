@@ -105,7 +105,6 @@ describe("React authentication lifecycle, Figma UI, and theme", () => {
     await waitFor(() => {
       expect(screen.getByLabelText("Timeline view")).toBeVisible();
     });
-    expect(screen.getByText("user@example.com")).toBeVisible();
     const accountCalls = fetchMock.mock.calls.filter(([url]) =>
       String(url).includes("/api/v1/account/"),
     );
@@ -122,8 +121,7 @@ describe("React authentication lifecycle, Figma UI, and theme", () => {
     await waitFor(() => {
       expect(screen.getByLabelText("Timeline view")).toBeVisible();
     });
-    expect(screen.getByText("direct@example.com")).toBeVisible();
-    expect(screen.getByText(/uuid-direct/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Create task" })).toBeVisible();
   });
 
   it("handles password visibility, honest recovery notice, neutral login rejection, and valid login", async () => {
@@ -205,7 +203,6 @@ describe("React authentication lifecycle, Figma UI, and theme", () => {
     await waitFor(() => {
       expect(screen.getByLabelText("Timeline view")).toBeVisible();
     });
-    expect(screen.getByText("matias@example.com")).toBeVisible();
     expect(getCsrfToken()).toBe("csrf-login-rotated");
   });
 
@@ -303,7 +300,6 @@ describe("React authentication lifecycle, Figma UI, and theme", () => {
     await waitFor(() => {
       expect(screen.getByLabelText("Timeline view")).toBeVisible();
     });
-    expect(screen.getByText("new@example.com")).toBeVisible();
   });
 
   it("supports interactive preview card and preserves theme preference across logout", async () => {
@@ -322,20 +318,28 @@ describe("React authentication lifecycle, Figma UI, and theme", () => {
       throw new Error(`Unexpected URL: ${url}`);
     });
 
-    const { queryClient } = renderAppAt(["/timeline"]);
+    const { queryClient } = renderAppAt(["/settings"]);
 
     await waitFor(() => {
-      expect(screen.getByText("alpha@example.com")).toBeVisible();
+      expect(
+        screen.getByRole("heading", { name: "Settings", level: 1 }),
+      ).toBeVisible();
     });
     expect(queryClient.getQueryCache().getAll().length).toBeGreaterThan(0);
 
-    // Switch theme to Dark
-    fireEvent.click(screen.getByRole("button", { name: "Dark" }));
+    // Switch theme to Dark in Settings (theme switcher removed from sidebar per Figma)
+    fireEvent.change(screen.getByLabelText("Theme"), {
+      target: { value: "dark" },
+    });
     expect(document.documentElement.dataset.theme).toBe("dark");
     expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe("dark");
 
-    // Sign out -> private cache & CSRF cleared, but theme preference persists!
+    // Sign out opens confirmation dialog -> confirm Log out
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    expect(
+      screen.getByRole("dialog", { name: "Log out?" }),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Log out" }));
 
     await waitFor(() => {
       expect(
@@ -388,7 +392,7 @@ describe("React authentication lifecycle, Figma UI, and theme", () => {
     const { queryClient } = renderAppAt(["/timeline"]);
 
     await waitFor(() => {
-      expect(screen.getByText("old@example.com")).toBeVisible();
+      expect(screen.getByLabelText("Timeline view")).toBeVisible();
     });
 
     fireEvent(window, new Event("focus"));
@@ -397,6 +401,7 @@ describe("React authentication lifecycle, Figma UI, and theme", () => {
     });
 
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    fireEvent.click(screen.getByRole("button", { name: "Log out" }));
 
     await waitFor(() => {
       expect(

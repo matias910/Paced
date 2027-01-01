@@ -165,7 +165,7 @@ describe("TasksPage & Shared Task Editor (T03/T04 Figma UI)", () => {
       await screen.findByText("Check T03 constraints"),
     ).toBeInTheDocument();
     expect(
-      within(detailDialog).getByText("Unscheduled (Inbox)"),
+      within(detailDialog).getByText("No date · Inbox"),
     ).toBeInTheDocument();
   });
 });

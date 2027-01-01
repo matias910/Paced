@@ -43,6 +43,19 @@ describe("dateUtils timezone and DST handling", () => {
         { kind: "all_day", date: "2026-12-30" },
         "Pacific/Kiritimati",
       ),
-    ).toBe("All day · 2026-12-30");
+    ).toBe("Dec 30 · All day");
+    expect(
+      formatTaskSchedule({ kind: "unscheduled" }, "America/New_York"),
+    ).toBe("No date · Inbox");
+    expect(
+      formatTaskSchedule(
+        {
+          kind: "timed",
+          start_at: "2026-12-08T07:00:00.000Z",
+          due_at: "2026-12-08T07:45:00.000Z",
+        },
+        "UTC",
+      ),
+    ).toBe("Dec 8 · 7:00–7:45 AM");
   });
 });

@@ -80,7 +80,12 @@ export function EffortBadge({ effort, className = "" }) {
   );
 }
 
-export function StatusBadge({ status, isOverdue = false, className = "" }) {
+export function StatusBadge({
+  status,
+  isOverdue = false,
+  isOngoing = false,
+  className = "",
+}) {
   let label = "Pending";
   let toneClasses =
     "bg-[var(--color-bg-hover)] text-[var(--color-text-secondary)]";
@@ -93,6 +98,10 @@ export function StatusBadge({ status, isOverdue = false, className = "" }) {
     label = "Overdue";
     toneClasses =
       "bg-[var(--color-status-error-bg)] text-[var(--color-status-error-text)]";
+  } else if (isOngoing) {
+    label = "Ongoing";
+    toneClasses =
+      "bg-[var(--color-status-info-bg)] text-[var(--color-status-info-text)]";
   }
 
   return (

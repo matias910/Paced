@@ -13,8 +13,19 @@ import {
   X,
 } from "@phosphor-icons/react";
 import { Link } from "react-router-dom";
+import LogoutConfirmModal from "./LogoutConfirmModal.jsx";
 import PacedBrandMark from "./PacedBrandMark.jsx";
-import ThemeSwitcher from "./ThemeSwitcher.jsx";
+
+const COLLAPSE_STORAGE_KEY = "paced.sidebarCollapsed";
+
+function readInitialCollapsed() {
+  if (typeof window === "undefined" || !window.localStorage) return false;
+  try {
+    return window.localStorage.getItem(COLLAPSE_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
 
 export default function WorkspaceSidebar({
   activeNav = "tasks",
@@ -28,6 +39,22 @@ export default function WorkspaceSidebar({
   isLoggingOut = false,
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [isCollapsed, setIsCollapsed] = useState(readInitialCollapsed);
+  const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false);
+
+  const toggleCollapsed = () => {
+    setIsCollapsed((prev) => {
+      const next = !prev;
+      if (typeof window !== "undefined" && window.localStorage) {
+        try {
+          window.localStorage.setItem(COLLAPSE_STORAGE_KEY, next ? "1" : "0");
+        } catch {
+          // Ignore storage errors
+        }
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     if (!mobileOpen) return undefined;
@@ -38,17 +65,19 @@ export default function WorkspaceSidebar({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [mobileOpen]);
 
-  const navItemClass = (isActive) =>
+  const navItemClass = (isActive, compact) =>
     [
-      "flex h-[44px] w-full items-center justify-between gap-3 rounded-[12px] px-3 text-[14px] leading-[20px] font-medium transition-colors cursor-pointer border-0 text-left no-underline",
+      "flex h-[44px] w-full items-center rounded-[12px] text-[14px] leading-[20px] font-medium transition-colors cursor-pointer border-0 text-left no-underline",
+      compact ? "justify-center px-0" : "justify-between gap-3 px-3",
       isActive
         ? "bg-[var(--color-status-success-bg)] text-[var(--color-status-success-text)]"
         : "bg-transparent text-[var(--color-text-primary)] hover:bg-[var(--color-bg-hover)]",
     ].join(" ");
 
-  const counterItemClass = (isActive) =>
+  const counterItemClass = (isActive, compact) =>
     [
-      "flex h-[40px] w-full items-center justify-between gap-2 rounded-[12px] px-3 text-[14px] leading-[20px] transition-colors cursor-pointer border-0 text-left",
+      "flex h-[40px] w-full items-center rounded-[12px] text-[14px] leading-[20px] transition-colors cursor-pointer border-0 text-left",
+      compact ? "justify-center px-0" : "justify-between gap-2 px-3",
       isActive
         ? "bg-[var(--color-bg-hover)] font-medium text-[var(--color-text-primary)]"
         : "bg-transparent text-[var(--color-text-primary)] hover:bg-[var(--color-bg-hover)]",
@@ -60,12 +89,29 @@ export default function WorkspaceSidebar({
     setMobileOpen(false);
   };
 
-  const sidebarBody = (
+  const renderSidebarBody = (compact) => (
     <div className="flex h-full flex-col justify-between">
       <div className="flex flex-col">
-        {/* Brand header */}
-        <div className="flex h-[56px] items-center justify-between px-2">
-          <PacedBrandMark />
+        {/* Brand header + desktop hamburger collapse toggle (Figma 41:2) */}
+        <div
+          className={
+            compact
+              ? "flex flex-col items-center gap-2 py-1"
+              : "flex h-[56px] items-center justify-between px-2"
+          }
+        >
+          <PacedBrandMark iconOnly={compact} />
+          {/* Desktop collapse/expand hamburger button */}
+          <button
+            type="button"
+            onClick={toggleCollapsed}
+            aria-label={compact ? "Expand sidebar" : "Collapse sidebar"}
+            title={compact ? "Expand sidebar" : "Collapse sidebar"}
+            className="hidden h-[36px] w-[36px] cursor-pointer items-center justify-center rounded-[8px] border-0 bg-transparent text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)] lg:flex"
+          >
+            <List size={20} aria-hidden="true" />
+          </button>
+          {/* Mobile drawer close button */}
           <button
             type="button"
             onClick={() => setMobileOpen(false)}
@@ -88,14 +134,16 @@ export default function WorkspaceSidebar({
                 onSelectView("inbox");
                 setMobileOpen(false);
               }}
+              aria-label="Inbox"
+              title="Inbox"
               aria-current={activeNav === "inbox" ? "page" : undefined}
-              className={navItemClass(activeNav === "inbox")}
+              className={navItemClass(activeNav === "inbox", compact)}
             >
               <span className="flex items-center gap-3">
                 <Tray size={20} weight="regular" aria-hidden="true" />
-                <span>Inbox</span>
+                {!compact ? <span>Inbox</span> : null}
               </span>
-              {counts.inbox > 0 ? (
+              {!compact && counts.inbox > 0 ? (
                 <span className="flex h-[22px] min-w-[22px] items-center justify-center rounded-full bg-[var(--color-bg-hover)] px-1.5 text-[12px] font-medium text-[var(--color-text-secondary)]">
                   {counts.inbox}
                 </span>
@@ -105,13 +153,15 @@ export default function WorkspaceSidebar({
             <Link
               to="/tasks?view=inbox"
               onClick={() => setMobileOpen(false)}
-              className={navItemClass(activeNav === "inbox")}
+              aria-label="Inbox"
+              title="Inbox"
+              className={navItemClass(activeNav === "inbox", compact)}
             >
               <span className="flex items-center gap-3">
                 <Tray size={20} weight="regular" aria-hidden="true" />
-                <span>Inbox</span>
+                {!compact ? <span>Inbox</span> : null}
               </span>
-              {counts.inbox > 0 ? (
+              {!compact && counts.inbox > 0 ? (
                 <span className="flex h-[22px] min-w-[22px] items-center justify-center rounded-full bg-[var(--color-bg-hover)] px-1.5 text-[12px] font-medium text-[var(--color-text-secondary)]">
                   {counts.inbox}
                 </span>
@@ -122,17 +172,19 @@ export default function WorkspaceSidebar({
           <Link
             to="/timeline"
             onClick={() => setMobileOpen(false)}
+            aria-label="Home"
+            title="Home"
             aria-current={activeNav === "timeline" ? "page" : undefined}
-            className={navItemClass(activeNav === "timeline")}
+            className={navItemClass(activeNav === "timeline", compact)}
           >
             <span className="flex items-center gap-3">
               <House size={20} weight="regular" aria-hidden="true" />
-              <span>Home</span>
+              {!compact ? <span>Home</span> : null}
             </span>
           </Link>
 
-          {/* Figma Home view selector (41:20) — Day & Week only */}
-          {timelineView && onChangeTimelineView ? (
+          {/* Figma Home view selector (41:20) — Day & Week only (hidden when icon-only collapsed) */}
+          {!compact && timelineView && onChangeTimelineView ? (
             <div className="flex h-[44px] items-center justify-between gap-2 px-2">
               <label
                 htmlFor="sidebar-timeline-view"
@@ -148,7 +200,7 @@ export default function WorkspaceSidebar({
                   onChangeTimelineView(e.target.value);
                   setMobileOpen(false);
                 }}
-                className="h-[36px] w-[144px] cursor-pointer rounded-[8px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-2.5 text-[14px] text-[var(--color-text-primary)] focus:border-[var(--color-border-focus)] focus:outline-none"
+                className="h-[36px] w-[144px] cursor-pointer rounded-[8px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-2.5 py-0 text-[14px] leading-none text-[var(--color-text-primary)] focus:border-[var(--color-border-focus)] focus:outline-none"
               >
                 <option value="day">Day</option>
                 <option value="week">Week</option>
@@ -163,24 +215,28 @@ export default function WorkspaceSidebar({
                 onSelectView("all");
                 setMobileOpen(false);
               }}
+              aria-label="Tasks"
+              title="Tasks"
               aria-current={activeNav === "tasks" ? "page" : undefined}
-              className={navItemClass(activeNav === "tasks")}
+              className={navItemClass(activeNav === "tasks", compact)}
             >
               <span className="flex items-center gap-3">
                 <ListChecks size={20} weight="regular" aria-hidden="true" />
-                <span>Tasks</span>
+                {!compact ? <span>Tasks</span> : null}
               </span>
             </button>
           ) : (
             <Link
               to="/tasks"
               onClick={() => setMobileOpen(false)}
+              aria-label="Tasks"
+              title="Tasks"
               aria-current={activeNav === "tasks" ? "page" : undefined}
-              className={navItemClass(activeNav === "tasks")}
+              className={navItemClass(activeNav === "tasks", compact)}
             >
               <span className="flex items-center gap-3">
                 <ListChecks size={20} weight="regular" aria-hidden="true" />
-                <span>Tasks</span>
+                {!compact ? <span>Tasks</span> : null}
               </span>
             </Link>
           )}
@@ -193,7 +249,9 @@ export default function WorkspaceSidebar({
           <button
             type="button"
             onClick={() => handleStatusClick("overdue")}
-            className={counterItemClass(statusFilter === "overdue")}
+            aria-label={`Overdue (${counts.overdue})`}
+            title={`Overdue (${counts.overdue})`}
+            className={counterItemClass(statusFilter === "overdue", compact)}
           >
             <span className="flex items-center gap-3">
               <WarningCircle
@@ -202,17 +260,21 @@ export default function WorkspaceSidebar({
                 className="text-[var(--color-status-error)]"
                 aria-hidden="true"
               />
-              <span>Overdue</span>
+              {!compact ? <span>Overdue</span> : null}
             </span>
-            <span className="flex h-[24px] min-w-[24px] items-center justify-center rounded-full bg-[var(--color-status-error-bg)] px-1.5 text-[12px] font-medium text-[var(--color-status-error-text)]">
-              {counts.overdue}
-            </span>
+            {!compact ? (
+              <span className="flex h-[24px] min-w-[24px] items-center justify-center rounded-full bg-[var(--color-status-error-bg)] px-1.5 text-[12px] font-medium text-[var(--color-status-error-text)]">
+                {counts.overdue}
+              </span>
+            ) : null}
           </button>
 
           <button
             type="button"
             onClick={() => handleStatusClick("completed")}
-            className={counterItemClass(statusFilter === "completed")}
+            aria-label={`Completed (${counts.completed})`}
+            title={`Completed (${counts.completed})`}
+            className={counterItemClass(statusFilter === "completed", compact)}
           >
             <span className="flex items-center gap-3">
               <CheckCircle
@@ -221,17 +283,21 @@ export default function WorkspaceSidebar({
                 className="text-[var(--color-status-success)]"
                 aria-hidden="true"
               />
-              <span>Completed</span>
+              {!compact ? <span>Completed</span> : null}
             </span>
-            <span className="flex h-[24px] min-w-[24px] items-center justify-center rounded-full bg-[var(--color-status-success-bg)] px-1.5 text-[12px] font-medium text-[var(--color-status-success-text)]">
-              {counts.completed}
-            </span>
+            {!compact ? (
+              <span className="flex h-[24px] min-w-[24px] items-center justify-center rounded-full bg-[var(--color-status-success-bg)] px-1.5 text-[12px] font-medium text-[var(--color-status-success-text)]">
+                {counts.completed}
+              </span>
+            ) : null}
           </button>
 
           <button
             type="button"
             onClick={() => handleStatusClick("pending")}
-            className={counterItemClass(statusFilter === "pending")}
+            aria-label={`Pending (${counts.pending})`}
+            title={`Pending (${counts.pending})`}
+            className={counterItemClass(statusFilter === "pending", compact)}
           >
             <span className="flex items-center gap-3">
               <Clock
@@ -240,52 +306,69 @@ export default function WorkspaceSidebar({
                 className="text-[var(--color-status-info)]"
                 aria-hidden="true"
               />
-              <span>Pending</span>
+              {!compact ? <span>Pending</span> : null}
             </span>
-            <span className="flex h-[24px] min-w-[24px] items-center justify-center rounded-full bg-[var(--color-status-info-bg)] px-1.5 text-[12px] font-medium text-[var(--color-status-info-text)]">
-              {counts.pending}
-            </span>
+            {!compact ? (
+              <span className="flex h-[24px] min-w-[24px] items-center justify-center rounded-full bg-[var(--color-status-info-bg)] px-1.5 text-[12px] font-medium text-[var(--color-status-info-text)]">
+                {counts.pending}
+              </span>
+            ) : null}
           </button>
         </div>
       </div>
 
-      {/* Bottom section */}
+      {/* Bottom section — NO ThemeSwitcher per Figma (theme lives in Settings) */}
       <div className="flex flex-col gap-1 pt-4">
         <div className="mx-2 mb-3 h-px bg-[var(--color-border-default)]" />
-        <div className="px-2 pb-2">
-          <ThemeSwitcher />
-        </div>
         <Link
           to="/settings"
           onClick={() => setMobileOpen(false)}
+          aria-label="Settings"
+          title="Settings"
           aria-current={activeNav === "settings" ? "page" : undefined}
-          className={navItemClass(activeNav === "settings")}
+          className={navItemClass(activeNav === "settings", compact)}
         >
           <span className="flex items-center gap-3">
             <Gear size={20} weight="regular" aria-hidden="true" />
-            <span>Settings</span>
+            {!compact ? <span>Settings</span> : null}
           </span>
         </Link>
         <Link
           to="/account"
           onClick={() => setMobileOpen(false)}
+          aria-label="My account"
+          title="My account"
           aria-current={activeNav === "account" ? "page" : undefined}
-          className={navItemClass(activeNav === "account")}
+          className={navItemClass(activeNav === "account", compact)}
         >
           <span className="flex items-center gap-3">
             <UserCircle size={20} weight="regular" aria-hidden="true" />
-            <span>My account</span>
+            {!compact ? (
+              <span className="flex flex-col">
+                <span>My account</span>
+                <span className="text-[11px] leading-[14px] font-normal text-[var(--color-text-muted)]">
+                  Profile
+                </span>
+              </span>
+            ) : null}
           </span>
         </Link>
         {onLogout ? (
           <button
             type="button"
-            onClick={onLogout}
+            onClick={() => setConfirmLogoutOpen(true)}
             disabled={isLoggingOut}
-            className="flex h-[44px] w-full cursor-pointer items-center gap-3 rounded-[12px] border-0 bg-transparent px-3 text-left text-[14px] leading-[20px] font-medium text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)] disabled:opacity-60"
+            aria-label="Sign out"
+            title="Sign out"
+            className={[
+              "flex h-[44px] w-full cursor-pointer items-center rounded-[12px] border-0 bg-transparent text-left text-[14px] leading-[20px] font-medium text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)] disabled:opacity-60",
+              compact ? "justify-center px-0" : "gap-3 px-3",
+            ].join(" ")}
           >
             <SignOut size={20} weight="regular" aria-hidden="true" />
-            <span>{isLoggingOut ? "Signing out..." : "Sign out"}</span>
+            {!compact ? (
+              <span>{isLoggingOut ? "Signing out..." : "Sign out"}</span>
+            ) : null}
           </button>
         ) : null}
       </div>
@@ -294,7 +377,7 @@ export default function WorkspaceSidebar({
 
   return (
     <>
-      {/* Mobile top bar */}
+      {/* Mobile & tablet top bar — hamburger menu on top right */}
       <div className="flex items-center justify-between border-b border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-4 py-3 lg:hidden">
         <PacedBrandMark />
         <button
@@ -316,15 +399,33 @@ export default function WorkspaceSidebar({
           }}
         >
           <aside className="flex h-full w-[264px] flex-col border-r border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-3 py-4 shadow-[var(--shadow-high)]">
-            {sidebarBody}
+            {renderSidebarBody(false)}
           </aside>
         </div>
       ) : null}
 
-      {/* Desktop persistent left sidebar */}
-      <aside className="sticky top-0 hidden h-screen w-[256px] shrink-0 flex-col border-r border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-3 py-4 lg:flex">
-        {sidebarBody}
+      {/* Desktop persistent / collapsible left sidebar */}
+      <aside
+        data-collapsed={isCollapsed ? "true" : "false"}
+        className={[
+          "sticky top-0 hidden h-screen shrink-0 flex-col border-r border-[var(--color-border-default)] bg-[var(--color-bg-surface)] py-4 transition-[width] duration-200 lg:flex",
+          isCollapsed ? "w-[72px] px-2" : "w-[256px] px-3",
+        ].join(" ")}
+      >
+        {renderSidebarBody(isCollapsed)}
       </aside>
+
+      <LogoutConfirmModal
+        isOpen={confirmLogoutOpen}
+        isLoggingOut={isLoggingOut}
+        onCancel={() => setConfirmLogoutOpen(false)}
+        onConfirm={async () => {
+          setConfirmLogoutOpen(false);
+          if (onLogout) {
+            await onLogout();
+          }
+        }}
+      />
     </>
   );
 }

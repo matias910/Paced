@@ -64,6 +64,7 @@ export default function TaskDetailModal({
   taskId,
   activityType = "task",
   occurrenceRef = null,
+  inline = false,
   onClose,
   onEdit,
   onDeleted,
@@ -445,7 +446,11 @@ export default function TaskDetailModal({
         role="dialog"
         aria-modal="false"
         aria-labelledby="task-detail-title"
-        className="fixed inset-x-3 bottom-3 z-40 flex max-h-[85vh] flex-col gap-5 overflow-y-auto rounded-[24px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-5 shadow-[var(--shadow-high)] sm:inset-x-auto sm:top-6 sm:right-6 sm:bottom-auto sm:max-h-[calc(100vh-3rem)] sm:w-[400px] sm:p-6"
+        className={
+          inline
+            ? "fixed inset-x-3 bottom-3 z-40 flex max-h-[85vh] flex-col gap-5 overflow-y-auto rounded-[24px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-5 shadow-[var(--shadow-high)] lg:static lg:z-auto lg:max-h-none lg:w-[400px] lg:shrink-0 lg:self-start lg:p-6 lg:shadow-[var(--shadow-medium)] xl:w-[420px]"
+            : "fixed inset-x-3 bottom-3 z-40 flex max-h-[85vh] flex-col gap-5 overflow-y-auto rounded-[24px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-5 shadow-[var(--shadow-high)] sm:inset-x-auto sm:top-6 sm:right-6 sm:bottom-auto sm:max-h-[calc(100vh-3rem)] sm:w-[400px] sm:p-6"
+        }
       >
         <div className="flex items-start justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">

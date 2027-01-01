@@ -22,7 +22,8 @@ import {
 export default function SettingsPage() {
   const navigate = useNavigate();
   const { account, logout } = useAuth();
-  const { themePreference, setThemePreference } = useTheme();
+  const { preference: themePreference, setPreference: setThemePreference } =
+    useTheme();
   const [isLoggingOut, setIsLoggingOut] = useState(false);
 
   const [prefs, setPrefs] = useState(() => loadReminderDefaults(account?.id));
@@ -55,7 +56,7 @@ export default function SettingsPage() {
       />
 
       <main className="flex-1 px-5 py-6 sm:px-8 sm:py-8 lg:px-10 lg:py-8">
-        <div className="mx-auto flex max-w-[820px] flex-col gap-6">
+        <div className="flex w-full flex-col gap-6">
           {/* Header */}
           <header className="flex flex-col gap-1">
             <h1 className="m-0 text-[28px] leading-[36px] font-normal tracking-[-0.01em] text-[var(--color-text-primary)]">
@@ -100,7 +101,7 @@ export default function SettingsPage() {
                 aria-label="Theme"
                 value={themePreference}
                 onChange={(e) => setThemePreference(e.target.value)}
-                className="h-[44px] w-full cursor-pointer rounded-[8px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-3 text-[14px] leading-[20px] text-[var(--color-text-primary)] focus:border-[var(--color-border-focus)] focus:outline-none sm:w-[220px]"
+                className="h-[44px] w-full cursor-pointer rounded-[8px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-3 py-0 text-[14px] leading-none text-[var(--color-text-primary)] focus:border-[var(--color-border-focus)] focus:outline-none sm:w-[220px]"
               >
                 <option value="system">System</option>
                 <option value="light">Light</option>
@@ -144,7 +145,7 @@ export default function SettingsPage() {
                 aria-label="Default reminder"
                 value={prefs.timedDefault}
                 onChange={(e) => updatePrefs({ timedDefault: e.target.value })}
-                className="h-[44px] w-full cursor-pointer rounded-[8px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-3 text-[14px] leading-[20px] text-[var(--color-text-primary)] focus:border-[var(--color-border-focus)] focus:outline-none sm:w-[220px]"
+                className="h-[44px] w-full cursor-pointer rounded-[8px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-3 py-0 text-[14px] leading-none text-[var(--color-text-primary)] focus:border-[var(--color-border-focus)] focus:outline-none sm:w-[220px]"
               >
                 <option value="off">Off</option>
                 {TIMED_REMINDER_PRESETS.map((preset) => (
@@ -181,7 +182,7 @@ export default function SettingsPage() {
                           : "off",
                     })
                   }
-                  className="h-[44px] cursor-pointer rounded-[8px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-3 text-[14px] leading-[20px] text-[var(--color-text-primary)] focus:border-[var(--color-border-focus)] focus:outline-none"
+                  className="h-[44px] w-full cursor-pointer rounded-[8px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-3 py-0 text-[14px] leading-none text-[var(--color-text-primary)] focus:border-[var(--color-border-focus)] focus:outline-none sm:w-[220px]"
                 >
                   <option value="off">Off</option>
                   <option value="custom">On the day</option>

@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   addDaysIso,
   buildDayTimelineBuckets,
+  computeElapsedProgress,
+  formatFreeGapLabel,
+  formatLongDayHeading,
+  formatWeekRangeHeading,
   getMondayOfWeekIso,
   getWeekDatesIso,
   localMidnightUtcMs,
@@ -94,5 +98,27 @@ describe("timelineLayout (R09)", () => {
     const startMs = localMidnightUtcMs("2027-03-14", "America/New_York");
     const endMs = localMidnightUtcMs("2027-03-15", "America/New_York");
     expect((endMs - startMs) / (60 * 60 * 1000)).toBe(23);
+  });
+
+  it("formats long day headings, week ranges, free gaps, and ongoing elapsed progress", () => {
+    expect(formatLongDayHeading("2026-12-31")).toBe("Thursday, December 31");
+    expect(formatWeekRangeHeading("2026-12-07")).toBe("December 7 – 13");
+    expect(formatWeekRangeHeading("2026-12-28")).toBe("Dec 28 – Jan 3");
+    expect(formatFreeGapLabel(4 * 60 * 60 * 1000)).toBe("4 hours free");
+    expect(formatFreeGapLabel(30 * 60 * 1000)).toBe("30 minutes free");
+    expect(formatFreeGapLabel(90 * 60 * 1000)).toBe("1h 30m free");
+
+    // 5:30 PM -> 6:30 PM, evaluated at 6:00 PM = 0.5 (halfway filled)
+    const start = "2026-12-31T17:30:00Z";
+    const due = "2026-12-31T18:30:00Z";
+    expect(
+      computeElapsedProgress(start, due, Date.parse("2026-12-31T18:00:00Z")),
+    ).toBeCloseTo(0.5);
+    expect(
+      computeElapsedProgress(start, due, Date.parse("2026-12-31T17:00:00Z")),
+    ).toBeNull();
+    expect(
+      computeElapsedProgress(start, due, Date.parse("2026-12-31T18:30:00Z")),
+    ).toBeNull();
   });
 });
